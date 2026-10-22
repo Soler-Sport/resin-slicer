@@ -1,0 +1,100 @@
+#include "rs/preview.h"
+
+#include <algorithm>
+#include <cmath>
+#include <limits>
+
+namespace rs {
+
+void renderPreviewRGB(const Mesh& mesh, int size, std::vector<uint8_t>& rgb) {
+  rgb.assign(static_cast<size_t>(size) * size * 3, 0);
+  for (int i = 0; i < size * size; ++i) {
+    const int y = i / size;
+    const uint8_t g = static_cast<uint8_t>(22 + 14 * y / std::max(1, size - 1));
+    rgb[static_cast<size_t>(i) * 3 + 0] = g;
+    rgb[static_cast<size_t>(i) * 3 + 1] = static_cast<uint8_t>(g + 2);
+    rgb[static_cast<size_t>(i) * 3 + 2] = static_cast<uint8_t>(g + 8);
+  }
+  if (mesh.empty()) return;
+
+  const double yaw = 35.0 * 3.14159265358979 / 180.0, el = 38.0 * 3.14159265358979 / 180.0;
+  const Mat3 rz = Mat3::rotationZ(yaw * 180.0 / 3.14159265358979);
+  // camera basis (after yaw): right = +x, forward = (0, cos el, -sin el), up = (0, sin el, cos el)
+  const Vec3 fwd{0, std::cos(el), -std::sin(el)}, up{0, std::sin(el), std::cos(el)};
+
+  std::vector<Vec3> p(mesh.v.size());  // x,y = screen, z = depth
+  double minx = 1e300, maxx = -1e300, miny = 1e300, maxy = -1e300;
+  for (size_t i = 0; i < mesh.v.size(); ++i) {
+    const Vec3 w = rz.apply(mesh.v[i]);
+    p[i] = {w.x, dot(w, up), dot(w, fwd)};
+    minx = std::min(minx, p[i].x);
+    maxx = std::max(maxx, p[i].x);
+    miny = std::min(miny, p[i].y);
+    maxy = std::max(maxy, p[i].y);
+  }
+  const double span = std::max({maxx - minx, maxy - miny, 1e-9});
+  const double scale = 0.86 * size / span;
+  const double cx = (minx + maxx) * 0.5, cy = (miny + maxy) * 0.5;
+  auto sx = [&](double x) { return size * 0.5 + (x - cx) * scale; };
+  auto sy = [&](double y) { return size * 0.5 - (y - cy) * scale; };
+
+  std::vector<float> zbuf(static_cast<size_t>(size) * size, std::numeric_limits<float>::max());
+  const Vec3 light = [] {
+    Vec3 l{-0.45, -0.55, 0.70};
+    return l * (1.0 / length(l));
+  }();
+
+  for (const Tri& t : mesh.t) {
+    const Vec3 a = rz.apply(mesh.v[t.a]), b = rz.apply(mesh.v[t.b]), c = rz.apply(mesh.v[t.c]);
+    Vec3 n = cross(b - a, c - a);
+    const double nl = length(n);
+    if (nl < 1e-12) continue;
+    n = n * (1.0 / nl);
+    if (dot(n, fwd) > 0) n = n * -1.0;  // face the camera
+    const double lam = std::max(0.0, dot(n, light));
+    const double k = 0.22 + 0.78 * lam;
+    const uint8_t col[3] = {static_cast<uint8_t>(std::min(255.0, 110 * k + 20)),
+                            static_cast<uint8_t>(std::min(255.0, 160 * k + 20)),
+                            static_cast<uint8_t>(std::min(255.0, 225 * k + 20))};
+
+    const Vec3 &pa = p[t.a], &pb = p[t.b], &pc = p[t.c];
+    const double ax = sx(pa.x), ay = sy(pa.y), bx = sx(pb.x), by = sy(pb.y), cx2 = sx(pc.x), cy2 = sy(pc.y);
+    const double area = (bx - ax) * (cy2 - ay) - (by - ay) * (cx2 - ax);
+    if (std::fabs(area) < 1e-12) continue;
+    const int x0 = std::max(0, static_cast<int>(std::floor(std::min({ax, bx, cx2}))));
+    const int x1 = std::min(size - 1, static_cast<int>(std::ceil(std::max({ax, bx, cx2}))));
+    const int y0 = std::max(0, static_cast<int>(std::floor(std::min({ay, by, cy2}))));
+    const int y1 = std::min(size - 1, static_cast<int>(std::ceil(std::max({ay, by, cy2}))));
+    for (int y = y0; y <= y1; ++y)
+      for (int x = x0; x <= x1; ++x) {
+        const double px = x + 0.5, py = y + 0.5;
+        const double w0 = ((bx - px) * (cy2 - py) - (by - py) * (cx2 - px)) / area;
+        const double w1 = ((cx2 - px) * (ay - py) - (cy2 - py) * (ax - px)) / area;
+        const double w2 = 1.0 - w0 - w1;
+        if (w0 < -1e-9 || w1 < -1e-9 || w2 < -1e-9) continue;
+        const float d = static_cast<float>(w0 * pa.z + w1 * pb.z + w2 * pc.z);
+        float& zb = zbuf[static_cast<size_t>(y) * size + x];
+        if (d < zb) {
+          zb = d;
+          uint8_t* o = &rgb[(static_cast<size_t>(y) * size + x) * 3];
+          o[0] = col[0];
+          o[1] = col[1];
+          o[2] = col[2];
+        }
+      }
+  }
+}
+
+std::vector<uint8_t> renderPreview565(const Mesh& mesh, int size) {
+  std::vector<uint8_t> rgb;
+  renderPreviewRGB(mesh, size, rgb);
+  std::vector<uint8_t> out(static_cast<size_t>(size) * size * 2);
+  for (size_t i = 0; i < static_cast<size_t>(size) * size; ++i) {
+    const uint16_t v = static_cast<uint16_t>(((rgb[i * 3] >> 3) << 11) | ((rgb[i * 3 + 1] >> 2) << 5) | (rgb[i * 3 + 2] >> 3));
+    out[i * 2] = static_cast<uint8_t>(v & 0xFF);
+    out[i * 2 + 1] = static_cast<uint8_t>(v >> 8);
+  }
+  return out;
+}
+
+}  // namespace rs

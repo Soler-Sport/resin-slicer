@@ -1,0 +1,173 @@
+#include "rs/job.h"
+
+#include <algorithm>
+#include <cmath>
+#include <mutex>
+#include <thread>
+
+#include "rs/goo_writer.h"
+#include "rs/preview.h"
+#include "rs/raster.h"
+#include "rs/slicer.h"
+
+namespace rs {
+
+void arrangeOnPlatform(std::vector<Mesh>& meshes, const PrinterProfile& printer, double gap,
+                       std::vector<std::string>* warnings) {
+  if (meshes.empty()) return;
+  std::vector<Box> boxes;
+  for (Mesh& m : meshes) {
+    Box b = m.bounds();
+    m.translate({-b.center().x, -b.center().y, -b.mn.z});
+    boxes.push_back(m.bounds());
+  }
+  if (meshes.size() == 1) return;
+
+  // Shelf packing, left to right, rows from the platform's low-Y edge.
+  const double W = printer.sizeX, H = printer.sizeY;
+  double x = 0, y = 0, rowH = 0, totalW = 0, totalH = 0;
+  std::vector<Vec3> pos(meshes.size());
+  for (size_t i = 0; i < meshes.size(); ++i) {
+    const Vec3 s = boxes[i].size();
+    if (x > 0 && x + s.x > W) {
+      y += rowH + gap;
+      x = 0;
+      rowH = 0;
+    }
+    pos[i] = {x + s.x / 2, y + s.y / 2, 0};
+    x += s.x + gap;
+    rowH = std::max(rowH, s.y);
+    totalW = std::max(totalW, x - gap);
+    totalH = std::max(totalH, y + rowH);
+  }
+  if ((totalW > W || totalH > H) && warnings) warnings->push_back("models do not fit on the platform");
+  for (size_t i = 0; i < meshes.size(); ++i) meshes[i].translate({pos[i].x - totalW / 2, pos[i].y - totalH / 2, 0});
+}
+
+bool sliceToGoo(const SliceJobInput& in, const std::string& outPath, JobControl* ctl, SliceReport* report,
+                std::string& err) {
+  if (in.mesh.empty()) {
+    err = "nothing to slice";
+    return false;
+  }
+  const PrinterProfile& pr = in.printer;
+  if (pr.partitions < 1 || pr.xres % pr.partitions != 0) {
+    err = "printer width is not divisible by the number of image sections";
+    return false;
+  }
+  if (in.print.layerHeight <= 0) {
+    err = "layer height must be positive";
+    return false;
+  }
+
+  SliceReport rep;
+  const Box box = in.mesh.bounds();
+  if (box.mn.z < -1e-6) rep.warnings.push_back("model extends below the platform; that part is not printed");
+  if (box.mx.z > pr.sizeZ) rep.warnings.push_back("model is taller than the printer's build height");
+  if (box.mn.x < -pr.sizeX / 2 || box.mx.x > pr.sizeX / 2 || box.mn.y < -pr.sizeY / 2 || box.mx.y > pr.sizeY / 2)
+    rep.warnings.push_back("model extends beyond the build area and will be clipped");
+
+  const double h = in.print.layerHeight;
+  const int layerCount = MeshSlicer::layerCountFor(box.mx.z, h);
+  const MeshSlicer slicer(in.mesh, h, layerCount);
+
+  RasterSpec spec;
+  spec.width = pr.xres;
+  spec.height = pr.yres;
+  spec.partitions = pr.partitions;
+  spec.maxLevel = (1 << pr.pixelBitWidth) - 1;
+  spec.aa = in.print.antiAlias;
+  spec.pxPerMmX = pr.xres / pr.sizeX;
+  spec.pxPerMmY = pr.yres / pr.sizeY;
+  spec.flipX = pr.flipImageX;
+  spec.flipY = pr.flipImageY;
+  const uint64_t partPixels = static_cast<uint64_t>(pr.xres / pr.partitions) * pr.yres;
+
+  GooWriteInput gw;
+  gw.printer = pr;
+  gw.print = in.print;
+  gw.resin = in.resin;
+  gw.softwareName = in.softwareName;
+  gw.softwareVersion = in.softwareVersion;
+  gw.layers.resize(static_cast<size_t>(layerCount));
+
+  std::atomic<int> nextLayer{0}, done{0};
+  std::atomic<uint64_t> areaSum{0};
+  std::atomic<int> openChains{0};
+  std::atomic<bool> failed{false};
+  std::mutex mu;
+  std::string workerErr;
+
+  int threads = ctl && ctl->threads > 0 ? ctl->threads : static_cast<int>(std::thread::hardware_concurrency());
+  threads = std::max(1, std::min(threads, layerCount));
+
+  auto worker = [&] {
+    std::vector<Contour> contours;
+    for (;;) {
+      if (failed || (ctl && ctl->cancel)) return;
+      const int i = nextLayer++;
+      if (i >= layerCount) return;
+      SliceStats st;
+      slicer.slice(i, contours, &st);
+      openChains += st.openChains;
+
+      std::vector<VufEncoder> enc;
+      for (int p = 0; p < pr.partitions; ++p) enc.emplace_back(pr.pixelBitWidth);
+      areaSum += rasterizeToEncoders(contours, spec, enc);
+
+      GooLayer& gl = gw.layers[static_cast<size_t>(i)];
+      gl.params = layerParams(in.print, i);
+      gl.z = (i + 1) * h;
+      for (auto& e : enc) {
+        if (e.pixels() != partPixels) {
+          std::lock_guard<std::mutex> lk(mu);
+          workerErr = "internal error: layer " + std::to_string(i) + " produced a wrong pixel count";
+          failed = true;
+          return;
+        }
+        gl.parts.push_back(e.finish());
+      }
+      const int d = ++done;
+      if (ctl && ctl->progress) {
+        std::lock_guard<std::mutex> lk(mu);
+        ctl->progress(d, layerCount);
+      }
+    }
+  };
+  std::vector<std::thread> pool;
+  for (int t = 0; t < threads; ++t) pool.emplace_back(worker);
+  for (auto& t : pool) t.join();
+
+  if (failed) {
+    err = workerErr;
+    return false;
+  }
+  if (ctl && ctl->cancel) {
+    err = "cancelled";
+    return false;
+  }
+
+  rep.layerCount = layerCount;
+  rep.openChains = openChains;
+  if (openChains > 0)
+    rep.warnings.push_back("mesh is not watertight: " + std::to_string(openChains.load()) +
+                           " open contour fragment(s) were ignored");
+  const double pxAreaMm2 = (pr.sizeX / pr.xres) * (pr.sizeY / pr.yres);
+  rep.volumeMm3 = static_cast<double>(areaSum.load()) / spec.maxLevel * pxAreaMm2 * h;
+  rep.grams = rep.volumeMm3 / 1000.0 * in.resin.density;
+  rep.cost = rep.volumeMm3 / 1e6 * in.resin.pricePerLiter;
+  for (const GooLayer& l : gw.layers) rep.printSeconds += estimateLayerSeconds(l.params);
+
+  gw.stats.printSeconds = static_cast<uint32_t>(rep.printSeconds + 0.5);
+  gw.stats.volumeMm3 = static_cast<float>(rep.volumeMm3);
+  gw.stats.grams = static_cast<float>(rep.grams);
+  gw.stats.cost = static_cast<float>(rep.cost);
+  gw.smallPreview565 = renderPreview565(in.mesh, kSmallPreview);
+  gw.bigPreview565 = renderPreview565(in.mesh, kBigPreview);
+
+  if (!writeGooV51(outPath, gw, err)) return false;
+  if (report) *report = rep;
+  return true;
+}
+
+}  // namespace rs

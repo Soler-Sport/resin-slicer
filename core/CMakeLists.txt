@@ -1,0 +1,17 @@
+add_library(rs_core STATIC
+  src/mesh.cpp
+  src/mesh_io.cpp
+  src/inflate.cpp
+  src/mesh_io_3mf.cpp
+  src/slicer.cpp
+  src/raster.cpp
+  src/vuf.cpp
+  src/md5.cpp
+  src/goo_writer.cpp
+  src/goo_reader.cpp
+  src/preview.cpp
+  src/profile.cpp
+  src/job.cpp
+)
+target_include_directories(rs_core PUBLIC include)
+target_link_libraries(rs_core PUBLIC Threads::Threads)
