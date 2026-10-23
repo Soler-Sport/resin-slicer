@@ -6,19 +6,21 @@
 #include <string>
 #include <vector>
 
+#include "rs/run_encoder.h"
+
 namespace rs {
 
-class VufEncoder {
+class VufEncoder : public RunEncoder {
  public:
   // `bitWidth` is the gray quantisation (3 => levels 0..7). Supported range: 1..3.
   explicit VufEncoder(int bitWidth);
 
   // Appends `count` pixels of `level` in scan order.
-  void put(uint8_t level, uint64_t count);
+  void put(uint8_t level, uint64_t count) override;
 
-  uint64_t pixels() const { return total_; }
+  uint64_t pixels() const override { return total_; }
   // Flushes and returns the complete block (including wrapper and CR LF).
-  std::vector<uint8_t> finish();
+  std::vector<uint8_t> finish() override;
 
  private:
   void flush();

@@ -2,13 +2,16 @@
 
 #include <algorithm>
 #include <cmath>
+#include <memory>
 #include <mutex>
 #include <thread>
 
+#include "rs/ctb.h"
 #include "rs/goo_writer.h"
 #include "rs/preview.h"
 #include "rs/raster.h"
 #include "rs/slicer.h"
+#include "rs/vuf.h"
 
 namespace rs {
 
@@ -44,19 +47,28 @@ void arrangeOnPlatform(std::vector<Mesh>& meshes, const PrinterProfile& printer,
   for (size_t i = 0; i < meshes.size(); ++i) meshes[i].translate({pos[i].x - totalW / 2, pos[i].y - totalH / 2, 0});
 }
 
-bool sliceToGoo(const SliceJobInput& in, const std::string& outPath, JobControl* ctl, SliceReport* report,
-                std::string& err) {
+bool sliceToFile(const SliceJobInput& in, const std::string& outPath, JobControl* ctl, SliceReport* report,
+                 std::string& err) {
   if (in.mesh.empty()) {
     err = "nothing to slice";
     return false;
   }
   const PrinterProfile& pr = in.printer;
+  const bool ctb = pr.format == FileFormat::Ctb5;
   if (pr.partitions < 1 || pr.xres % pr.partitions != 0) {
     err = "printer width is not divisible by the number of image sections";
     return false;
   }
   if (in.print.layerHeight <= 0) {
     err = "layer height must be positive";
+    return false;
+  }
+  if (!ctb && (pr.pixelBitWidth < 1 || pr.pixelBitWidth > 3)) {
+    err = "Goo v5.1 supports 1..3 bit gray";
+    return false;
+  }
+  if (ctb && (pr.pixelBitWidth != 7 || pr.partitions != 1)) {
+    err = "CTB v5 uses 7 bit gray and a single image section";
     return false;
   }
 
@@ -81,15 +93,18 @@ bool sliceToGoo(const SliceJobInput& in, const std::string& outPath, JobControl*
   spec.pxPerMmY = pr.yres / pr.sizeY;
   spec.flipX = pr.flipImageX;
   spec.flipY = pr.flipImageY;
-  const uint64_t partPixels = static_cast<uint64_t>(pr.xres / pr.partitions) * pr.yres;
+  spec.shiftX = pr.originShiftX;
+  spec.shiftY = pr.originShiftY;
+  const uint64_t partPixels = static_cast<uint64_t>(pr.xres / pr.partitions) * static_cast<uint64_t>(pr.yres);
+  const double pxAreaMm2 = (pr.sizeX / pr.xres) * (pr.sizeY / pr.yres);
 
   GooWriteInput gw;
-  gw.printer = pr;
-  gw.print = in.print;
-  gw.resin = in.resin;
-  gw.softwareName = in.softwareName;
-  gw.softwareVersion = in.softwareVersion;
-  gw.layers.resize(static_cast<size_t>(layerCount));
+  CtbWriteInput cw;
+  if (ctb) {
+    cw.layers.resize(static_cast<size_t>(layerCount));
+  } else {
+    gw.layers.resize(static_cast<size_t>(layerCount));
+  }
 
   std::atomic<int> nextLayer{0}, done{0};
   std::atomic<uint64_t> areaSum{0};
@@ -111,21 +126,36 @@ bool sliceToGoo(const SliceJobInput& in, const std::string& outPath, JobControl*
       slicer.slice(i, contours, &st);
       openChains += st.openChains;
 
-      std::vector<VufEncoder> enc;
-      for (int p = 0; p < pr.partitions; ++p) enc.emplace_back(pr.pixelBitWidth);
-      areaSum += rasterizeToEncoders(contours, spec, enc);
+      std::vector<std::unique_ptr<RunEncoder>> encs;
+      std::vector<RunEncoder*> ptrs;
+      if (ctb) {
+        encs.push_back(std::make_unique<CtbRleEncoder>());
+      } else {
+        for (int p = 0; p < pr.partitions; ++p) encs.push_back(std::make_unique<VufEncoder>(pr.pixelBitWidth));
+      }
+      for (auto& e : encs) ptrs.push_back(e.get());
+      const RasterStats rs = rasterizeToEncoders(contours, spec, ptrs);
+      areaSum += rs.levelSum;
 
-      GooLayer& gl = gw.layers[static_cast<size_t>(i)];
-      gl.params = layerParams(in.print, i);
-      gl.z = (i + 1) * h;
-      for (auto& e : enc) {
-        if (e.pixels() != partPixels) {
+      for (auto& e : encs) {
+        if (e->pixels() != partPixels) {
           std::lock_guard<std::mutex> lk(mu);
           workerErr = "internal error: layer " + std::to_string(i) + " produced a wrong pixel count";
           failed = true;
           return;
         }
-        gl.parts.push_back(e.finish());
+      }
+      if (ctb) {
+        CtbLayer& L = cw.layers[static_cast<size_t>(i)];
+        L.params = layerParams(in.print, i);
+        L.z = static_cast<double>(static_cast<float>(i + 1) * static_cast<float>(h));  // float32 product, as the vendor
+        L.rle = encs[0]->finish();
+        L.areaMm2 = static_cast<float>(static_cast<double>(rs.nonzero) * pxAreaMm2);
+      } else {
+        GooLayer& gl = gw.layers[static_cast<size_t>(i)];
+        gl.params = layerParams(in.print, i);
+        gl.z = (i + 1) * h;
+        for (auto& e : encs) gl.parts.push_back(e->finish());
       }
       const int d = ++done;
       if (ctl && ctl->progress) {
@@ -152,20 +182,35 @@ bool sliceToGoo(const SliceJobInput& in, const std::string& outPath, JobControl*
   if (openChains > 0)
     rep.warnings.push_back("mesh is not watertight: " + std::to_string(openChains.load()) +
                            " open contour fragment(s) were ignored");
-  const double pxAreaMm2 = (pr.sizeX / pr.xres) * (pr.sizeY / pr.yres);
   rep.volumeMm3 = static_cast<double>(areaSum.load()) / spec.maxLevel * pxAreaMm2 * h;
   rep.grams = rep.volumeMm3 / 1000.0 * in.resin.density;
   rep.cost = rep.volumeMm3 / 1e6 * in.resin.pricePerLiter;
-  for (const GooLayer& l : gw.layers) rep.printSeconds += estimateLayerSeconds(l.params);
+  rep.printSeconds = estimateJobSeconds(in.print, pr, layerCount);
 
-  gw.stats.printSeconds = static_cast<uint32_t>(rep.printSeconds + 0.5);
-  gw.stats.volumeMm3 = static_cast<float>(rep.volumeMm3);
-  gw.stats.grams = static_cast<float>(rep.grams);
-  gw.stats.cost = static_cast<float>(rep.cost);
-  gw.smallPreview565 = renderPreview565(in.mesh, kSmallPreview);
-  gw.bigPreview565 = renderPreview565(in.mesh, kBigPreview);
+  JobStats stats;
+  stats.printSeconds = static_cast<uint32_t>(rep.printSeconds + 0.5);
+  stats.volumeMm3 = static_cast<float>(rep.volumeMm3);
+  stats.grams = static_cast<float>(rep.grams);
+  stats.cost = static_cast<float>(rep.cost);
 
-  if (!writeGooV51(outPath, gw, err)) return false;
+  if (ctb) {
+    cw.printer = pr;
+    cw.print = in.print;
+    cw.resin = in.resin;
+    cw.stats = stats;
+    renderPreviewRGB(in.mesh, pr.ctb.previewWidth, pr.ctb.previewHeight, cw.previewRgb);
+    if (!writeCtb5(outPath, cw, err)) return false;
+  } else {
+    gw.printer = pr;
+    gw.print = in.print;
+    gw.resin = in.resin;
+    gw.softwareName = in.softwareName;
+    gw.softwareVersion = in.softwareVersion;
+    gw.stats = stats;
+    gw.smallPreview565 = renderPreview565(in.mesh, kSmallPreview);
+    gw.bigPreview565 = renderPreview565(in.mesh, kBigPreview);
+    if (!writeGooV51(outPath, gw, err)) return false;
+  }
   if (report) *report = rep;
   return true;
 }

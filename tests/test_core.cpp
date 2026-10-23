@@ -4,13 +4,18 @@
 #include <cstdlib>
 #include <cstring>
 #include <fstream>
+#include <map>
 #include <string>
 
 #include "inflate.h"
 #include "rs/goo_reader.h"
+#include "rs/catalog.h"
+#include "rs/crypto.h"
+#include "rs/ctb.h"
 #include "rs/job.h"
 #include "rs/md5.h"
 #include "rs/mesh_io.h"
+#include "rs/primitives.h"
 #include "rs/raster.h"
 #include "rs/slicer.h"
 #include "rs/vuf.h"
@@ -69,6 +74,43 @@ TEST(mesh_box_basics) {
   Placement p;
   p.scale = {-1, 1, 1};  // mirror keeps the volume positive
   CHECK(m.placed(p).volume() > 0);
+}
+
+// Every directed edge of a closed, consistently oriented mesh appears exactly once and so does its reverse.
+static bool closedAndOriented(const Mesh& m) {
+  std::map<std::pair<uint32_t, uint32_t>, int> e;
+  for (const Tri& t : m.t)
+    for (auto ab : {std::make_pair(t.a, t.b), std::make_pair(t.b, t.c), std::make_pair(t.c, t.a)}) ++e[ab];
+  for (const auto& kv : e)
+    if (kv.second != 1 || e.count({kv.first.second, kv.first.first}) != 1) return false;
+  return true;
+}
+
+TEST(primitives_are_closed_with_the_right_volume) {
+  const double pi = 3.14159265358979323846;
+  struct Case {
+    PrimitiveKind kind;
+    double sx, sy, sz, volume, tol;
+  };
+  const double R = 20, r = 5;  // torus: outer diameter 50 = 2 * (R + r), tube diameter 10
+  const Case cases[] = {
+      {PrimitiveKind::Box, 20, 30, 40, 20.0 * 30 * 40, 1e-9},
+      {PrimitiveKind::Cylinder, 20, 20, 30, pi * 100 * 30, 0.001},
+      {PrimitiveKind::Cone, 20, 20, 30, pi * 100 * 30 / 3, 0.001},
+      {PrimitiveKind::Pyramid, 20, 30, 40, 20.0 * 30 * 40 / 3, 1e-9},
+      {PrimitiveKind::Sphere, 20, 20, 20, 4.0 / 3 * pi * 1000, 0.004},
+      {PrimitiveKind::Torus, 2 * (R + r), 2 * (R + r), 2 * r, 2 * pi * pi * R * r * r, 0.004},
+  };
+  for (const Case& c : cases) {
+    const Mesh m = makePrimitive(c.kind, c.sx, c.sy, c.sz);
+    CHECK(closedAndOriented(m));
+    CHECK(std::fabs(m.volume() - c.volume) <= c.volume * c.tol + 1e-9);
+    const Box b = m.bounds();
+    CHECK(std::fabs(b.mn.z) < 1e-9 && std::fabs(b.size().x - c.sx) < 1e-6 && std::fabs(b.size().z - c.sz) < 1e-6);
+    CHECK(std::fabs(b.center().x) < 1e-6 && std::fabs(b.center().y) < 1e-6);
+  }
+  // sizes are clamped instead of producing degenerate meshes
+  CHECK(makePrimitive(PrimitiveKind::Sphere, 0, -5, 0).volume() > 0);
 }
 
 TEST(stl_roundtrip) {
@@ -223,13 +265,22 @@ TEST(slice_box_contours_and_raster) {
   spec.partitions = 1;
   uint64_t aaArea = rasterizeToBitmap({sq}, spec, bmp);
   CHECK(std::fabs(static_cast<double>(aaArea) / 7.0 - 25.0) < 1.5);
+  // Exact coverage: the 5 mm square at 1 px/mm covers the middle 4x4 fully and the rim at half.
+  spec.maxLevel = 127;
+  rasterizeToBitmap({sq}, spec, bmp);
+  CHECK(bmp[10 * 20 + 10] == 127);          // interior
+  CHECK(bmp[7 * 20 + 10] == 64);            // top rim: half covered, 63.5 rounds up
+  CHECK(bmp[7 * 20 + 7] == 32);             // corner: a quarter, 31.75 rounds up
+  CHECK(bmp[5 * 20 + 10] == 0);             // outside
+  spec.maxLevel = 7;
+  rasterizeToBitmap({sq}, spec, bmp);       // back to the 3-bit image the encoder test compares against
 
   // The same shape through the encoder path must produce a stream that decodes to the bitmap.
-  std::vector<VufEncoder> enc;
-  enc.emplace_back(3);
+  VufEncoder venc(3);
+  const std::vector<RunEncoder*> enc = {&venc};
   rasterizeToEncoders({sq}, spec, enc);
-  CHECK(enc[0].pixels() == 400);
-  auto blk = enc[0].finish();
+  CHECK(venc.pixels() == 400);
+  auto blk = venc.finish();
   std::vector<uint8_t> dec(400);
   std::string err;
   CHECK(vufDecode(blk.data(), blk.size(), 3, dec.data(), 400, &err));
@@ -331,6 +382,206 @@ TEST(native_sample_regression) {
       CHECK(e.finish() == blk);  // byte-identical to the vendor's encoder output
     }
   }
+}
+
+TEST(crypto_known_vectors) {
+  const auto d = sha256("abc", 3);
+  CHECK(d[0] == 0xba && d[1] == 0x78 && d[2] == 0x16 && d[31] == 0xad);
+  CHECK(crc32("123456789", 9) == 0xCBF43926u);  // standard check value
+  uint8_t key[32];
+  for (int i = 0; i < 32; ++i) key[i] = static_cast<uint8_t>(i);
+  const auto pt = hex("00112233445566778899aabbccddeeff");
+  uint8_t ct[16], back[16];
+  Aes256 aes(key);
+  aes.encryptBlock(pt.data(), ct);
+  CHECK(std::memcmp(ct, hex("8ea2b7ca516745bfeafc49904b496089").data(), 16) == 0);  // FIPS-197 C.3
+  aes.decryptBlock(ct, back);
+  CHECK(std::memcmp(back, pt.data(), 16) == 0);
+}
+
+TEST(ctb_rle_and_cipher) {
+  CtbRleEncoder e;
+  e.put(0, 10);
+  e.put(127, 1);
+  e.put(127, 1);   // merges with the previous run: two pixels
+  e.put(5, 300);
+  e.put(0, 70000);
+  e.put(1, 3000000);
+  const auto rle = e.finish();
+  const uint64_t total = 10 + 2 + 300 + 70000 + 3000000;
+  std::vector<uint8_t> px(total);
+  std::string err;
+  CHECK(ctbRleDecode(rle.data(), rle.size(), px.data(), total, &err));
+  CHECK(px[9] == 0 && px[10] == 127 && px[11] == 127 && px[12] == 5 && px[total - 1] == 1);
+  CHECK(rle[0] == 0x80 && rle[1] == 10);  // run of ten zeros: flag + 1 byte length
+  std::vector<uint8_t> c = rle;
+  ctbCrypt(1677741179u, 7, c.data(), c.size());
+  CHECK(c != rle);
+  ctbCrypt(1677741179u, 7, c.data(), c.size());
+  CHECK(c == rle);  // symmetric
+}
+
+TEST(catalog_builtin_and_override) {
+  Catalog cat = Catalog::builtIn();
+  const CatalogEntry* sat = cat.find("elegoo-saturn-4-ultra");
+  const CatalogEntry* jup = cat.find("elegoo-jupiter-2");
+  CHECK(sat && jup);
+  CHECK(sat->printer.format == FileFormat::Ctb5 && sat->printer.xres == 11520 && sat->printer.pixelBitWidth == 7);
+  CHECK(jup->printer.format == FileFormat::Goo51 && jup->printer.partitions == 2);
+  CHECK(std::fabs(sat->print.exposure - 2.9) < 1e-9 && sat->print.transitionExclusiveEnd);
+  std::string err;
+  CHECK(cat.loadText(R"({"printers":[{"id":"my-printer","name":"My","format":"goo5.1","resolution":[1000,500],"size":[100,50,80],"partitions":2,"pixelBits":3},
+                         {"id":"elegoo-jupiter-2","name":"Renamed","format":"goo5.1","resolution":[15120,6230],"size":[302.4,161.98,300],"partitions":2,"pixelBits":3}]})",
+                     err));
+  CHECK(cat.find("my-printer") && cat.find("elegoo-jupiter-2")->printer.name == "Renamed");
+  CHECK(!cat.loadText(R"({"printers":[{"id":"bad","format":"nope"}]})", err));
+  CHECK(!cat.loadText("{ not json", err));
+}
+
+TEST(ctb_end_to_end_small_printer) {
+  Catalog cat = Catalog::builtIn();
+  SliceJobInput in;
+  in.mesh = Mesh::makeBox(10, 10, 1);
+  in.printer = cat.find("elegoo-saturn-4-ultra")->printer;
+  in.printer.xres = 1152;  // 10x smaller panel keeps the test quick
+  in.printer.yres = 512;
+  in.print = cat.find("elegoo-saturn-4-ultra")->print;
+  in.resin = cat.find("elegoo-saturn-4-ultra")->resin;
+  std::string path = tempPath("e2e.ctb"), err;
+  SliceReport rep;
+  CHECK(sliceToFile(in, path, nullptr, &rep, err));
+  CtbInfo info;
+  CHECK(readCtbInfo(path, info, err));
+  CHECK(info.crcOk && info.signatureOk && info.version == 5);
+  CHECK(info.layerCount == 34 && info.xres == 1152 && info.yres == 512);  // 1 mm / 0.03 mm
+  CHECK(info.machineName == "ELEGOO Saturn 4 Ultra");
+  CHECK(std::fabs(info.exposure - 2.9f) < 1e-5 && std::fabs(info.bottomExposure - 29.f) < 1e-4);
+  CHECK(std::fabs(info.layers[0].exposure - 29.f) < 1e-4);
+  CHECK(std::fabs(info.layers[3].exposure - (29.f - 26.1f / 13)) < 1e-3);  // first transition layer
+  CHECK(std::fabs(info.layers[33].exposure - 2.9f) < 1e-5);
+  CHECK(std::fabs(info.layers[10].z - 0.33f) < 1e-5);
+  std::vector<uint8_t> lv;
+  CHECK(readCtbLayer(path, info, 20, lv, err));
+  int minx = 9999, maxx = -1;
+  for (int x = 0; x < 1152; ++x)
+    if (lv[256 * 1152 + x]) { minx = std::min(minx, x); maxx = std::max(maxx, x); }
+  CHECK(minx > 0 && maxx > minx);
+  CHECK(lv[256 * 1152 + 576] == 127);
+  std::printf("    area %.2f mm2, volume %.1f mm3, layers %d\n", info.layers[20].areaMm2, rep.volumeMm3, rep.layerCount);
+  CHECK(std::fabs(info.layers[20].areaMm2 - 100.f) < 6.f);  // 10x10 mm; partly covered edge pixels count fully
+  CHECK(std::fabs(rep.volumeMm3 - 99.0) < 3.0);             // 10x10 mm over 33 filled layers of 0.03 mm
+}
+
+TEST(ctb_vendor_sample_regression) {
+  const char* env = std::getenv("RS_CTB_SAMPLE");
+  const std::string path = env ? env : "";
+  std::ifstream probe(path, std::ios::binary);
+  if (path.empty() || !probe) {
+    std::printf("    (skipped: set RS_CTB_SAMPLE to a vendor-written Saturn 4 Ultra .ctb)\n");
+    return;
+  }
+  probe.close();
+  CtbInfo info;
+  std::string err;
+  CHECK(readCtbInfo(path, info, err));
+  CHECK(info.crcOk && info.signatureOk);  // our checks agree with the vendor's file
+  CHECK(info.layerCount == 667 && info.xres == 11520 && info.yres == 5120);
+  CHECK(info.machineName == "ELEGOO Saturn 4 Ultra");
+
+  // Decode vendor layer 0, then re-encode its pixels: the stream must be byte-identical.
+  std::vector<uint8_t> vendor;
+  CHECK(readCtbLayer(path, info, 0, vendor, err));
+  CtbRleEncoder enc;
+  for (size_t i = 0; i < vendor.size();) {
+    size_t j = i;
+    while (j < vendor.size() && vendor[j] == vendor[i]) ++j;
+    enc.put(vendor[i], j - i);
+    i = j;
+  }
+  const auto rle = enc.finish();
+  std::ifstream f(path, std::ios::binary);
+  std::vector<uint8_t> raw(info.layers[0].dataSize);
+  f.seekg(info.layers[0].dataOffset);
+  f.read(reinterpret_cast<char*>(raw.data()), static_cast<std::streamsize>(raw.size()));
+  ctbCrypt(info.xorKey, 0, raw.data(), raw.size());
+  CHECK(rle == raw);
+
+  // Slice the same 20 mm cube with the catalog profile and compare pixels with the vendor's.
+  Catalog cat = Catalog::builtIn();
+  const CatalogEntry* sat = cat.find("elegoo-saturn-4-ultra");
+  SliceJobInput in;
+  in.mesh = Mesh::makeBox(20, 20, 20);
+  in.printer = sat->printer;
+  in.print = sat->print;
+  in.resin = sat->resin;
+  const std::string out = tempPath("cube_sat.ctb");
+  SliceReport rep;
+  CHECK(sliceToFile(in, out, nullptr, &rep, err));
+  CtbInfo mine;
+  CHECK(readCtbInfo(out, mine, err));
+  CHECK(mine.crcOk && mine.signatureOk);
+  CHECK(mine.layerCount == info.layerCount && mine.bottomLayers == info.bottomLayers && mine.transition == info.transition);
+  CHECK(std::fabs(mine.layers[3].exposure - info.layers[3].exposure) < 1e-3);
+  CHECK(std::fabs(mine.layers[16].z - info.layers[16].z) < 1e-4);
+  std::vector<uint8_t> ours;
+  CHECK(readCtbLayer(out, mine, 100, ours, err));
+  size_t diff = 0, maxDiff = 0;
+  for (size_t i = 0; i < ours.size(); ++i)
+    if (ours[i] != vendor[i]) {
+      ++diff;
+      maxDiff = std::max<size_t>(maxDiff, ours[i] > vendor[i] ? ours[i] - vendor[i] : vendor[i] - ours[i]);
+    }
+  std::printf("    pixels differing from the vendor layer: %zu (max level diff %zu)\n", diff, maxDiff);
+  CHECK(diff == 0 || maxDiff <= 1);
+  CHECK(std::fabs(mine.layers[100].areaMm2 - info.layers[100].areaMm2) < 0.01f);
+  CHECK(std::fabs(mine.milliliters - info.milliliters) < 0.05f);
+}
+
+TEST(ctb_vendor_sample_regression_16k) {
+  const char* env = std::getenv("RS_CTB_SAMPLE_16K");
+  const std::string path = env ? env : "";
+  std::ifstream probe(path, std::ios::binary);
+  if (path.empty() || !probe) {
+    std::printf("    (skipped: set RS_CTB_SAMPLE_16K to a vendor-written Saturn 4 Ultra 16K .ctb)\n");
+    return;
+  }
+  probe.close();
+  CtbInfo info;
+  std::string err;
+  CHECK(readCtbInfo(path, info, err));
+  CHECK(info.crcOk && info.signatureOk);
+  CHECK(info.machineName == "ELEGOO Saturn 4 Ultra 16K" && info.xres == 15120 && info.yres == 6230);
+
+  Catalog cat = Catalog::builtIn();
+  const CatalogEntry* e = cat.find("elegoo-saturn-4-ultra-16k");
+  CHECK(e != nullptr);
+  if (!e) return;
+  SliceJobInput in;
+  in.mesh = Mesh::makeBox(20, 20, 20);
+  in.printer = e->printer;
+  in.print = e->print;
+  in.resin = e->resin;
+  const std::string out = tempPath("cube_sat16.ctb");
+  CHECK(sliceToFile(in, out, nullptr, nullptr, err));
+  CtbInfo mine;
+  CHECK(readCtbInfo(out, mine, err));
+  CHECK(mine.crcOk && mine.signatureOk && mine.machineName == info.machineName);
+  CHECK(mine.layerCount == info.layerCount && mine.bottomLayers == info.bottomLayers);
+  CHECK(std::fabs(mine.layers[5].exposure - info.layers[5].exposure) < 1e-3);
+  CHECK(std::fabs(mine.layers[100].z - info.layers[100].z) < 1e-4);
+
+  std::vector<uint8_t> vendor, ours;
+  CHECK(readCtbLayer(path, info, 100, vendor, err));
+  CHECK(readCtbLayer(out, mine, 100, ours, err));
+  size_t diff = 0, maxDiff = 0;
+  for (size_t i = 0; i < ours.size() && i < vendor.size(); ++i)
+    if (ours[i] != vendor[i]) {
+      ++diff;
+      maxDiff = std::max<size_t>(maxDiff, ours[i] > vendor[i] ? ours[i] - vendor[i] : vendor[i] - ours[i]);
+    }
+  std::printf("    16K pixels differing from the vendor layer: %zu (max level diff %zu)\n", diff, maxDiff);
+  CHECK(diff == 0 || maxDiff <= 1);
+  CHECK(std::fabs(mine.layers[100].areaMm2 - info.layers[100].areaMm2) < 0.01f);
 }
 
 int main() {

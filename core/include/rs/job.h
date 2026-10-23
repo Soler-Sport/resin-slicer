@@ -35,8 +35,13 @@ struct JobControl {
   int threads = 0;  // 0 = hardware concurrency
 };
 
-bool sliceToGoo(const SliceJobInput& in, const std::string& outPath, JobControl* ctl, SliceReport* report,
-                std::string& err);
+// Slices and writes the file format selected by in.printer.format (Goo v5.1 or CTB v5).
+bool sliceToFile(const SliceJobInput& in, const std::string& outPath, JobControl* ctl, SliceReport* report,
+                 std::string& err);
+inline bool sliceToGoo(const SliceJobInput& in, const std::string& outPath, JobControl* ctl, SliceReport* report,
+                       std::string& err) {
+  return sliceToFile(in, outPath, ctl, report, err);
+}
 
 // Drops every mesh onto the platform (z = 0) and tiles them with `gap` mm between bounding boxes,
 // centred around the platform origin. A lone mesh is simply centred.

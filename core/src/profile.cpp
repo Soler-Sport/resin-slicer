@@ -43,8 +43,10 @@ LayerParams layerParams(const PrintProfile& p, int index) {
   lp.retractSpeed2 = p.retractSpeed2;
   lp.pwm = p.pwm;
   const int k = index - p.bottomLayers + 1;  // 1..transitionLayers
-  if (p.transitionLayers > 0 && k >= 1 && k <= p.transitionLayers)
-    lp.exposure = p.bottomExposure + (p.exposure - p.bottomExposure) * k / p.transitionLayers;
+  if (p.transitionLayers > 0 && k >= 1 && k <= p.transitionLayers) {
+    const double steps = p.transitionLayers + (p.transitionExclusiveEnd ? 1 : 0);
+    lp.exposure = p.bottomExposure + (p.exposure - p.bottomExposure) * k / steps;
+  }
   return lp;
 }
 
@@ -53,6 +55,15 @@ double estimateLayerSeconds(const LayerParams& lp) {
   return lp.exposure + lp.waitAfterCure + lp.waitAfterLift + lp.waitBeforeCure + move(lp.liftHeight, lp.liftSpeed) +
          move(lp.liftHeight2, lp.liftSpeed2) + move(lp.retractHeight, lp.retractSpeed) +
          move(lp.retractHeight2, lp.retractSpeed2);
+}
+
+double estimateJobSeconds(const PrintProfile& p, const PrinterProfile& printer, int layerCount) {
+  double total = 0;
+  for (int i = 0; i < layerCount; ++i) {
+    const LayerParams lp = layerParams(p, i);
+    total += (printer.estimateIgnoresMotion ? lp.exposure : estimateLayerSeconds(lp)) + printer.layerOverheadSec;
+  }
+  return total;
 }
 
 }  // namespace rs

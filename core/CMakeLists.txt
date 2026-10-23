@@ -1,5 +1,6 @@
 add_library(rs_core STATIC
   src/mesh.cpp
+  src/primitives.cpp
   src/mesh_io.cpp
   src/inflate.cpp
   src/mesh_io_3mf.cpp
@@ -12,6 +13,10 @@ add_library(rs_core STATIC
   src/preview.cpp
   src/profile.cpp
   src/job.cpp
+  src/crypto.cpp
+  src/ctb.cpp
+  src/json.cpp
+  src/catalog.cpp
 )
 target_include_directories(rs_core PUBLIC include)
 target_link_libraries(rs_core PUBLIC Threads::Threads)

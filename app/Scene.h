@@ -1,6 +1,7 @@
-// The set of models on the build platform.
+// The set of models on the build platform: placement, multi-selection, clipboard and undo history.
 #pragma once
 
+#include <QElapsedTimer>
 #include <QObject>
 #include <QString>
 #include <memory>
@@ -12,10 +13,12 @@
 
 struct ModelItem {
   QString name;
+  QString fileName;                // original file name with extension, for the composition sidecar
   std::shared_ptr<rs::Mesh> base;  // centred in XY, resting on z = 0
   rs::Placement pl;                // position.z is derived (see Scene::recompute)
   double lift = 0;                 // extra height above the platform, mm
   bool visible = true;
+  bool selected = false;
   rs::Mesh world;                  // base with `pl` applied
   rs::Box box;                     // bounds of `world`
 };
@@ -26,26 +29,89 @@ class Scene : public QObject {
   int count() const { return static_cast<int>(items_.size()); }
   ModelItem& at(int i) { return items_[static_cast<size_t>(i)]; }
   const ModelItem& at(int i) const { return items_[static_cast<size_t>(i)]; }
-  int selected() const { return sel_; }
 
-  int add(const QString& name, rs::Mesh mesh);
+  // --- selection: `selected()` is the primary model (the one the numeric fields show)
+  int selected() const { return sel_; }
+  std::vector<int> selection() const;
+  int selectedCount() const;
+  void select(int i);  // only model i, or nothing for -1
+  void toggleSelect(int i);
+  void selectAll();
+  void setSelection(const std::vector<int>& rows);
+  // Bounds of the visible selected models (invalid when there are none).
+  rs::Box selectionBox() const;
+
+  // --- content
+  int add(const QString& name, rs::Mesh mesh, const QString& fileName = {});
   int duplicate(int i);
+  void duplicateSelected();
   void remove(int i);
-  void select(int i);
+  void removeSelected();
+  void clear();
+  void copySelection();
+  bool hasClipboard() const { return !clipboard_.empty(); }
+  int paste();
   // Call after editing `pl`, `lift` or `visible` of item i.
   void touch(int i);
+  void setSelectedVisible(bool on);
+  void showAll();
+  void mirrorSelected();
+  void dropSelectedToPlatform();
+
+  // --- transformations of the whole selection (used by the 3D gizmo)
+  void translateSelected(const rs::Vec3& d);
+  // Rotates the selection as a rigid group about `anchor` by the world rotation `r`.
+  void rotateSelected(const rs::Mat3& r, const rs::Vec3& anchor);
+  // Scales along the world axes about `pivot` (factors > 0).
+  void scaleSelected(const rs::Vec3& f, const rs::Vec3& pivot);
 
   rs::Mesh combinedWorld() const;  // visible models only
   rs::Box combinedBox() const;
   void arrange(const rs::PrinterProfile& printer, double gap, std::vector<std::string>* warnings = nullptr);
-  void dropSelectedToPlatform();
+
+  // --- undo / redo. Edits that follow each other with the same key within a short time share one step.
+  void pushUndo(const QString& coalesceKey = {});
+  bool undo();
+  bool redo();
+  bool canUndo() const { return !undo_.empty(); }
+  bool canRedo() const { return !redo_.empty(); }
+
+  // Several changes made between begin/end produce one undo step and one update.
+  void beginBatch();
+  void endBatch();
 
  signals:
   void changed();
   void selectionChanged();
 
  private:
+  struct ItemState {
+    QString name, fileName;
+    std::shared_ptr<rs::Mesh> base;
+    rs::Placement pl;
+    double lift = 0;
+    bool visible = true, selected = false;
+  };
+  struct Snapshot {
+    std::vector<ItemState> items;
+    int primary = -1;
+  };
+
+  static ItemState stateOf(const ModelItem& m);
+  static ModelItem itemOf(const ItemState& s);
+  Snapshot capture() const;
+  void restore(const Snapshot& s);
   void recompute(int i);
+  void fixPrimary();
+  void notify(bool content, bool selection);
+
   std::vector<ModelItem> items_;
   int sel_ = -1;
+  std::vector<ItemState> clipboard_;
+  int pasteCount_ = 0;
+  std::vector<Snapshot> undo_, redo_;
+  QString lastKey_;
+  QElapsedTimer keyTimer_;
+  int batch_ = 0;
+  bool pendingContent_ = false, pendingSelection_ = false;
 };

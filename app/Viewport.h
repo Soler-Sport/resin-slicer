@@ -1,4 +1,4 @@
-// 3D view of the build platform and the models on it (OpenGL 3.3 core).
+// 3D view of the build platform and the models on it (OpenGL 3.3 core), with a transform gizmo.
 #pragma once
 
 #include <QMatrix4x4>
@@ -15,15 +15,34 @@
 class Viewport : public QOpenGLWidget, protected QOpenGLFunctions {
   Q_OBJECT
  public:
+  // Which manipulator is drawn on the selection: arrows, rings or scale handles.
+  enum class Tool { None, Move, Rotate, Scale };
+
   explicit Viewport(Scene* scene, QWidget* parent = nullptr);
   ~Viewport() override;
 
   void setPrinter(const rs::PrinterProfile& p);
-  // 0 isometric, 1 top, 2 front, 3 left
+  // 0 isometric, 1 top, 2 front, 3 left, 4 back, 5 right, 6 bottom
   void setPreset(int preset);
+  // Centres the camera on the visible models.
+  void fitAll();
+
+  void setTool(Tool t);
+  Tool tool() const { return tool_; }
+  void setXray(bool on);
+  bool xray() const { return xray_; }
+  void setOrtho(bool on);
+  bool ortho() const { return ortho_; }
+  // Axis scale handles scale all three axes together.
+  void setUniformScale(bool on) { uniformScale_ = on; }
+  float yawDeg() const { return yaw_; }
+  float pitchDeg() const { return pitch_; }
 
  signals:
+  void cameraChanged(float yawDeg, float pitchDeg);
   void picked(int index);
+  // Live readout while a gizmo handle is dragged; empty when the drag ends.
+  void gizmoInfo(const QString& text);
 
  protected:
   void initializeGL() override;
@@ -33,6 +52,8 @@ class Viewport : public QOpenGLWidget, protected QOpenGLFunctions {
   void mouseMoveEvent(QMouseEvent* e) override;
   void mouseReleaseEvent(QMouseEvent* e) override;
   void wheelEvent(QWheelEvent* e) override;
+  void keyPressEvent(QKeyEvent* e) override;
+  void leaveEvent(QEvent* e) override;
 
  private:
   struct Gpu {
@@ -42,14 +63,42 @@ class Viewport : public QOpenGLWidget, protected QOpenGLFunctions {
   struct Ray {
     QVector3D origin, dir;
   };
+  struct Part {
+    QVector4D color;
+    std::vector<float> v;
+  };
+  struct Drag {
+    bool active = false, moved = false;
+    int handle = -1;
+    Tool tool = Tool::None;
+    QVector3D anchor, pivot, axis, u, v, hit0;
+    QPointF center2d;
+    double s0 = 0, ang0 = 0, lastAng = 0, accum = 0, d0 = 1, len = 1, minZ = 0;
+    // result so far
+    QVector3D delta;
+    double degrees = 0;
+    QVector3D factors{1, 1, 1};
+  };
 
   void rebuild();
   Gpu upload(const std::vector<float>& data);
   void draw(const Gpu& g, GLenum mode, const QVector4D& color, bool flat);
   QMatrix4x4 viewMatrix() const;
   QMatrix4x4 projMatrix() const;
+  QVector3D eyePos() const;
   Ray rayAt(const QPoint& p) const;
   int pick(const QPoint& p) const;
+
+  // gizmo
+  bool gizmoAnchor(QVector3D& a) const;
+  float gizmoLen(const QVector3D& anchor) const;
+  QPointF project(const QMatrix4x4& vp, const QVector3D& w) const;
+  int hitTest(const QPoint& p) const;
+  void buildGizmo(std::vector<Part>& parts) const;
+  void drawGizmo();
+  void beginDrag(int handle, const QPoint& pos);
+  void updateDrag(const QPoint& pos, Qt::KeyboardModifiers mods);
+  void endDrag(bool commit);
 
   Scene* scene_;
   rs::PrinterProfile printer_;
@@ -58,11 +107,17 @@ class Viewport : public QOpenGLWidget, protected QOpenGLFunctions {
 
   QOpenGLShaderProgram prog_;
   QOpenGLVertexArrayObject vao_;
-  Gpu platform_, grid_, volume_;
+  Gpu platform_, grid_, border_, volume_;
   std::vector<Gpu> models_;
 
-  float yaw_ = -55.f, pitch_ = 32.f, dist_ = 520.f;
-  QVector3D target_{0, 0, 25};
+  float yaw_ = -55.f, pitch_ = 32.f, dist_ = 900.f;
+  QVector3D target_{0, 0, 0};
   QPoint lastPos_, pressPos_;
   bool moved_ = false;
+  bool xray_ = false, ortho_ = false, uniformScale_ = true;
+
+  Tool tool_ = Tool::None;
+  int hover_ = -1;
+  Drag drag_;
+  QMatrix4x4 preview_;  // applied to the selected models while a gizmo drag is in progress
 };

@@ -19,10 +19,7 @@ struct GooLayer {
   std::vector<std::vector<uint8_t>> parts;  // one finished VUF block per image section
 };
 
-struct GooStats {
-  uint32_t printSeconds = 0;
-  float volumeMm3 = 0, grams = 0, cost = 0;
-};
+using GooStats = JobStats;
 
 struct GooWriteInput {
   PrinterProfile printer;

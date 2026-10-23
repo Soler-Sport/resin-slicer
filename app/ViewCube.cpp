@@ -1,0 +1,135 @@
+#include "ViewCube.h"
+
+#include <QMouseEvent>
+#include <QPainter>
+#include <algorithm>
+#include <cmath>
+
+namespace {
+
+constexpr double kDeg = 3.14159265358979323846 / 180.0;
+constexpr double kScale = 25.0;  // pixels per half edge
+
+struct V {
+  double x, y, z;
+};
+double dot(const V& a, const V& b) { return a.x * b.x + a.y * b.y + a.z * b.z; }
+V cross(const V& a, const V& b) { return {a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x}; }
+V norm(const V& a) {
+  const double l = std::sqrt(dot(a, a));
+  return {a.x / l, a.y / l, a.z / l};
+}
+
+const char* label(int preset) {
+  switch (preset) {
+    case 1: return "ВЕРХ";
+    case 2: return "ПЕРЕД";
+    case 3: return "ЛЕВО";
+    case 4: return "ЗАД";
+    case 5: return "ПРАВО";
+    default: return "НИЗ";
+  }
+}
+
+}  // namespace
+
+ViewCube::ViewCube(QWidget* parent) : QWidget(parent) {
+  setFixedSize(100, 100);
+  setMouseTracking(true);
+  setCursor(Qt::PointingHandCursor);
+}
+
+void ViewCube::setCamera(float yawDeg, float pitchDeg) {
+  yaw_ = yawDeg;
+  pitch_ = pitchDeg;
+  update();
+}
+
+std::vector<ViewCube::Face> ViewCube::visibleFaces() const {
+  const double cp = std::cos(pitch_ * kDeg), sp = std::sin(pitch_ * kDeg);
+  const V eye{cp * std::cos(yaw_ * kDeg), cp * std::sin(yaw_ * kDeg), sp};  // towards the camera
+  const V fwd{-eye.x, -eye.y, -eye.z};
+  const V right = norm(cross(fwd, V{0, 0, 1}));
+  const V up = cross(right, fwd);
+  const double cx = width() / 2.0, cy = height() / 2.0;
+  const double e[3] = {eye.x, eye.y, eye.z};
+
+  std::vector<Face> faces;
+  for (int a = 0; a < 3; ++a)
+    for (int sgn : {-1, 1}) {
+      if (sgn * e[a] <= 0.001) continue;  // back-facing
+      Face f;
+      // Viewport presets: top/bottom = +Z/-Z, front/back = -Y/+Y, left/right = -X/+X.
+      f.preset = a == 2 ? (sgn > 0 ? 1 : 6) : a == 1 ? (sgn < 0 ? 2 : 4) : (sgn < 0 ? 3 : 5);
+      f.depth = sgn * e[a];
+      const int b = (a + 1) % 3, c = (a + 2) % 3;
+      const double corners[4][2] = {{-1, -1}, {1, -1}, {1, 1}, {-1, 1}};
+      for (const auto& q : corners) {
+        double p3[3];
+        p3[a] = sgn;
+        p3[b] = q[0];
+        p3[c] = q[1];
+        const V v{p3[0], p3[1], p3[2]};
+        f.poly << QPointF(cx + dot(v, right) * kScale, cy - dot(v, up) * kScale);
+      }
+      faces.push_back(std::move(f));
+    }
+  return faces;
+}
+
+int ViewCube::faceAt(const QPointF& p) const {
+  std::vector<Face> faces = visibleFaces();
+  std::sort(faces.begin(), faces.end(), [](const Face& a, const Face& b) { return a.depth > b.depth; });
+  for (const Face& f : faces)
+    if (f.poly.containsPoint(p, Qt::OddEvenFill)) return f.preset;
+  return 0;
+}
+
+void ViewCube::paintEvent(QPaintEvent*) {
+  QPainter p(this);
+  p.setRenderHint(QPainter::Antialiasing, true);
+  std::vector<Face> faces = visibleFaces();
+  std::sort(faces.begin(), faces.end(), [](const Face& a, const Face& b) { return a.depth < b.depth; });
+  QFont f = font();
+  f.setPixelSize(8);
+  f.setBold(true);
+  p.setFont(f);
+  for (const Face& face : faces) {
+    p.setPen(QPen(QColor("#1d1f22"), 1.2));
+    p.setBrush(face.preset == hover_ ? QColor("#1a8cff") : QColor("#4b4f55"));
+    p.drawPolygon(face.poly);
+    // The face area shrinks when it is seen edge-on: only label faces that are large enough.
+    double area = 0;
+    for (int i = 0; i < face.poly.size(); ++i) {
+      const QPointF a = face.poly[i], b = face.poly[(i + 1) % face.poly.size()];
+      area += a.x() * b.y() - b.x() * a.y();
+    }
+    if (std::fabs(area) / 2 < 380) continue;
+    const QString text = QString::fromUtf8(label(face.preset));
+    const QRectF box = face.poly.boundingRect();
+    if (p.fontMetrics().horizontalAdvance(text) > box.width() - 4) continue;  // a narrow face cannot hold the label
+    p.setPen(QColor("#f0f2f4"));
+    p.drawText(box, Qt::AlignCenter, text);
+  }
+}
+
+void ViewCube::mouseMoveEvent(QMouseEvent* e) {
+  const int h = faceAt(e->position());
+  if (h != hover_) {
+    hover_ = h;
+    update();
+  }
+}
+
+void ViewCube::mousePressEvent(QMouseEvent* e) {
+  if (e->button() != Qt::LeftButton) return;
+  const int h = faceAt(e->position());
+  if (h) emit faceClicked(h);
+}
+
+void ViewCube::leaveEvent(QEvent*) {
+  if (hover_ != 0) {
+    hover_ = 0;
+    update();
+  }
+}

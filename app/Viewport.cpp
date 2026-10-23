@@ -1,5 +1,6 @@
 #include "Viewport.h"
 
+#include <QKeyEvent>
 #include <QMouseEvent>
 #include <QWheelEvent>
 #include <algorithm>
@@ -8,13 +9,18 @@
 namespace {
 
 constexpr float kDeg = 3.14159265f / 180.f;
+constexpr float kFov = 24.f;  // narrow field of view keeps verticals nearly parallel
+constexpr double kPi = 3.14159265358979323846;
+
+using V3 = QVector3D;
 
 const char* kVert = R"(#version 330 core
 layout(location=0) in vec3 pos;
 layout(location=1) in vec3 nrm;
 uniform mat4 mvp;
+uniform mat4 model;
 out vec3 vN;
-void main() { vN = nrm; gl_Position = mvp * vec4(pos, 1.0); }
+void main() { vN = mat3(model) * nrm; gl_Position = mvp * model * vec4(pos, 1.0); }
 )";
 
 const char* kFrag = R"(#version 330 core
@@ -34,22 +40,137 @@ void pushV(std::vector<float>& v, float x, float y, float z, float nx = 0, float
   v.insert(v.end(), {x, y, z, nx, ny, nz});
 }
 
+void pushTri(std::vector<float>& v, const V3& a, const V3& b, const V3& c) {
+  for (const V3* p : {&a, &b, &c}) pushV(v, p->x(), p->y(), p->z());
+}
+
+// Two unit vectors perpendicular to `axis` (and to each other) with u x v = axis.
+void basisFor(const V3& axis, V3& u, V3& v) {
+  const V3 h = std::fabs(axis.z()) < 0.9f ? V3(0, 0, 1) : V3(1, 0, 0);
+  u = V3::crossProduct(h, axis).normalized();
+  v = V3::crossProduct(axis, u);
+}
+
+void addTube(std::vector<float>& out, const V3& a, const V3& b, float r, int sides = 8) {
+  V3 axis = b - a;
+  if (axis.length() < 1e-6f) return;
+  axis.normalize();
+  V3 u, v;
+  basisFor(axis, u, v);
+  for (int k = 0; k < sides; ++k) {
+    const float t0 = 2.f * static_cast<float>(kPi) * k / sides, t1 = 2.f * static_cast<float>(kPi) * (k + 1) / sides;
+    const V3 o0 = (std::cos(t0) * u + std::sin(t0) * v) * r, o1 = (std::cos(t1) * u + std::sin(t1) * v) * r;
+    pushTri(out, a + o0, b + o0, b + o1);
+    pushTri(out, a + o0, b + o1, a + o1);
+  }
+}
+
+void addCone(std::vector<float>& out, const V3& base, const V3& tip, float r, int sides = 14) {
+  V3 axis = (tip - base).normalized();
+  V3 u, v;
+  basisFor(axis, u, v);
+  for (int k = 0; k < sides; ++k) {
+    const float t0 = 2.f * static_cast<float>(kPi) * k / sides, t1 = 2.f * static_cast<float>(kPi) * (k + 1) / sides;
+    const V3 o0 = (std::cos(t0) * u + std::sin(t0) * v) * r, o1 = (std::cos(t1) * u + std::sin(t1) * v) * r;
+    pushTri(out, base + o0, base + o1, tip);
+    pushTri(out, base, base + o1, base + o0);
+  }
+}
+
+void addCube(std::vector<float>& out, const V3& c, float h) {
+  const V3 p[8] = {c + V3(-h, -h, -h), c + V3(h, -h, -h), c + V3(h, h, -h), c + V3(-h, h, -h),
+                   c + V3(-h, -h, h),  c + V3(h, -h, h),  c + V3(h, h, h),  c + V3(-h, h, h)};
+  const int f[6][4] = {{0, 1, 2, 3}, {4, 7, 6, 5}, {0, 4, 5, 1}, {1, 5, 6, 2}, {2, 6, 7, 3}, {3, 7, 4, 0}};
+  for (const auto& q : f) {
+    pushTri(out, p[q[0]], p[q[1]], p[q[2]]);
+    pushTri(out, p[q[0]], p[q[2]], p[q[3]]);
+  }
+}
+
+void addRing(std::vector<float>& out, const V3& center, const V3& axis, float radius, float tube, int n = 64) {
+  V3 u, v;
+  basisFor(axis, u, v);
+  V3 prev = center + radius * u;
+  for (int k = 1; k <= n; ++k) {
+    const float t = 2.f * static_cast<float>(kPi) * k / n;
+    const V3 cur = center + radius * (std::cos(t) * u + std::sin(t) * v);
+    addTube(out, prev, cur, tube, 6);
+    prev = cur;
+  }
+}
+
+QVector4D axisColor(int axis, bool hot) {
+  static const QVector4D base[3] = {{0.92f, 0.32f, 0.32f, 1.f}, {0.36f, 0.78f, 0.38f, 1.f}, {0.33f, 0.55f, 0.95f, 1.f}};
+  QVector4D c = base[axis];
+  if (hot) c = QVector4D(c.x() * 0.4f + 0.6f, c.y() * 0.4f + 0.6f, c.z() * 0.4f + 0.6f, 1.f);
+  return c;
+}
+
+V3 axisVec(int a) { return a == 0 ? V3(1, 0, 0) : (a == 1 ? V3(0, 1, 0) : V3(0, 0, 1)); }
+
+double segDist(const QPointF& p, const QPointF& a, const QPointF& b) {
+  const QPointF ab = b - a;
+  const double l2 = ab.x() * ab.x() + ab.y() * ab.y();
+  double t = l2 > 1e-9 ? ((p.x() - a.x()) * ab.x() + (p.y() - a.y()) * ab.y()) / l2 : 0.0;
+  t = std::clamp(t, 0.0, 1.0);
+  const QPointF q = a + ab * t;
+  return std::hypot(p.x() - q.x(), p.y() - q.y());
+}
+
+bool insideQuad(const QPointF& p, const QPointF q[4]) {
+  int pos = 0, neg = 0;
+  for (int i = 0; i < 4; ++i) {
+    const QPointF a = q[i], b = q[(i + 1) % 4];
+    const double c = (b.x() - a.x()) * (p.y() - a.y()) - (b.y() - a.y()) * (p.x() - a.x());
+    (c >= 0 ? pos : neg)++;
+  }
+  return pos == 0 || neg == 0;
+}
+
+// Parameter s of the point on the line p0 + s*u (|u| = 1) that is closest to the ray.
+double lineParam(const V3& rayOrigin, const V3& rayDir, const V3& p0, const V3& u) {
+  const V3 w0 = p0 - rayOrigin;
+  const double b = V3::dotProduct(u, rayDir), d = V3::dotProduct(u, w0), e = V3::dotProduct(rayDir, w0);
+  const double den = 1.0 - b * b;
+  if (std::fabs(den) < 1e-6) return 0;
+  return (b * e - d) / den;
+}
+
+bool planeHit(const V3& rayOrigin, const V3& rayDir, const V3& point, const V3& normal, V3& out) {
+  const double den = V3::dotProduct(normal, rayDir);
+  if (std::fabs(den) < 1e-5) return false;
+  const double t = V3::dotProduct(normal, point - rayOrigin) / den;
+  if (t <= 0) return false;
+  out = rayOrigin + rayDir * static_cast<float>(t);
+  return true;
+}
+
+QString signedMm(double v) {
+  const QString sign = v >= 0 ? QString("+") : QString::fromUtf8("−");
+  return sign + QString::number(std::fabs(v), 'f', 1);
+}
+
 }  // namespace
 
 Viewport::Viewport(Scene* scene, QWidget* parent) : QOpenGLWidget(parent), scene_(scene) {
   setMinimumSize(320, 240);
   setFocusPolicy(Qt::StrongFocus);
+  setMouseTracking(true);
   connect(scene_, &Scene::changed, this, [this] {
     dirty_ = true;
     update();
   });
-  connect(scene_, &Scene::selectionChanged, this, [this] { update(); });
+  connect(scene_, &Scene::selectionChanged, this, [this] {
+    if (drag_.active) endDrag(false);
+    update();
+  });
 }
 
 Viewport::~Viewport() {
   makeCurrent();
   platform_ = Gpu();
   grid_ = Gpu();
+  border_ = Gpu();
   volume_ = Gpu();
   models_.clear();
   doneCurrent();
@@ -58,17 +179,54 @@ Viewport::~Viewport() {
 void Viewport::setPrinter(const rs::PrinterProfile& p) {
   printer_ = p;
   dirty_ = true;
-  dist_ = static_cast<float>(std::max(p.sizeX, p.sizeY) * 1.7);
+  // Fit the platform: half-extent / tan(fov/2), with margin for the isometric tilt.
+  dist_ = static_cast<float>(std::max(p.sizeX, p.sizeY) * 0.5 / std::tan(kFov * 0.5f * kDeg) * 1.15);
+  target_ = QVector3D(0, 0, 0);
   update();
 }
 
 void Viewport::setPreset(int preset) {
   switch (preset) {
-    case 1: yaw_ = -90.f; pitch_ = 89.f; break;
-    case 2: yaw_ = -90.f; pitch_ = 2.f; break;
-    case 3: yaw_ = 180.f; pitch_ = 2.f; break;
+    case 1: yaw_ = -90.f; pitch_ = 89.f; break;   // top
+    case 2: yaw_ = -90.f; pitch_ = 2.f; break;    // front
+    case 3: yaw_ = 180.f; pitch_ = 2.f; break;    // left
+    case 4: yaw_ = 90.f; pitch_ = 2.f; break;     // back
+    case 5: yaw_ = 0.f; pitch_ = 2.f; break;      // right
+    case 6: yaw_ = -90.f; pitch_ = -89.f; break;  // bottom
     default: yaw_ = -55.f; pitch_ = 32.f; break;
   }
+  target_ = QVector3D(0, 0, 0);
+  update();
+  emit cameraChanged(yaw_, pitch_);
+}
+
+void Viewport::fitAll() {
+  const rs::Box b = scene_->combinedBox();
+  if (!b.valid()) {
+    setPrinter(printer_);
+    return;
+  }
+  const rs::Vec3 c = b.center(), s = b.size();
+  target_ = V3(static_cast<float>(c.x), static_cast<float>(c.y), static_cast<float>(c.z));
+  const float r = 0.5f * static_cast<float>(rs::length(s));
+  dist_ = std::clamp(std::max(150.f, r / std::tan(kFov * 0.5f * kDeg) * 1.25f), 40.f, 4000.f);
+  update();
+}
+
+void Viewport::setTool(Tool t) {
+  if (drag_.active) endDrag(false);
+  tool_ = t;
+  hover_ = -1;
+  update();
+}
+
+void Viewport::setXray(bool on) {
+  xray_ = on;
+  update();
+}
+
+void Viewport::setOrtho(bool on) {
+  ortho_ = on;
   update();
 }
 
@@ -114,6 +272,16 @@ void Viewport::rebuild() {
   grid_ = upload(d);
 
   d.clear();
+  {
+    const float c[4][2] = {{-W / 2, -H / 2}, {W / 2, -H / 2}, {W / 2, H / 2}, {-W / 2, H / 2}};
+    for (int i = 0; i < 4; ++i) {
+      pushV(d, c[i][0], c[i][1], 0.08f);
+      pushV(d, c[(i + 1) % 4][0], c[(i + 1) % 4][1], 0.08f);
+    }
+  }
+  border_ = upload(d);
+
+  d.clear();
   const float xs[2] = {-W / 2, W / 2}, ys[2] = {-H / 2, H / 2};
   for (int i = 0; i < 2; ++i)
     for (int j = 0; j < 2; ++j) {
@@ -145,17 +313,26 @@ void Viewport::rebuild() {
   }
 }
 
-QMatrix4x4 Viewport::viewMatrix() const {
+QVector3D Viewport::eyePos() const {
   const float cy = std::cos(pitch_ * kDeg), sy = std::sin(pitch_ * kDeg);
-  const QVector3D eye = target_ + dist_ * QVector3D(cy * std::cos(yaw_ * kDeg), cy * std::sin(yaw_ * kDeg), sy);
+  return target_ + dist_ * QVector3D(cy * std::cos(yaw_ * kDeg), cy * std::sin(yaw_ * kDeg), sy);
+}
+
+QMatrix4x4 Viewport::viewMatrix() const {
   QMatrix4x4 v;
-  v.lookAt(eye, target_, QVector3D(0, 0, 1));
+  v.lookAt(eyePos(), target_, QVector3D(0, 0, 1));
   return v;
 }
 
 QMatrix4x4 Viewport::projMatrix() const {
   QMatrix4x4 p;
-  p.perspective(38.f, static_cast<float>(width()) / std::max(1, height()), 5.f, 8000.f);
+  const float aspect = static_cast<float>(width()) / std::max(1, height());
+  if (ortho_) {
+    const float hh = dist_ * std::tan(kFov * 0.5f * kDeg), hw = hh * aspect;
+    p.ortho(-hw, hw, -hh, hh, 10.f, 10000.f);
+  } else {
+    p.perspective(kFov, aspect, 10.f, 10000.f);
+  }
   return p;
 }
 
@@ -175,7 +352,7 @@ void Viewport::draw(const Gpu& g, GLenum mode, const QVector4D& color, bool flat
 void Viewport::paintGL() {
   if (!glReady_) return;
   if (dirty_) rebuild();
-  glClearColor(0.07f, 0.08f, 0.10f, 1.f);
+  glClearColor(0.129f, 0.129f, 0.129f, 1.f);
   glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
   glEnable(GL_DEPTH_TEST);
   glEnable(GL_BLEND);
@@ -185,28 +362,40 @@ void Viewport::paintGL() {
   vao_.bind();
   const QMatrix4x4 mvp = projMatrix() * viewMatrix();
   prog_.setUniformValue("mvp", mvp);
+  prog_.setUniformValue("model", QMatrix4x4());
   prog_.setUniformValue("lightDir", QVector3D(-0.4f, -0.6f, 0.8f));
 
-  draw(platform_, GL_TRIANGLES, QVector4D(0.105f, 0.13f, 0.17f, 1.f), true);
-  draw(grid_, GL_LINES, QVector4D(0.20f, 0.24f, 0.30f, 1.f), true);
-  draw(volume_, GL_LINES, QVector4D(0.30f, 0.35f, 0.43f, 0.45f), true);
+  draw(platform_, GL_TRIANGLES, QVector4D(0.205f, 0.205f, 0.215f, 1.f), true);
+  draw(grid_, GL_LINES, QVector4D(0.31f, 0.31f, 0.325f, 1.f), true);
+  draw(border_, GL_LINES, QVector4D(0.78f, 0.80f, 0.82f, 1.f), true);
+  // The full-height build volume is only shown when a model reaches near the height limit.
+  bool nearTop = false;
+  for (int i = 0; i < scene_->count(); ++i)
+    if (scene_->at(i).visible && scene_->at(i).box.mx.z > printer_.sizeZ * 0.8) nearTop = true;
+  if (nearTop) draw(volume_, GL_LINES, QVector4D(0.30f, 0.35f, 0.43f, 0.45f), true);
 
-  for (size_t i = 0; i < models_.size(); ++i) {
+  if (xray_) glDepthMask(GL_FALSE);
+  for (size_t i = 0; i < models_.size() && static_cast<int>(i) < scene_->count(); ++i) {
     const ModelItem& it = scene_->at(static_cast<int>(i));
     if (!it.visible) continue;
-    const bool sel = static_cast<int>(i) == scene_->selected();
     const bool outside = it.box.mn.x < -printer_.sizeX / 2 || it.box.mx.x > printer_.sizeX / 2 ||
                          it.box.mn.y < -printer_.sizeY / 2 || it.box.mx.y > printer_.sizeY / 2 ||
                          it.box.mx.z > printer_.sizeZ;
-    QVector4D col = sel ? QVector4D(0.95f, 0.64f, 0.23f, 1.f) : QVector4D(0.56f, 0.70f, 0.88f, 1.f);
+    QVector4D col = it.selected ? QVector4D(0.05f, 0.48f, 0.82f, 1.f) : QVector4D(0.74f, 0.76f, 0.79f, 1.f);
     if (outside) col = QVector4D(0.90f, 0.35f, 0.35f, 1.f);
+    if (xray_) col.setW(0.35f);
+    prog_.setUniformValue("model", drag_.active && drag_.moved && it.selected ? preview_ : QMatrix4x4());
     draw(models_[i], GL_TRIANGLES, col, false);
   }
+  if (xray_) glDepthMask(GL_TRUE);
+  prog_.setUniformValue("model", QMatrix4x4());
+
+  drawGizmo();
   vao_.release();
   prog_.release();
 }
 
-QVector3D unproj(const QMatrix4x4& inv, float x, float y, float z) {
+QVector3D unprojPoint(const QMatrix4x4& inv, float x, float y, float z) {
   const QVector4D p = inv * QVector4D(x, y, z, 1.f);
   return QVector3D(p.x(), p.y(), p.z()) / p.w();
 }
@@ -215,7 +404,7 @@ Viewport::Ray Viewport::rayAt(const QPoint& p) const {
   const QMatrix4x4 inv = (projMatrix() * viewMatrix()).inverted();
   const float nx = 2.f * p.x() / std::max(1, width()) - 1.f;
   const float ny = 1.f - 2.f * p.y() / std::max(1, height());
-  const QVector3D a = unproj(inv, nx, ny, -1.f), b = unproj(inv, nx, ny, 1.f);
+  const QVector3D a = unprojPoint(inv, nx, ny, -1.f), b = unprojPoint(inv, nx, ny, 1.f);
   return {a, (b - a).normalized()};
 }
 
@@ -249,31 +438,313 @@ int Viewport::pick(const QPoint& p) const {
   return best;
 }
 
+// ------------------------------------------------------------------ gizmo
+
+bool Viewport::gizmoAnchor(QVector3D& a) const {
+  if (tool_ == Tool::None) return false;
+  const rs::Box b = scene_->selectionBox();
+  if (!b.valid()) return false;
+  const rs::Vec3 c = b.center();
+  a = V3(static_cast<float>(c.x), static_cast<float>(c.y), static_cast<float>(c.z));
+  if (drag_.active && drag_.tool == Tool::Move) a += drag_.delta;
+  return true;
+}
+
+float Viewport::gizmoLen(const QVector3D& anchor) const {
+  const float d = ortho_ ? dist_ : (eyePos() - anchor).length();
+  return std::max(4.f, d * 0.085f);
+}
+
+QPointF Viewport::project(const QMatrix4x4& vp, const QVector3D& w) const {
+  const QVector4D c = vp * QVector4D(w, 1.f);
+  if (c.w() < 1e-4f) return QPointF(-1e6, -1e6);
+  return QPointF((c.x() / c.w() * 0.5 + 0.5) * width(), (0.5 - c.y() / c.w() * 0.5) * height());
+}
+
+// Handle ids: 0..2 = X/Y/Z axis (arrow, ring or scale handle), 3 = XY plane (move), 4 = centre (scale).
+int Viewport::hitTest(const QPoint& p) const {
+  V3 A;
+  if (!gizmoAnchor(A)) return -1;
+  const float L = gizmoLen(A);
+  const QMatrix4x4 vp = projMatrix() * viewMatrix();
+  const QPointF m(p), a2 = project(vp, A);
+  double best = 1e9;
+  int bestH = -1;
+  auto consider = [&](int h, double d, double limit) {
+    if (d < limit && d < best) {
+      best = d;
+      bestH = h;
+    }
+  };
+  if (tool_ == Tool::Move) {
+    for (int i = 0; i < 3; ++i) consider(i, segDist(m, a2, project(vp, A + axisVec(i) * L)), 9.0);
+    if (bestH < 0) {
+      const V3 ex = axisVec(0), ey = axisVec(1);
+      const QPointF q[4] = {project(vp, A + (ex + ey) * (0.22f * L)), project(vp, A + (ex * 0.42f + ey * 0.22f) * L),
+                            project(vp, A + (ex + ey) * (0.42f * L)), project(vp, A + (ex * 0.22f + ey * 0.42f) * L)};
+      if (insideQuad(m, q)) bestH = 3;
+    }
+  } else if (tool_ == Tool::Rotate) {
+    for (int i = 0; i < 3; ++i) {
+      V3 u, v;
+      basisFor(axisVec(i), u, v);
+      QPointF prev = project(vp, A + 0.9f * L * u);
+      for (int k = 1; k <= 48; ++k) {
+        const float t = 2.f * static_cast<float>(kPi) * k / 48;
+        const QPointF cur = project(vp, A + 0.9f * L * (std::cos(t) * u + std::sin(t) * v));
+        consider(i, segDist(m, prev, cur), 8.0);
+        prev = cur;
+      }
+    }
+  } else if (tool_ == Tool::Scale) {
+    if (std::hypot(m.x() - a2.x(), m.y() - a2.y()) < 11.0) return 4;
+    for (int i = 0; i < 3; ++i) consider(i, segDist(m, a2, project(vp, A + axisVec(i) * (0.9f * L))), 9.0);
+  }
+  return bestH;
+}
+
+void Viewport::buildGizmo(std::vector<Part>& parts) const {
+  V3 A;
+  if (!gizmoAnchor(A)) return;
+  const float L = gizmoLen(A);
+  const int active = drag_.active ? drag_.handle : hover_;
+  auto hot = [&](int h) { return h == active; };
+
+  if (tool_ == Tool::Move) {
+    for (int i = 0; i < 3; ++i) {
+      Part pt;
+      pt.color = axisColor(i, hot(i));
+      const V3 e = axisVec(i);
+      addTube(pt.v, A, A + e * (0.82f * L), L * (hot(i) ? 0.016f : 0.008f), 6);
+      addCone(pt.v, A + e * (0.8f * L), A + e * L, L * (hot(i) ? 0.06f : 0.045f), 12);
+      parts.push_back(std::move(pt));
+    }
+    Part plane;
+    plane.color = hot(3) ? QVector4D(1.f, 0.9f, 0.4f, 0.75f) : QVector4D(0.95f, 0.8f, 0.3f, 0.3f);
+    const V3 ex = axisVec(0), ey = axisVec(1);
+    const V3 q0 = A + (ex + ey) * (0.22f * L), q1 = A + (ex * 0.42f + ey * 0.22f) * L, q2 = A + (ex + ey) * (0.42f * L),
+             q3 = A + (ex * 0.22f + ey * 0.42f) * L;
+    pushTri(plane.v, q0, q1, q2);
+    pushTri(plane.v, q0, q2, q3);
+    parts.push_back(std::move(plane));
+  } else if (tool_ == Tool::Rotate) {
+    for (int i = 0; i < 3; ++i) {
+      Part pt;
+      pt.color = axisColor(i, hot(i));
+      addRing(pt.v, A, axisVec(i), 0.9f * L, L * (hot(i) ? 0.014f : 0.007f));
+      parts.push_back(std::move(pt));
+    }
+  } else if (tool_ == Tool::Scale) {
+    for (int i = 0; i < 3; ++i) {
+      Part pt;
+      pt.color = axisColor(i, hot(i));
+      const V3 e = axisVec(i);
+      addTube(pt.v, A, A + e * (0.9f * L), L * (hot(i) ? 0.016f : 0.008f), 6);
+      addCube(pt.v, A + e * (0.9f * L), L * (hot(i) ? 0.055f : 0.045f));
+      parts.push_back(std::move(pt));
+    }
+    Part c;
+    c.color = hot(4) ? QVector4D(1.f, 1.f, 1.f, 1.f) : QVector4D(0.85f, 0.88f, 0.92f, 1.f);
+    addCube(c.v, A, L * 0.06f);
+    parts.push_back(std::move(c));
+  }
+}
+
+void Viewport::drawGizmo() {
+  std::vector<Part> parts;
+  buildGizmo(parts);
+  if (parts.empty()) return;
+  glDisable(GL_DEPTH_TEST);
+  for (const Part& p : parts) {
+    const Gpu g = upload(p.v);
+    draw(g, GL_TRIANGLES, p.color, true);
+  }
+  glEnable(GL_DEPTH_TEST);
+}
+
+void Viewport::beginDrag(int handle, const QPoint& pos) {
+  V3 A;
+  if (!gizmoAnchor(A)) return;
+  const rs::Box b = scene_->selectionBox();
+  drag_ = Drag();
+  drag_.active = true;
+  drag_.handle = handle;
+  drag_.tool = tool_;
+  drag_.anchor = A;
+  drag_.pivot = V3(A.x(), A.y(), static_cast<float>(b.mn.z));
+  drag_.minZ = b.mn.z;
+  drag_.len = gizmoLen(A);
+  const Ray r = rayAt(pos);
+  if (tool_ == Tool::Move) {
+    if (handle < 3) {
+      drag_.axis = axisVec(handle);
+      drag_.s0 = lineParam(r.origin, r.dir, A, drag_.axis);
+    } else if (!planeHit(r.origin, r.dir, A, V3(0, 0, 1), drag_.hit0)) {
+      drag_ = Drag();
+      return;
+    }
+  } else if (tool_ == Tool::Rotate) {
+    drag_.axis = axisVec(handle);
+    basisFor(drag_.axis, drag_.u, drag_.v);
+    V3 hit;
+    if (!planeHit(r.origin, r.dir, A, drag_.axis, hit)) {
+      drag_ = Drag();
+      return;
+    }
+    drag_.ang0 = drag_.lastAng = std::atan2(V3::dotProduct(hit - A, drag_.v), V3::dotProduct(hit - A, drag_.u));
+  } else if (tool_ == Tool::Scale) {
+    if (handle < 3) {
+      drag_.axis = axisVec(handle);
+      drag_.s0 = lineParam(r.origin, r.dir, A, drag_.axis);
+    } else {
+      drag_.center2d = project(projMatrix() * viewMatrix(), A);
+      drag_.d0 = std::hypot(pos.x() - drag_.center2d.x(), pos.y() - drag_.center2d.y());
+    }
+  }
+  update();
+}
+
+void Viewport::updateDrag(const QPoint& pos, Qt::KeyboardModifiers mods) {
+  Drag& d = drag_;
+  const Ray r = rayAt(pos);
+  QString info;
+  if (d.tool == Tool::Move) {
+    V3 delta;
+    if (d.handle < 3) {
+      double s = lineParam(r.origin, r.dir, d.anchor, d.axis) - d.s0;
+      if (mods & Qt::ControlModifier) s = std::round(s);
+      if (d.handle == 2) s = std::max(s, -d.minZ);
+      delta = d.axis * static_cast<float>(s);
+    } else {
+      V3 hit;
+      if (!planeHit(r.origin, r.dir, d.anchor, V3(0, 0, 1), hit)) return;
+      delta = hit - d.hit0;
+      delta.setZ(0);
+      if (mods & Qt::ControlModifier) delta = V3(std::round(delta.x()), std::round(delta.y()), 0);
+    }
+    d.delta = delta;
+    preview_ = QMatrix4x4();
+    preview_.translate(delta);
+    info = QString::fromUtf8("Перемещение   X %1   Y %2   Z %3 мм   (Ctrl — шаг 1 мм)")
+               .arg(signedMm(delta.x()), signedMm(delta.y()), signedMm(delta.z()));
+  } else if (d.tool == Tool::Rotate) {
+    V3 hit;
+    if (!planeHit(r.origin, r.dir, d.anchor, d.axis, hit)) return;
+    const double ang = std::atan2(V3::dotProduct(hit - d.anchor, d.v), V3::dotProduct(hit - d.anchor, d.u));
+    double da = ang - d.lastAng;
+    while (da > kPi) da -= 2 * kPi;
+    while (da < -kPi) da += 2 * kPi;
+    d.accum += da;
+    d.lastAng = ang;
+    double deg = d.accum * 180.0 / kPi;
+    if (mods & Qt::ShiftModifier) deg = std::round(deg / 15.0) * 15.0;
+    d.degrees = deg;
+    preview_ = QMatrix4x4();
+    preview_.translate(d.anchor);
+    preview_.rotate(static_cast<float>(deg), d.axis);
+    preview_.translate(-d.anchor);
+    info = QString::fromUtf8("Поворот вокруг %1: %2°   (Shift — шаг 15°)")
+               .arg(d.handle == 0 ? "X" : (d.handle == 1 ? "Y" : "Z"))
+               .arg(deg, 0, 'f', 1);
+  } else if (d.tool == Tool::Scale) {
+    double f;
+    if (d.handle < 3) {
+      const double s = lineParam(r.origin, r.dir, d.anchor, d.axis);
+      f = std::clamp(1.0 + (s - d.s0) / d.len, 0.05, 20.0);
+    } else {
+      const double dist = std::hypot(pos.x() - d.center2d.x(), pos.y() - d.center2d.y());
+      f = std::clamp(1.0 + (dist - d.d0) / 150.0, 0.05, 20.0);  // +100 % per 150 px away from the centre
+    }
+    V3 fac(1, 1, 1);
+    if (d.handle >= 3 || uniformScale_) fac = V3(static_cast<float>(f), static_cast<float>(f), static_cast<float>(f));
+    else if (d.handle == 0) fac.setX(static_cast<float>(f));
+    else if (d.handle == 1) fac.setY(static_cast<float>(f));
+    else fac.setZ(static_cast<float>(f));
+    d.factors = fac;
+    preview_ = QMatrix4x4();
+    preview_.translate(d.pivot);
+    preview_.scale(fac);
+    preview_.translate(-d.pivot);
+    info = QString::fromUtf8("Масштаб   X %1 %   Y %2 %   Z %3 %")
+               .arg(fac.x() * 100, 0, 'f', 1)
+               .arg(fac.y() * 100, 0, 'f', 1)
+               .arg(fac.z() * 100, 0, 'f', 1);
+  }
+  d.moved = true;
+  emit gizmoInfo(info);
+  update();
+}
+
+void Viewport::endDrag(bool commit) {
+  const Drag d = drag_;
+  drag_ = Drag();
+  preview_ = QMatrix4x4();
+  emit gizmoInfo(QString());
+  if (commit && d.active && d.moved) {
+    if (d.tool == Tool::Move) {
+      scene_->translateSelected({d.delta.x(), d.delta.y(), d.delta.z()});
+    } else if (d.tool == Tool::Rotate && std::fabs(d.degrees) > 1e-6) {
+      const rs::Mat3 m = d.handle == 0   ? rs::Mat3::rotationX(d.degrees)
+                         : d.handle == 1 ? rs::Mat3::rotationY(d.degrees)
+                                         : rs::Mat3::rotationZ(d.degrees);
+      scene_->rotateSelected(m, {d.anchor.x(), d.anchor.y(), d.anchor.z()});
+    } else if (d.tool == Tool::Scale) {
+      scene_->scaleSelected({d.factors.x(), d.factors.y(), d.factors.z()}, {d.pivot.x(), d.pivot.y(), d.pivot.z()});
+    }
+  }
+  update();
+}
+
+// ------------------------------------------------------------------ input
+
 void Viewport::mousePressEvent(QMouseEvent* e) {
+  setFocus();
   lastPos_ = pressPos_ = e->pos();
   moved_ = false;
+  if (e->button() == Qt::LeftButton) {
+    const int h = hitTest(e->pos());
+    if (h >= 0) beginDrag(h, e->pos());
+  }
 }
 
 void Viewport::mouseMoveEvent(QMouseEvent* e) {
   const QPoint d = e->pos() - lastPos_;
   lastPos_ = e->pos();
   if ((e->pos() - pressPos_).manhattanLength() > 4) moved_ = true;
+  if (drag_.active && (e->buttons() & Qt::LeftButton)) {
+    if ((e->pos() - pressPos_).manhattanLength() > 2) updateDrag(e->pos(), e->modifiers());
+    return;
+  }
   if (e->buttons() & Qt::RightButton) {
     yaw_ -= d.x() * 0.4f;
     pitch_ = std::clamp(pitch_ + d.y() * 0.4f, -89.f, 89.f);
     update();
+    emit cameraChanged(yaw_, pitch_);
   } else if (e->buttons() & Qt::MiddleButton) {
     const float k = dist_ * 0.0016f;
     const float cy = std::cos(yaw_ * kDeg), sy = std::sin(yaw_ * kDeg);
-    target_ += QVector3D(sy * d.x() * k, -cy * d.x() * k, 0) + QVector3D(cy * d.y() * k, sy * d.y() * k, 0);
+    // Dragging moves the scene with the cursor: target moves against the drag on the ground plane.
+    target_ += QVector3D(sy * d.x() * k, -cy * d.x() * k, 0) - QVector3D(cy * d.y() * k, sy * d.y() * k, 0);
     update();
+  } else if (!e->buttons()) {
+    const int h = hitTest(e->pos());
+    if (h != hover_) {
+      hover_ = h;
+      setCursor(h >= 0 ? Qt::PointingHandCursor : Qt::ArrowCursor);
+      update();
+    }
   }
 }
 
 void Viewport::mouseReleaseEvent(QMouseEvent* e) {
+  if (e->button() == Qt::LeftButton && drag_.active) {
+    endDrag(true);
+    return;
+  }
   if (e->button() == Qt::LeftButton && !moved_) {
     const int i = pick(e->pos());
-    scene_->select(i);
+    if (e->modifiers() & (Qt::ControlModifier | Qt::ShiftModifier)) scene_->toggleSelect(i);
+    else scene_->select(i);
     emit picked(i);
   }
 }
@@ -282,4 +753,20 @@ void Viewport::wheelEvent(QWheelEvent* e) {
   const float f = std::pow(0.9992f, static_cast<float>(e->angleDelta().y()));
   dist_ = std::clamp(dist_ * f, 40.f, 4000.f);
   update();
+}
+
+void Viewport::keyPressEvent(QKeyEvent* e) {
+  if (e->key() == Qt::Key_Escape && drag_.active) {
+    endDrag(false);
+    return;
+  }
+  QOpenGLWidget::keyPressEvent(e);
+}
+
+void Viewport::leaveEvent(QEvent* e) {
+  if (hover_ != -1) {
+    hover_ = -1;
+    update();
+  }
+  QOpenGLWidget::leaveEvent(e);
 }

@@ -5,6 +5,7 @@
 #include <QFormLayout>
 #include <QGridLayout>
 #include <QHBoxLayout>
+#include <QKeyEvent>
 #include <QMessageBox>
 #include <QVBoxLayout>
 #include <algorithm>
@@ -12,8 +13,11 @@
 #include <cmath>
 #include <cstring>
 
+#include <QFile>
+#include <QJsonArray>
+#include <QJsonDocument>
+
 #include "PrinterDialog.h"
-#include "SendDialog.h"
 #include "rs/raster.h"
 
 namespace {
@@ -68,14 +72,12 @@ void SlicePage::buildUi() {
   exposure_ = dspin(0.1, 600, 0.1, 2);
   bottomExposure_ = dspin(0.1, 600, 1, 2);
   lift1_ = dspin(0, 100, 0.5, 2);
-  lift1Speed_ = dspin(1, 1000, 10, 0);
+  lift1Speed_ = dspin(0, 1000, 10, 2);
   lift2_ = dspin(0, 100, 0.5, 2);
-  lift2Speed_ = dspin(1, 1000, 10, 0);
+  lift2Speed_ = dspin(0, 1000, 10, 2);
   aa_ = new QComboBox;
   aa_->addItem(QString::fromUtf8("выкл"), 1);
-  aa_->addItem("2x", 2);
-  aa_->addItem("4x", 4);
-  aa_->addItem("8x", 8);
+  aa_->addItem(QString::fromUtf8("точное покрытие"), 2);
 
   lv->addWidget(caption(QString::fromUtf8("Слои")));
   auto* f1 = new QFormLayout;
@@ -99,8 +101,8 @@ void SlicePage::buildUi() {
   auto* f4 = new QFormLayout;
   f4->addRow(QString::fromUtf8("Сглаживание"), aa_);
   lv->addLayout(f4);
-  auto* note = new QLabel(QString::fromUtf8("Режим «выкл» повторяет файл родного слайсера побайтно. "
-                                            "Сглаживание пока не проверено на принтере."));
+  auto* note = new QLabel(QString::fromUtf8("Для Saturn 4 Ultra (CTB) сглаживание совпадает с родным слайсером пиксель в пиксель. "
+                                            "Для Goo режим «выкл» проверен побайтно, сглаживание на принтере не проверялось."));
   note->setObjectName("muted");
   note->setWordWrap(true);
   lv->addWidget(note);
@@ -168,10 +170,10 @@ void SlicePage::buildUi() {
   fr->addWidget(fileEdit_);
   fr->addWidget(browseBtn);
   rv->addLayout(fr);
-  auto* fmt = new QLabel(QString::fromUtf8("Формат Goo v5.1 · MD5-контроль · превью 116 и 290 px"));
-  fmt->setObjectName("muted");
-  fmt->setWordWrap(true);
-  rv->addWidget(fmt);
+  fmtLabel_ = new QLabel;
+  fmtLabel_->setObjectName("muted");
+  fmtLabel_->setWordWrap(true);
+  rv->addWidget(fmtLabel_);
   rv->addWidget(caption(QString::fromUtf8("Предупреждения")));
   warn_ = new QLabel;
   warn_->setObjectName("warn");
@@ -191,9 +193,9 @@ void SlicePage::buildUi() {
   goBtn_->setMinimumHeight(38);
   cancelBtn_ = new QPushButton(QString::fromUtf8("Прервать"));
   cancelBtn_->setEnabled(false);
-  sendBtn_ = new QPushButton(QString::fromUtf8("Отправить на принтер…"));
+  sendBtn_ = new QPushButton(QString::fromUtf8("Отправить в ScaleX…"));
   sendBtn_->setEnabled(false);
-  sendBtn_->setToolTip(QString::fromUtf8("Доступно, когда файл .goo уже сохранён"));
+  sendBtn_->setToolTip(QString::fromUtf8("Открывает окно выбора принтеров в slm_chitu_send. Доступно, когда файл уже сохранён"));
   rv->addWidget(goBtn_);
   rv->addWidget(cancelBtn_);
   rv->addWidget(sendBtn_);
@@ -211,17 +213,46 @@ void SlicePage::buildUi() {
   connect(browseBtn, &QPushButton::clicked, this, &SlicePage::browse);
   connect(goBtn_, &QPushButton::clicked, this, [this] { startSlice(); });
   connect(cancelBtn_, &QPushButton::clicked, this, &SlicePage::cancelSlice);
-  connect(fileEdit_, &QLineEdit::textChanged, this, [this] { sendBtn_->setEnabled(QFileInfo::exists(outputFile())); });
-  connect(sendBtn_, &QPushButton::clicked, this, [this] {
-    SendDialog dlg(outputFile(), this);
-    dlg.exec();
-  });
+  connect(fileEdit_, &QLineEdit::textChanged, this, [this] { sendBtn_->setEnabled(canSend()); });
+  connect(sendBtn_, &QPushButton::clicked, this, &SlicePage::sendToScaleX);
+}
+
+void SlicePage::sendToScaleX() {
+  const QString file = outputFile();
+  if (!QFileInfo::exists(file)) return;
+  if (!bridge_) {
+    bridge_ = new ScaleXBridge({}, this);
+    connect(bridge_, &ScaleXBridge::progress, this, [this](const QString& t) { progressLabel_->setText(t); });
+    connect(bridge_, &ScaleXBridge::finished, this, [this](bool ok, const QString& msg) {
+      progressLabel_->setText((ok ? QString::fromUtf8("✔ ") : QString::fromUtf8("✖ ")) + msg);
+      sendBtn_->setEnabled(canSend());
+    });
+  }
+  sendBtn_->setEnabled(false);
+  bridge_->sendFile(QFileInfo(file).absoluteFilePath());
+}
+
+// slm_chitu_send reads the original model names from "<slice name>.json" next to the slice and uses
+// them for its warehouse composition panel (the same sidecar CHITUBOX's hook writes).
+void SlicePage::writeSidecar(const QString& slicePath) const {
+  if (sliceModels_.isEmpty()) return;
+  const QFileInfo fi(slicePath);
+  QFile f(fi.absolutePath() + "/" + fi.completeBaseName() + ".json");
+  if (!f.open(QIODevice::WriteOnly | QIODevice::Truncate)) return;
+  QJsonArray names;
+  for (const QString& n : sliceModels_) names.append(n);
+  f.write(QJsonDocument(names).toJson(QJsonDocument::Indented));
 }
 
 QString SlicePage::outputFile() const {
   QString out = fileEdit_->text();
-  if (!out.isEmpty() && !out.endsWith(".goo", Qt::CaseInsensitive)) out += ".goo";
+  const QString ext = QString::fromLatin1(state_->printer.fileExtension());
+  if (!out.isEmpty() && !out.endsWith(ext, Qt::CaseInsensitive)) out += ext;
   return out;
+}
+
+bool SlicePage::canSend() const {
+  return !outputFile().isEmpty() && QFileInfo::exists(outputFile()) && !(bridge_ && bridge_->busy());
 }
 
 void SlicePage::pullProfile() {
@@ -253,7 +284,11 @@ void SlicePage::refresh() {
   lift1Speed_->setValue(p.liftSpeed);
   lift2_->setValue(p.liftHeight2);
   lift2Speed_->setValue(p.liftSpeed2);
-  aa_->setCurrentIndex(std::max(0, aa_->findData(p.antiAlias)));
+  aa_->setCurrentIndex(p.antiAlias > 1 ? 1 : 0);
+  const bool ctb = state_->printer.format == rs::FileFormat::Ctb5;
+  fmtLabel_->setText(ctb ? QString::fromUtf8("Формат CTB v5 · подпись и CRC · превью 367×404 px")
+                         : QString::fromUtf8("Формат Goo v5.1 · MD5-контроль · превью 116 и 290 px"));
+  fileEdit_->setPlaceholderText(QString("model") + state_->printer.fileExtension());
   updating_ = false;
 
   mesh_ = scene_->combinedWorld();
@@ -275,8 +310,7 @@ void SlicePage::refresh() {
 
 void SlicePage::updateNumbers() {
   const rs::PrintProfile& p = state_->print;
-  double secs = 0;
-  for (int i = 0; i < layerCount_; ++i) secs += rs::estimateLayerSeconds(rs::layerParams(p, i));
+  const double secs = rs::estimateJobSeconds(p, state_->printer, layerCount_);
   double volume = 0;
   for (int i = 0; i < scene_->count(); ++i)
     if (scene_->at(i).visible) volume += std::fabs(scene_->at(i).world.volume());
@@ -294,6 +328,22 @@ void SlicePage::updateNumbers() {
   w << QString::fromUtf8("Опоры пока не генерируются: нависания могут не пропечататься.");
   warn_->setText(w.join('\n'));
   goBtn_->setEnabled(layerCount_ > 0 && !running_);
+}
+
+void SlicePage::keyPressEvent(QKeyEvent* e) {
+  int step = 0;
+  switch (e->key()) {
+    case Qt::Key_Up: step = 1; break;
+    case Qt::Key_Down: step = -1; break;
+    case Qt::Key_PageUp: step = 10; break;
+    case Qt::Key_PageDown: step = -10; break;
+    default: break;
+  }
+  if (step == 0) {
+    QWidget::keyPressEvent(e);
+    return;
+  }
+  slider_->setValue(std::clamp(slider_->value() + step, slider_->minimum(), slider_->maximum()));
 }
 
 void SlicePage::renderLayer(int layer1) {
@@ -334,8 +384,11 @@ void SlicePage::renderLayer(int layer1) {
 
 void SlicePage::browse() {
   QString start = fileEdit_->text();
-  if (start.isEmpty()) start = state_->lastDir.isEmpty() ? QStringLiteral("model.goo") : state_->lastDir + "/model.goo";
-  const QString p = QFileDialog::getSaveFileName(this, QString::fromUtf8("Сохранить слайс"), start, "Goo (*.goo)");
+  const QString ext = QString::fromLatin1(state_->printer.fileExtension());
+  const QString model = "model" + ext;
+  if (start.isEmpty()) start = state_->lastDir.isEmpty() ? model : state_->lastDir + "/" + model;
+  const QString p = QFileDialog::getSaveFileName(this, QString::fromUtf8("Сохранить слайс"), start,
+                                                 QString("%1 (*%2)").arg(ext == ".ctb" ? "CTB" : "Goo", ext));
   if (!p.isEmpty()) fileEdit_->setText(p);
 }
 
@@ -343,8 +396,11 @@ void SlicePage::startSlice() {
   if (running_ || layerCount_ == 0) return;
   if (fileEdit_->text().isEmpty()) browse();
   if (fileEdit_->text().isEmpty()) return;
-  QString out = fileEdit_->text();
-  if (!out.endsWith(".goo", Qt::CaseInsensitive)) out += ".goo";
+  const QString out = outputFile();
+
+  sliceModels_.clear();
+  for (int i = 0; i < scene_->count(); ++i)
+    if (scene_->at(i).visible) sliceModels_ << scene_->at(i).fileName;
 
   rs::SliceJobInput in;
   in.mesh = mesh_;
@@ -399,7 +455,8 @@ void SlicePage::onDone(bool ok, double secs, int layers, double grams, const QSt
     if (!warnings.isEmpty()) msg += "\n" + warnings.join('\n');
     state_->lastDir = QFileInfo(fileEdit_->text()).absolutePath();
     state_->save();
-    sendBtn_->setEnabled(QFileInfo::exists(outputFile()));
+    writeSidecar(outputFile());
+    sendBtn_->setEnabled(canSend());
   } else {
     progress_->setValue(0);
     msg = err == "cancelled" ? QString::fromUtf8("Нарезка прервана") : QString::fromUtf8("Ошибка: ") + err;

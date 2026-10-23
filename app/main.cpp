@@ -4,6 +4,7 @@
 #include <QApplication>
 #include <QCommandLineParser>
 #include <QImage>
+#include <QMouseEvent>
 #include <QSettings>
 #include <QSurfaceFormat>
 #include <QTimer>
@@ -22,6 +23,7 @@ int main(int argc, char** argv) {
 
   QApplication app(argc, argv);
   app.setApplicationName("Resin Slicer");
+  app.setApplicationVersion(RS_VERSION);
   app.setStyleSheet(kStyleSheet);
 
   QCommandLineParser parser;
@@ -29,8 +31,22 @@ int main(int argc, char** argv) {
   QCommandLineOption shot("screenshot", "Save a screenshot of the window and exit", "png");
   QCommandLineOption page("page", "Page for --screenshot: prepare (default) or slice", "name", "prepare");
   QCommandLineOption sliceOut("slice", "Run a slicing job to this .goo file, then exit", "goo");
+  QCommandLineOption printerId("printer-id", "Catalog printer id to select (see rs_cli printers)", "id");
+  parser.addOption(printerId);
   QCommandLineOption sendDlg("send-dialog", "Open the send dialog for this .goo (with --screenshot: capture it)", "goo");
   QCommandLineOption printer("printer", "Add a printer host[:port] to the send dialog list", "host");
+  // Scripted input for smoke tests: select a model, pick a gizmo tool, drag with the left mouse button
+  // between two points given in window coordinates, then take the --screenshot.
+  QCommandLineOption selectOpt("select", "Select model <n> (0 based) before the drag", "n");
+  QCommandLineOption toolOpt("tool", "Gizmo tool: 0 move, 1 rotate, 2 scale", "n");
+  QCommandLineOption dragOpt("drag", "Left-drag in the 3D view from x1,y1 to x2,y2 (window coordinates)", "x1,y1,x2,y2");
+  QCommandLineOption primOpt("primitive", "Add a primitive: kind,x,y,z (kind 0 box, 1 cylinder, 2 cone, 3 pyramid, 4 sphere, 5 torus)", "spec");
+  parser.addOption(primOpt);
+  QCommandLineOption cmdOpt("cmd", "Run commands by id (comma separated, e.g. edit.selectAll,tf.hide)", "ids");
+  parser.addOption(cmdOpt);
+  parser.addOption(selectOpt);
+  parser.addOption(toolOpt);
+  parser.addOption(dragOpt);
   parser.addOption(shot);
   parser.addOption(page);
   parser.addOption(sliceOut);
@@ -52,8 +68,14 @@ int main(int argc, char** argv) {
   }
 
   MainWindow w;
+  if (parser.isSet(shot) || parser.isSet(sliceOut) || parser.isSet(cmdOpt)) {
+    // Smoke runs must not steal the keyboard or mouse: show the window without activating it, off screen.
+    w.setAttribute(Qt::WA_ShowWithoutActivating);
+    w.move(-20000, -20000);
+  }
   w.show();
-  for (const QString& p : parser.positionalArguments()) w.loadModel(p);
+  if (parser.isSet(printerId)) w.selectPrinter(parser.value(printerId).toStdString());
+  if (!parser.positionalArguments().isEmpty()) w.loadModels(parser.positionalArguments());
 
   if (parser.isSet(page) && parser.value(page) == "slice") w.showSlicePage();
 
@@ -63,6 +85,38 @@ int main(int argc, char** argv) {
     QObject::connect(w.slicePage(), &SlicePage::finished, &app, [&app](bool ok, const QString&) { app.exit(ok ? 0 : 1); });
     QTimer::singleShot(0, [&w] { w.slicePage()->startSlice(); });
     return app.exec();
+  }
+  for (const QString& spec : parser.values(primOpt)) {
+    const QStringList c = spec.split(',');
+    if (c.size() == 4 && c[0].toInt() >= 0 && c[0].toInt() < rs::kPrimitiveKindCount)
+      w.addPrimitiveSized(static_cast<rs::PrimitiveKind>(c[0].toInt()), c[1].toDouble(), c[2].toDouble(), c[3].toDouble());
+  }
+  if (parser.isSet(selectOpt)) w.scene().select(parser.value(selectOpt).toInt());
+  if (parser.isSet(toolOpt)) w.setTransformTab(parser.value(toolOpt).toInt());
+  if (parser.isSet(cmdOpt))
+    for (const QString& id : parser.value(cmdOpt).split(',', Qt::SkipEmptyParts))
+      if (!w.runCommand(id)) qWarning("unknown or disabled command: %s", qPrintable(id));
+  if (parser.isSet(dragOpt)) {
+    const QStringList c = parser.value(dragOpt).split(',');
+    if (c.size() == 4) {
+      QTimer::singleShot(600, [&w, c] {
+        Viewport* v = w.viewport();
+        const QPoint a = v->mapFrom(&w, QPoint(c[0].toInt(), c[1].toInt()));
+        const QPoint b = v->mapFrom(&w, QPoint(c[2].toInt(), c[3].toInt()));
+        auto send = [v](QEvent::Type t, const QPoint& p, Qt::MouseButton btn, Qt::MouseButtons down) {
+          QMouseEvent e(t, QPointF(p), QPointF(v->mapToGlobal(p)), btn, down, Qt::NoModifier);
+          QApplication::sendEvent(v, &e);
+        };
+        send(QEvent::MouseMove, a, Qt::NoButton, Qt::NoButton);  // hover first, as a real mouse would
+        send(QEvent::MouseButtonPress, a, Qt::LeftButton, Qt::LeftButton);
+        for (int i = 1; i <= 12; ++i) {
+          const QPoint p = a + (b - a) * i / 12;
+          send(QEvent::MouseMove, p, Qt::NoButton, Qt::LeftButton);
+          QApplication::processEvents();
+        }
+        send(QEvent::MouseButtonRelease, b, Qt::LeftButton, Qt::NoButton);
+      });
+    }
   }
   if (parser.isSet(shot)) {
     const QString out = parser.value(shot);

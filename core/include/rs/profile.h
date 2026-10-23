@@ -6,15 +6,50 @@
 
 namespace rs {
 
+enum class FileFormat { Goo51, Ctb5 };
+
+// Constants of the CTB container that the printer ignores or that depend on the model rather
+// than on the job. Defaults come from a file written for the ELEGOO Saturn 4 Ultra.
+struct CtbConsts {
+  double restAfterRetract = 4.0, restAfterRetract2 = 4.0, restBeforeLift = 1.0;
+  double four1 = 4.0, four2 = 4.0;
+  uint32_t projectorType = 1, unknown3 = 1, unknown8 = 1;
+  uint32_t settingsUnknown6 = 0x45ac014cu;
+  uint32_t pad3to6 = 2;  // four settings words that are 2 in 12K files and 0 in 16K files
+  uint32_t headerUnknown7 = 42;
+  uint8_t antiAliasFlag = 7;
+  uint32_t antiAliasLevel = 1;
+  int previewWidth = 367, previewHeight = 404;
+};
+
 struct PrinterProfile {
+  std::string id = "elegoo-jupiter-2";
   std::string name = "ELEGOO Jupiter 2";
   std::string machineType = "ELEGOO Jupiter 2";
+  std::string vendor = "ELEGOO";
+  std::string protocol = "el3d5";                        // network driver
+  FileFormat format = FileFormat::Goo51;
   int xres = 15120, yres = 6230;
   double sizeX = 302.4, sizeY = 161.98, sizeZ = 300.0;  // mm
   bool mirrorX = true, mirrorY = false;                  // flags written to the file header
   int partitions = 2;                                    // image sections per layer (columns)
   int pixelBitWidth = 3;                                 // gray quantisation used by the file format
   bool flipImageX = false, flipImageY = false;           // geometric flips applied while rasterising
+  // The vendor slicer places the model origin at pixel offset (+shiftX, +shiftY) from the image centre.
+  double originShiftX = 0, originShiftY = 0;
+  // Print-time estimate calibrated against the vendor slicer: a fixed per-layer overhead on top of the
+  // modelled moves, or (when the file's lift values are placeholders) on top of the exposure alone.
+  double layerOverheadSec = 0;
+  bool estimateIgnoresMotion = false;
+  CtbConsts ctb;
+
+  const char* fileExtension() const { return format == FileFormat::Ctb5 ? ".ctb" : ".goo"; }
+};
+
+// Figures reported in the file header.
+struct JobStats {
+  uint32_t printSeconds = 0;
+  float volumeMm3 = 0, grams = 0, cost = 0;
 };
 
 struct ResinProfile {
@@ -44,7 +79,10 @@ struct PrintProfile {
   double retractSpeed = 280, retractSpeed2 = 60;
   double bottomRetractSpeed = 280, bottomRetractSpeed2 = 60;
   int pwm = 255, bottomPwm = 255;
-  int antiAlias = 1;  // 1 = binary mask, 2/4/8 = sub-scanline supersampling
+  int antiAlias = 1;  // 1 = binary mask, >1 = exact area coverage (gray levels)
+  // Exposure ramp over the transition layers: k/T (reaches the normal value on the last transition
+  // layer) or k/(T+1) (one more step, as the Saturn slicer does).
+  bool transitionExclusiveEnd = false;
 };
 
 struct LayerParams {
@@ -64,5 +102,7 @@ ResinProfile defaultResin();
 LayerParams layerParams(const PrintProfile& p, int index);
 // Seconds a layer takes: exposure + waits + all lift/retract moves.
 double estimateLayerSeconds(const LayerParams& lp);
+// Whole-job estimate for `layerCount` layers, including the printer's calibrated per-layer overhead.
+double estimateJobSeconds(const PrintProfile& p, const PrinterProfile& printer, int layerCount);
 
 }  // namespace rs

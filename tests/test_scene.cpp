@@ -1,0 +1,222 @@
+// Tests of the GUI scene model (selection, undo, gizmo transformations) without any widgets.
+#include <cmath>
+#include <cstdio>
+
+#include "Scene.h"
+#include "test_main.h"
+
+namespace {
+
+QString name(int i) { return QString("m%1").arg(i); }
+
+int addBox(Scene& s, double size = 20.0) { return s.add(name(s.count()), rs::Mesh::makeBox(size, size, size)); }
+
+double dist(const rs::Vec3& a, const rs::Vec3& b) { return rs::length(a - b); }
+
+// World vertices of model i, in file order.
+const std::vector<rs::Vec3>& verts(const Scene& s, int i) { return s.at(i).world.v; }
+
+}  // namespace
+
+TEST(selection_rules) {
+  Scene s;
+  for (int i = 0; i < 3; ++i) addBox(s);
+  CHECK(s.count() == 3);
+  CHECK(s.selectedCount() == 1 && s.selected() == 2);  // a new model is the only selected one
+
+  s.selectAll();
+  CHECK(s.selectedCount() == 3);
+  s.toggleSelect(0);
+  CHECK(s.selectedCount() == 2 && !s.at(0).selected);
+  s.toggleSelect(0);
+  CHECK(s.at(0).selected && s.selected() == 0);  // the last toggled-on model becomes primary
+
+  s.select(1);
+  CHECK(s.selectedCount() == 1 && s.selected() == 1);
+  s.select(-1);
+  CHECK(s.selectedCount() == 0 && s.selected() == -1);
+
+  s.setSelection({0, 2});
+  CHECK(s.selectedCount() == 2 && s.selected() == 2);
+  s.removeSelected();
+  CHECK(s.count() == 1);
+}
+
+TEST(undo_redo_restores_everything) {
+  Scene s;
+  addBox(s);
+  CHECK(s.canUndo());
+  s.undo();
+  CHECK(s.count() == 0 && !s.canUndo() && s.canRedo());
+  s.redo();
+  CHECK(s.count() == 1 && s.selected() == 0);
+
+  s.translateSelected({10, 5, 0});
+  CHECK(std::fabs(s.at(0).pl.position.x - 10) < 1e-9);
+  s.undo();
+  CHECK(std::fabs(s.at(0).pl.position.x) < 1e-9);
+  CHECK(std::fabs(s.at(0).box.center().x) < 1e-9);  // world mesh rebuilt, not just the numbers
+  s.redo();
+  CHECK(std::fabs(s.at(0).box.center().x - 10) < 1e-9);
+
+  s.removeSelected();
+  CHECK(s.count() == 0);
+  s.undo();
+  CHECK(s.count() == 1 && s.at(0).selected);
+
+  // a new edit drops the redo history
+  s.undo();
+  s.translateSelected({1, 0, 0});
+  CHECK(!s.canRedo());
+}
+
+TEST(undo_coalesces_same_key) {
+  Scene s;
+  addBox(s);
+  s.pushUndo("fields");
+  s.at(0).pl.position.x = 1;
+  s.touch(0);
+  s.pushUndo("fields");  // within the time window: same step
+  s.at(0).pl.position.x = 2;
+  s.touch(0);
+  s.undo();
+  CHECK(std::fabs(s.at(0).pl.position.x) < 1e-9);  // both edits undone together
+}
+
+TEST(batch_is_one_step_one_signal) {
+  Scene s;
+  int changed = 0;
+  QObject::connect(&s, &Scene::changed, [&] { ++changed; });
+  s.beginBatch();
+  for (int i = 0; i < 5; ++i) addBox(s);
+  CHECK(changed == 0);
+  s.endBatch();
+  CHECK(changed == 1 && s.count() == 5);
+  s.undo();
+  CHECK(s.count() == 0);  // the whole batch in one undo
+}
+
+TEST(translate_clamps_lift_at_platform) {
+  Scene s;
+  addBox(s);
+  s.translateSelected({0, 0, 7});
+  CHECK(std::fabs(s.at(0).lift - 7) < 1e-9 && std::fabs(s.at(0).box.mn.z - 7) < 1e-9);
+  s.translateSelected({0, 0, -100});
+  CHECK(s.at(0).lift == 0 && std::fabs(s.at(0).box.mn.z) < 1e-9);
+}
+
+TEST(rotate_group_is_rigid_about_anchor) {
+  Scene s;
+  addBox(s);
+  addBox(s);
+  s.at(1).pl.position.x = 50;
+  s.touch(1);
+  s.selectAll();
+  const std::vector<rs::Vec3> old0 = verts(s, 0), old1 = verts(s, 1);
+  const rs::Vec3 anchor{10, 0, 10};
+  const rs::Mat3 r = rs::Mat3::rotationZ(90);
+  s.rotateSelected(r, anchor);
+  for (size_t k = 0; k < old0.size(); ++k) {
+    CHECK(dist(verts(s, 0)[k], r.apply(old0[k] - anchor) + anchor) < 1e-6);
+    CHECK(dist(verts(s, 1)[k], r.apply(old1[k] - anchor) + anchor) < 1e-6);
+  }
+}
+
+// Rotations about different world axes in a row (their Euler angles do not commute) must still equal the
+// product of the world rotations; this also exercises the gimbal-lock branch (Y = 90 degrees). The model is
+// dropped back onto the platform after every step, so the pose is checked through edge vectors and
+// pairwise distances, which do not depend on the position.
+TEST(rotate_sequence_matches_world_rotations) {
+  Scene s;
+  addBox(s, 30);
+  s.at(0).pl.position = {5, -7, 0};
+  s.touch(0);
+  const std::vector<rs::Vec3> start = verts(s, 0);
+  const rs::Vec3 anchor{5, -7, 15};
+  const double steps[][2] = {{0, 30}, {1, 40}, {2, 25}, {0, -70}, {1, 90}, {2, 33}, {0, 12}};
+  rs::Mat3 total;
+  for (const auto& st : steps) {
+    const rs::Mat3 r = st[0] == 0   ? rs::Mat3::rotationX(st[1])
+                       : st[0] == 1 ? rs::Mat3::rotationY(st[1])
+                                    : rs::Mat3::rotationZ(st[1]);
+    s.rotateSelected(r, anchor);
+    total = r * total;
+  }
+  const std::vector<rs::Vec3>& now = verts(s, 0);
+  for (size_t a = 0; a < now.size(); ++a)
+    for (size_t b = a + 1; b < now.size(); ++b)
+      CHECK(std::fabs(dist(now[a], now[b]) - dist(start[a], start[b])) < 1e-6);
+  for (size_t k : {size_t{1}, size_t{3}, size_t{4}}) {
+    const rs::Vec3 got = now[k] - now[0], want = total.apply(start[k] - start[0]);
+    CHECK(dist(got, want) < 1e-6);
+  }
+  CHECK(std::fabs(s.at(0).box.mn.z) < 1e-9);  // lowest point back on the platform
+}
+
+TEST(scale_about_pivot_keeps_platform_contact) {
+  Scene s;
+  addBox(s, 20);
+  s.scaleSelected({2, 2, 2}, {0, 0, 0});
+  CHECK(std::fabs(s.at(0).box.size().x - 40) < 1e-6 && std::fabs(s.at(0).box.size().z - 40) < 1e-6);
+  CHECK(std::fabs(s.at(0).box.mn.z) < 1e-9);
+
+  // pivot away from the model: its centre moves with the scale
+  s.scaleSelected({0.5, 0.5, 0.5}, {10, 0, 0});
+  CHECK(std::fabs(s.at(0).box.size().x - 20) < 1e-6);
+  CHECK(std::fabs(s.at(0).box.center().x - 5) < 1e-6);  // 10 + 0.5 * (0 - 10)
+
+  // per-axis factor
+  s.scaleSelected({1, 1, 3}, {0, 0, 0});
+  CHECK(std::fabs(s.at(0).box.size().z - 60) < 1e-6);
+}
+
+TEST(copy_paste_duplicate_delete) {
+  Scene s;
+  addBox(s);
+  addBox(s);
+  s.selectAll();
+  s.copySelection();
+  CHECK(s.hasClipboard());
+  CHECK(s.paste() == 2 && s.count() == 4);
+  CHECK(s.selectedCount() == 2 && !s.at(0).selected && s.at(2).selected && s.at(3).selected);
+  CHECK(s.at(2).box.center().x > s.at(0).box.center().x);  // pasted copies are offset
+  s.duplicateSelected();
+  CHECK(s.count() == 6 && s.selectedCount() == 2);
+  s.undo();
+  CHECK(s.count() == 4);
+  s.selectAll();
+  s.removeSelected();
+  CHECK(s.count() == 0 && s.selected() == -1);
+}
+
+TEST(hide_show_mirror_drop) {
+  Scene s;
+  addBox(s);
+  addBox(s);
+  s.setSelection({1});
+  s.setSelectedVisible(false);
+  CHECK(!s.at(1).visible && s.at(0).visible);
+  CHECK(!s.selectionBox().valid());  // hidden models do not count
+  s.showAll();
+  CHECK(s.at(1).visible);
+
+  s.mirrorSelected();
+  CHECK(s.at(1).pl.scale.x < 0 && s.at(1).world.volume() > 0);
+
+  s.translateSelected({0, 0, 9});
+  s.dropSelectedToPlatform();
+  CHECK(s.at(1).lift == 0 && std::fabs(s.at(1).box.mn.z) < 1e-9);
+}
+
+int main() {
+  int ran = 0;
+  for (const TestCase& t : testRegistry()) {
+    const int before = testFailures();
+    std::printf("[ RUN  ] %s\n", t.name);
+    t.fn();
+    std::printf("[ %s ] %s\n", testFailures() == before ? " OK " : "FAIL", t.name);
+    ++ran;
+  }
+  std::printf("%d tests, %d failed check(s)\n", ran, testFailures());
+  return testFailures() ? 1 : 0;
+}

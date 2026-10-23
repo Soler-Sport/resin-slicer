@@ -1,89 +1,91 @@
 #include "AppState.h"
 
+#include <QCoreApplication>
+#include <QDir>
+#include <QFileInfo>
 #include <QSettings>
+#include <QStandardPaths>
 
 namespace {
+
 QSettings makeSettings() { return QSettings("ResinSlicer", "ResinSlicer"); }
+
+QString printKey(const std::string& id, const char* name) {
+  return QString("print/%1/%2").arg(QString::fromStdString(id), name);
+}
+
 }  // namespace
 
+bool AppState::selectPrinter(const std::string& id) {
+  const rs::CatalogEntry* e = catalog.find(id);
+  if (!e) return false;
+  printerId = id;
+  printer = e->printer;
+  print = e->print;
+  resin = e->resin;
+  return true;
+}
+
 void AppState::load() {
+  // User catalogs: next to the executable and in the application data folder.
+  std::string err;
+  for (const QString& dir : {QCoreApplication::applicationDirPath(),
+                             QStandardPaths::writableLocation(QStandardPaths::AppDataLocation)}) {
+    const QString f = QDir(dir).filePath("printers.json");
+    if (QFileInfo::exists(f)) catalog.loadFile(f.toStdString(), err);
+  }
+
   QSettings s = makeSettings();
-  rs::PrinterProfile& p = printer;
-  p.name = s.value("printer/name", QString::fromStdString(p.name)).toString().toStdString();
-  p.machineType = s.value("printer/type", QString::fromStdString(p.machineType)).toString().toStdString();
-  p.xres = s.value("printer/xres", p.xres).toInt();
-  p.yres = s.value("printer/yres", p.yres).toInt();
-  p.sizeX = s.value("printer/sizeX", p.sizeX).toDouble();
-  p.sizeY = s.value("printer/sizeY", p.sizeY).toDouble();
-  p.sizeZ = s.value("printer/sizeZ", p.sizeZ).toDouble();
-  p.mirrorX = s.value("printer/mirrorX", p.mirrorX).toBool();
-  p.mirrorY = s.value("printer/mirrorY", p.mirrorY).toBool();
-  p.partitions = s.value("printer/partitions", p.partitions).toInt();
-  p.pixelBitWidth = s.value("printer/pixelBitWidth", p.pixelBitWidth).toInt();
-  p.flipImageX = s.value("printer/flipImageX", p.flipImageX).toBool();
-  p.flipImageY = s.value("printer/flipImageY", p.flipImageY).toBool();
+  const std::string saved = s.value("printer/id", QString::fromStdString(printerId)).toString().toStdString();
+  if (!selectPrinter(saved)) selectPrinter("elegoo-jupiter-2");
 
   rs::PrintProfile& q = print;
-  q.layerHeight = s.value("print/layerHeight", q.layerHeight).toDouble();
-  q.bottomLayers = s.value("print/bottomLayers", q.bottomLayers).toInt();
-  q.transitionLayers = s.value("print/transitionLayers", q.transitionLayers).toInt();
-  q.exposure = s.value("print/exposure", q.exposure).toDouble();
-  q.bottomExposure = s.value("print/bottomExposure", q.bottomExposure).toDouble();
-  q.liftHeight = s.value("print/liftHeight", q.liftHeight).toDouble();
-  q.liftSpeed = s.value("print/liftSpeed", q.liftSpeed).toDouble();
-  q.liftHeight2 = s.value("print/liftHeight2", q.liftHeight2).toDouble();
-  q.liftSpeed2 = s.value("print/liftSpeed2", q.liftSpeed2).toDouble();
-  q.retractSpeed = s.value("print/retractSpeed", q.retractSpeed).toDouble();
-  q.retractSpeed2 = s.value("print/retractSpeed2", q.retractSpeed2).toDouble();
+  const std::string id = printerId;
+  q.layerHeight = s.value(printKey(id, "layerHeight"), q.layerHeight).toDouble();
+  q.bottomLayers = s.value(printKey(id, "bottomLayers"), q.bottomLayers).toInt();
+  q.transitionLayers = s.value(printKey(id, "transitionLayers"), q.transitionLayers).toInt();
+  q.exposure = s.value(printKey(id, "exposure"), q.exposure).toDouble();
+  q.bottomExposure = s.value(printKey(id, "bottomExposure"), q.bottomExposure).toDouble();
+  q.liftHeight = s.value(printKey(id, "liftHeight"), q.liftHeight).toDouble();
+  q.liftSpeed = s.value(printKey(id, "liftSpeed"), q.liftSpeed).toDouble();
+  q.liftHeight2 = s.value(printKey(id, "liftHeight2"), q.liftHeight2).toDouble();
+  q.liftSpeed2 = s.value(printKey(id, "liftSpeed2"), q.liftSpeed2).toDouble();
+  q.retractSpeed = s.value(printKey(id, "retractSpeed"), q.retractSpeed).toDouble();
+  q.retractSpeed2 = s.value(printKey(id, "retractSpeed2"), q.retractSpeed2).toDouble();
   q.bottomLiftHeight = q.liftHeight;
   q.bottomLiftSpeed = q.liftSpeed;
   q.bottomLiftHeight2 = q.liftHeight2;
   q.bottomLiftSpeed2 = q.liftSpeed2;
   q.bottomRetractSpeed = q.retractSpeed;
   q.bottomRetractSpeed2 = q.retractSpeed2;
-  q.antiAlias = s.value("print/antiAlias", q.antiAlias).toInt();
+  q.antiAlias = s.value(printKey(id, "antiAlias"), q.antiAlias).toInt();
 
-  resin.name = s.value("resin/name", QString::fromStdString(resin.name)).toString().toStdString();
-  resin.density = s.value("resin/density", resin.density).toDouble();
-  resin.pricePerLiter = s.value("resin/price", resin.pricePerLiter).toDouble();
+  resin.name = s.value(printKey(id, "resinName"), QString::fromStdString(resin.name)).toString().toStdString();
+  resin.density = s.value(printKey(id, "resinDensity"), resin.density).toDouble();
+  resin.pricePerLiter = s.value(printKey(id, "resinPrice"), resin.pricePerLiter).toDouble();
 
   lastDir = s.value("app/lastDir").toString();
 }
 
 void AppState::save() const {
   QSettings s = makeSettings();
-  const rs::PrinterProfile& p = printer;
-  s.setValue("printer/name", QString::fromStdString(p.name));
-  s.setValue("printer/type", QString::fromStdString(p.machineType));
-  s.setValue("printer/xres", p.xres);
-  s.setValue("printer/yres", p.yres);
-  s.setValue("printer/sizeX", p.sizeX);
-  s.setValue("printer/sizeY", p.sizeY);
-  s.setValue("printer/sizeZ", p.sizeZ);
-  s.setValue("printer/mirrorX", p.mirrorX);
-  s.setValue("printer/mirrorY", p.mirrorY);
-  s.setValue("printer/partitions", p.partitions);
-  s.setValue("printer/pixelBitWidth", p.pixelBitWidth);
-  s.setValue("printer/flipImageX", p.flipImageX);
-  s.setValue("printer/flipImageY", p.flipImageY);
-
+  s.setValue("printer/id", QString::fromStdString(printerId));
   const rs::PrintProfile& q = print;
-  s.setValue("print/layerHeight", q.layerHeight);
-  s.setValue("print/bottomLayers", q.bottomLayers);
-  s.setValue("print/transitionLayers", q.transitionLayers);
-  s.setValue("print/exposure", q.exposure);
-  s.setValue("print/bottomExposure", q.bottomExposure);
-  s.setValue("print/liftHeight", q.liftHeight);
-  s.setValue("print/liftSpeed", q.liftSpeed);
-  s.setValue("print/liftHeight2", q.liftHeight2);
-  s.setValue("print/liftSpeed2", q.liftSpeed2);
-  s.setValue("print/retractSpeed", q.retractSpeed);
-  s.setValue("print/retractSpeed2", q.retractSpeed2);
-  s.setValue("print/antiAlias", q.antiAlias);
-
-  s.setValue("resin/name", QString::fromStdString(resin.name));
-  s.setValue("resin/density", resin.density);
-  s.setValue("resin/price", resin.pricePerLiter);
-
+  const std::string id = printerId;
+  s.setValue(printKey(id, "layerHeight"), q.layerHeight);
+  s.setValue(printKey(id, "bottomLayers"), q.bottomLayers);
+  s.setValue(printKey(id, "transitionLayers"), q.transitionLayers);
+  s.setValue(printKey(id, "exposure"), q.exposure);
+  s.setValue(printKey(id, "bottomExposure"), q.bottomExposure);
+  s.setValue(printKey(id, "liftHeight"), q.liftHeight);
+  s.setValue(printKey(id, "liftSpeed"), q.liftSpeed);
+  s.setValue(printKey(id, "liftHeight2"), q.liftHeight2);
+  s.setValue(printKey(id, "liftSpeed2"), q.liftSpeed2);
+  s.setValue(printKey(id, "retractSpeed"), q.retractSpeed);
+  s.setValue(printKey(id, "retractSpeed2"), q.retractSpeed2);
+  s.setValue(printKey(id, "antiAlias"), q.antiAlias);
+  s.setValue(printKey(id, "resinName"), QString::fromStdString(resin.name));
+  s.setValue(printKey(id, "resinDensity"), resin.density);
+  s.setValue(printKey(id, "resinPrice"), resin.pricePerLiter);
   s.setValue("app/lastDir", lastDir);
 }
