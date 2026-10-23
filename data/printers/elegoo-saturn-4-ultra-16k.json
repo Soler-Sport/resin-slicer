@@ -1,0 +1,31 @@
+{
+  "printers": [
+    {
+      "id": "elegoo-saturn-4-ultra-16k",
+      "name": "ELEGOO Saturn 4 Ultra 16K",
+      "machineType": "ELEGOO Saturn 4 Ultra 16K",
+      "vendor": "ELEGOO",
+      "protocol": "sdcp3",
+      "format": "ctb5",
+      "resolution": [15120, 6230],
+      "size": [211.68, 118.37, 220],
+      "mirror": [false, false],
+      "partitions": 1,
+      "pixelBits": 7,
+      "originShift": [0.5, 0.5],
+      "layerOverhead": 9.93,
+      "estimateIgnoresMotion": true,
+      "ctb": {
+        "preview": [236, 282], "restAfterRetract": 0, "restAfterRetract2": 0, "restBeforeLift": 0,
+        "antiAliasLevel": 2, "unknown8": 2, "unknown6": 1166251255, "pad3to6": 0
+      },
+      "print": {
+        "layerHeight": 0.03, "bottomLayers": 4, "transitionLayers": 12, "transitionExclusiveEnd": true,
+        "exposure": 2.8, "bottomExposure": 27.0, "lightOff": [3.0, 28.0],
+        "lift": [0.02, 0.05], "lift2": [0, 0], "retractSpeed": [0.05, 0],
+        "waits": [0, 0, 0], "antiAlias": 2, "pwm": 255
+      },
+      "resin": { "name": "8K ABS", "type": "ABS", "density": 1.25 }
+    }
+  ]
+}

@@ -3,6 +3,7 @@
 
 #include <QComboBox>
 #include <QDoubleSpinBox>
+#include <QElapsedTimer>
 #include <QLabel>
 #include <QLineEdit>
 #include <QProgressBar>
@@ -35,11 +36,19 @@ class SlicePage : public QWidget {
   // Used by the quick-actions pipeline.
   void cancelRunning() { cancelSlice(); }
   void sendNow() { sendToScaleX(); }
+  // The scene or the profile changed outside this page: the saved file (if any) is out of date.
+  void markStale() {
+    stale_ = true;
+    updateButtons();
+  }
   QString outputPathNow() const { return outputFile(); }
 
  signals:
   void finished(bool ok, const QString& message);
   void profileChanged();
+  // Live progress of a slicing job (also shown in the main window's status bar); elapsed in seconds.
+  void progressChanged(int done, int total, double elapsed);
+  void busyChanged(bool busy);
 
  protected:
   // Up / Down step the previewed layer by one, PageUp / PageDown by ten.
@@ -55,10 +64,15 @@ class SlicePage : public QWidget {
   void buildUi();
   QString outputFile() const;
   bool canSend() const;
+  // The send button: slices and saves first when there is no up-to-date file yet, then hands the file over.
   void sendToScaleX();
+  void doSend();  // hands an existing slice file to slm_chitu_send
+  QString autoOutputPath() const;
+  void updateButtons();
   void writeSidecar(const QString& slicePath) const;
   void pullProfile();
   void updateNumbers();
+  void fillProfileBox();
 
   Scene* scene_;
   AppState* state_;
@@ -72,6 +86,10 @@ class SlicePage : public QWidget {
   QLineEdit* fileEdit_;
   QProgressBar* progress_;
   QPushButton *goBtn_, *cancelBtn_, *sendBtn_;
+  QComboBox* profileBox_;
+  QElapsedTimer sliceTimer_;
+  bool pendingSend_ = false;  // send the slice as soon as the running job has saved it
+  bool stale_ = true;         // the scene or the profile changed since the file was written
 
   rs::Mesh mesh_;
   std::unique_ptr<rs::MeshSlicer> slicer_;

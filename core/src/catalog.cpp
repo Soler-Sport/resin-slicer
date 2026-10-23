@@ -1,90 +1,14 @@
 #include "rs/catalog.h"
 
+#include <algorithm>
+#include <cctype>
+#include <filesystem>
 #include <fstream>
 #include <sstream>
 
 #include "json.h"
 
 namespace rs {
-
-const char* builtInCatalogJson() {
-  return R"JSON({
-  "printers": [
-    {
-      "id": "elegoo-jupiter-2",
-      "name": "ELEGOO Jupiter 2",
-      "machineType": "ELEGOO Jupiter 2",
-      "vendor": "ELEGOO",
-      "protocol": "el3d5",
-      "format": "goo5.1",
-      "resolution": [15120, 6230],
-      "size": [302.4, 161.98, 300],
-      "mirror": [true, false],
-      "partitions": 2,
-      "pixelBits": 3,
-      "originShift": [0, 0],
-      "layerOverhead": 5.46,
-      "print": {
-        "layerHeight": 0.05, "bottomLayers": 4, "transitionLayers": 10,
-        "exposure": 3.0, "bottomExposure": 36.0,
-        "lift": [4.5, 60], "lift2": [4.5, 280], "retractSpeed": [280, 60],
-        "waits": [0, 1, 1], "antiAlias": 1, "pwm": 255
-      },
-      "resin": { "name": "Normal", "density": 1.15 }
-    },
-    {
-      "id": "elegoo-saturn-4-ultra-16k",
-      "name": "ELEGOO Saturn 4 Ultra 16K",
-      "machineType": "ELEGOO Saturn 4 Ultra 16K",
-      "vendor": "ELEGOO",
-      "protocol": "sdcp3",
-      "format": "ctb5",
-      "resolution": [15120, 6230],
-      "size": [211.68, 118.37, 220],
-      "mirror": [false, false],
-      "partitions": 1,
-      "pixelBits": 7,
-      "originShift": [0.5, 0.5],
-      "layerOverhead": 9.93,
-      "estimateIgnoresMotion": true,
-      "ctb": {
-        "preview": [236, 282], "restAfterRetract": 0, "restAfterRetract2": 0, "restBeforeLift": 0,
-        "antiAliasLevel": 2, "unknown8": 2, "unknown6": 1166251255, "pad3to6": 0
-      },
-      "print": {
-        "layerHeight": 0.03, "bottomLayers": 4, "transitionLayers": 12, "transitionExclusiveEnd": true,
-        "exposure": 2.8, "bottomExposure": 27.0, "lightOff": [3.0, 28.0],
-        "lift": [0.02, 0.05], "lift2": [0, 0], "retractSpeed": [0.05, 0],
-        "waits": [0, 0, 0], "antiAlias": 2, "pwm": 255
-      },
-      "resin": { "name": "8K ABS", "type": "ABS", "density": 1.25 }
-    },
-    {
-      "id": "elegoo-saturn-4-ultra",
-      "name": "ELEGOO Saturn 4 Ultra 12K",
-      "machineType": "ELEGOO Saturn 4 Ultra",
-      "vendor": "ELEGOO",
-      "protocol": "sdcp3",
-      "format": "ctb5",
-      "resolution": [11520, 5120],
-      "size": [218.88, 122.88, 220],
-      "mirror": [false, false],
-      "partitions": 1,
-      "pixelBits": 7,
-      "originShift": [0.5, -0.5],
-      "layerOverhead": 9.93,
-      "estimateIgnoresMotion": true,
-      "print": {
-        "layerHeight": 0.03, "bottomLayers": 3, "transitionLayers": 12, "transitionExclusiveEnd": true,
-        "exposure": 2.9, "bottomExposure": 29.0,
-        "lift": [0.03, 0.05], "lift2": [0, 0], "retractSpeed": [0.05, 0],
-        "waits": [0, 1, 0], "antiAlias": 2, "pwm": 255
-      },
-      "resin": { "name": "8K ABS", "type": "ABS", "density": 1.25 }
-    }
-  ]
-})JSON";
-}
 
 namespace {
 
@@ -158,6 +82,10 @@ bool readEntry(const Json& j, CatalogEntry& e, std::string& err) {
   if (const Json* m = j.find("mirror"); m && m->type == Json::Arr && m->a.size() >= 2) {
     p.mirrorX = m->a[0].b;
     p.mirrorY = m->a[1].b;
+  }
+  if (const Json* fl = j.find("flip"); fl && fl->type == Json::Arr && fl->a.size() >= 2) {  // geometric flips
+    p.flipImageX = fl->a[0].b;
+    p.flipImageY = fl->a[1].b;
   }
   if (const Json* o = j.find("originShift"); o && o->type == Json::Arr && o->a.size() >= 2) {
     p.originShiftX = o->a[0].n;
@@ -237,11 +165,49 @@ bool Catalog::loadFile(const std::string& path, std::string& err) {
   return loadText(ss.str(), err);
 }
 
-Catalog Catalog::builtIn() {
-  Catalog c;
-  std::string err;
-  c.loadText(builtInCatalogJson(), err);
-  return c;
+bool Catalog::loadDirectory(const std::string& dir, std::string& err) {
+  namespace fs = std::filesystem;
+  std::error_code ec;
+  if (!fs::is_directory(dir, ec)) {
+    err = "printer folder not found: " + dir;
+    return false;
+  }
+  std::vector<fs::path> files;
+  for (const fs::directory_entry& e : fs::directory_iterator(dir, ec)) {
+    std::string ext = e.path().extension().string();
+    std::transform(ext.begin(), ext.end(), ext.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    if (e.is_regular_file() && ext == ".json") files.push_back(e.path());
+  }
+  std::sort(files.begin(), files.end());
+  bool ok = true;
+  std::string errors;
+  for (const fs::path& p : files) {
+    std::string fileErr;
+    if (!loadFile(p.string(), fileErr)) {
+      ok = false;
+      errors += p.filename().string() + ": " + fileErr + "\n";
+    }
+  }
+  if (!ok) err = errors;
+  return ok;
+}
+
+void Catalog::add(const CatalogEntry& e) {
+  for (CatalogEntry& old : entries_)
+    if (old.printer.id == e.printer.id) {
+      old = e;
+      return;
+    }
+  entries_.push_back(e);
+}
+
+bool Catalog::remove(const std::string& id) {
+  for (auto it = entries_.begin(); it != entries_.end(); ++it)
+    if (it->printer.id == id) {
+      entries_.erase(it);
+      return true;
+    }
+  return false;
 }
 
 const CatalogEntry* Catalog::find(const std::string& id) const {

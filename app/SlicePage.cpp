@@ -1,5 +1,6 @@
 #include "SlicePage.h"
 
+#include <QDir>
 #include <QFileDialog>
 #include <QFileInfo>
 #include <QFormLayout>
@@ -34,6 +35,13 @@ QLabel* caption(const QString& t) {
   auto* l = new QLabel(t.toUpper());
   l->setObjectName("caption");
   return l;
+}
+
+// 75 -> "1:15", 3725 -> "1:02:05"
+QString clockText(double secs) {
+  const int s = static_cast<int>(secs + 0.5);
+  return s >= 3600 ? QString("%1:%2:%3").arg(s / 3600).arg(s / 60 % 60, 2, 10, QChar('0')).arg(s % 60, 2, 10, QChar('0'))
+                   : QString("%1:%2").arg(s / 60).arg(s % 60, 2, 10, QChar('0'));
 }
 
 QString duration(double secs) {
@@ -79,6 +87,9 @@ void SlicePage::buildUi() {
   aa_->addItem(QString::fromUtf8("выкл"), 1);
   aa_->addItem(QString::fromUtf8("точное покрытие"), 2);
 
+  lv->addWidget(caption(QString::fromUtf8("Профиль печати")));
+  profileBox_ = new QComboBox;
+  lv->addWidget(profileBox_);
   lv->addWidget(caption(QString::fromUtf8("Слои")));
   auto* f1 = new QFormLayout;
   f1->addRow(QString::fromUtf8("Толщина слоя, мм"), layerH_);
@@ -107,10 +118,11 @@ void SlicePage::buildUi() {
   note->setWordWrap(true);
   lv->addWidget(note);
   lv->addStretch();
-  auto* printerBtn = new QPushButton(QString::fromUtf8("Параметры принтера…"));
+  auto* printerBtn = new QPushButton(QString::fromUtf8("Все параметры принтера и печати…"));
   connect(printerBtn, &QPushButton::clicked, this, [this] {
     PrinterDialog dlg(*state_, this);
     if (dlg.exec() == QDialog::Accepted) {
+      stale_ = true;
       emit profileChanged();
       refresh();
     }
@@ -195,7 +207,8 @@ void SlicePage::buildUi() {
   cancelBtn_->setEnabled(false);
   sendBtn_ = new QPushButton(QString::fromUtf8("Отправить в ScaleX…"));
   sendBtn_->setEnabled(false);
-  sendBtn_->setToolTip(QString::fromUtf8("Открывает окно выбора принтеров в slm_chitu_send. Доступно, когда файл уже сохранён"));
+  sendBtn_->setToolTip(QString::fromUtf8("Открывает окно выбора принтеров в slm_chitu_send. Если актуального файла ещё нет, "
+                                         "сначала нарезает и сохраняет его"));
   rv->addWidget(goBtn_);
   rv->addWidget(cancelBtn_);
   rv->addWidget(sendBtn_);
@@ -213,11 +226,72 @@ void SlicePage::buildUi() {
   connect(browseBtn, &QPushButton::clicked, this, &SlicePage::browse);
   connect(goBtn_, &QPushButton::clicked, this, [this] { startSlice(); });
   connect(cancelBtn_, &QPushButton::clicked, this, &SlicePage::cancelSlice);
-  connect(fileEdit_, &QLineEdit::textChanged, this, [this] { sendBtn_->setEnabled(canSend()); });
+  connect(fileEdit_, &QLineEdit::textChanged, this, [this] {
+    stale_ = true;
+    updateButtons();
+  });
   connect(sendBtn_, &QPushButton::clicked, this, &SlicePage::sendToScaleX);
+  connect(profileBox_, qOverload<int>(&QComboBox::currentIndexChanged), this, [this](int i) {
+    if (updating_ || i < 0 || i == state_->profileIndex) return;
+    state_->applyProfile(i);
+    stale_ = true;
+    emit profileChanged();
+    refresh();
+  });
+  connect(scene_, &Scene::changed, this, [this] {
+    stale_ = true;
+    updateButtons();
+  });
+  progress_->setObjectName("bigProgress");
+  progress_->setTextVisible(true);
+  progress_->setFormat("%p%");
+  progress_->setFixedHeight(20);
+  updateButtons();
 }
 
+void SlicePage::fillProfileBox() {
+  profileBox_->clear();
+  for (const NamedProfile& p : state_->profiles) profileBox_->addItem(p.name);
+  profileBox_->setCurrentIndex(state_->profileIndex);
+}
+
+void SlicePage::updateButtons() {
+  goBtn_->setEnabled(layerCount_ > 0 && !running_);
+  cancelBtn_->setEnabled(running_);
+  sendBtn_->setEnabled(canSend());
+  profileBox_->setEnabled(!running_);
+}
+
+QString SlicePage::autoOutputPath() const {
+  const QString ext = QString::fromLatin1(state_->printer.fileExtension());
+  QString dir = state_->lastDir;
+  if (dir.isEmpty()) dir = QDir::homePath();
+  QString name = "model";
+  for (int i = 0; i < scene_->count(); ++i)
+    if (scene_->at(i).visible) {
+      name = scene_->at(i).name;
+      break;
+    }
+  return QDir(dir).filePath(name + ext);
+}
+
+// The send button works without a manual save: with no current file it slices and saves first (to the path in
+// the file field, or next to the last used folder), then hands the result to slm_chitu_send.
 void SlicePage::sendToScaleX() {
+  if (running_) return;
+  const QString file = outputFile();
+  if (file.isEmpty() || !QFileInfo::exists(file) || stale_) {
+    if (layerCount_ == 0) return;
+    if (fileEdit_->text().isEmpty()) fileEdit_->setText(autoOutputPath());
+    pendingSend_ = true;
+    startSlice();
+    if (!running_) pendingSend_ = false;
+    return;
+  }
+  doSend();
+}
+
+void SlicePage::doSend() {
   const QString file = outputFile();
   if (!QFileInfo::exists(file)) return;
   if (!bridge_) {
@@ -225,7 +299,7 @@ void SlicePage::sendToScaleX() {
     connect(bridge_, &ScaleXBridge::progress, this, [this](const QString& t) { progressLabel_->setText(t); });
     connect(bridge_, &ScaleXBridge::finished, this, [this](bool ok, const QString& msg) {
       progressLabel_->setText((ok ? QString::fromUtf8("✔ ") : QString::fromUtf8("✖ ")) + msg);
-      sendBtn_->setEnabled(canSend());
+      updateButtons();
     });
   }
   sendBtn_->setEnabled(false);
@@ -252,7 +326,7 @@ QString SlicePage::outputFile() const {
 }
 
 bool SlicePage::canSend() const {
-  return !outputFile().isEmpty() && QFileInfo::exists(outputFile()) && !(bridge_ && bridge_->busy());
+  return layerCount_ > 0 && !running_ && !(bridge_ && bridge_->busy());
 }
 
 void SlicePage::pullProfile() {
@@ -268,12 +342,14 @@ void SlicePage::pullProfile() {
   p.liftSpeed2 = p.bottomLiftSpeed2 = lift2Speed_->value();
   p.antiAlias = aa_->currentData().toInt();
   state_->save();
+  stale_ = true;
   emit profileChanged();
   refresh();
 }
 
 void SlicePage::refresh() {
   updating_ = true;
+  fillProfileBox();
   const rs::PrintProfile& p = state_->print;
   layerH_->setValue(p.layerHeight);
   bottomLayers_->setValue(p.bottomLayers);
@@ -327,7 +403,7 @@ void SlicePage::updateNumbers() {
   if (b.valid() && b.mx.z > pr.sizeZ) w << QString::fromUtf8("Модель выше рабочей высоты принтера.");
   w << QString::fromUtf8("Опоры пока не генерируются: нависания могут не пропечататься.");
   warn_->setText(w.join('\n'));
-  goBtn_->setEnabled(layerCount_ > 0 && !running_);
+  updateButtons();  // the send button is available as soon as there is something to slice
 }
 
 void SlicePage::keyPressEvent(QKeyEvent* e) {
@@ -412,15 +488,23 @@ void SlicePage::startSlice() {
     QMetaObject::invokeMethod(
         this,
         [this, done, total] {
+          const double elapsed = sliceTimer_.elapsed() / 1000.0;
+          const double left = done > 0 ? elapsed * (total - done) / done : 0.0;
           progress_->setValue(100 * done / std::max(1, total));
-          progressLabel_->setText(QString::fromUtf8("Слои %1 / %2").arg(done).arg(total));
+          progressLabel_->setText(
+              QString::fromUtf8("Слой %1 из %2 · прошло %3 · осталось ≈ %4")
+                  .arg(done)
+                  .arg(total)
+                  .arg(clockText(elapsed), done > 0 ? clockText(left) : QString::fromUtf8("…")));
+          emit progressChanged(done, total, elapsed);
         },
         Qt::QueuedConnection);
   };
   running_ = true;
-  goBtn_->setEnabled(false);
-  cancelBtn_->setEnabled(true);
+  sliceTimer_.start();
   progress_->setValue(0);
+  updateButtons();
+  emit busyChanged(true);
   if (worker_.joinable()) worker_.join();
   worker_ = std::thread([this, in, out] {
     const auto t0 = std::chrono::steady_clock::now();
@@ -446,21 +530,27 @@ void SlicePage::cancelSlice() {
 void SlicePage::onDone(bool ok, double secs, int layers, double grams, const QStringList& warnings, const QString& err) {
   if (worker_.joinable()) worker_.join();
   running_ = false;
-  cancelBtn_->setEnabled(false);
-  goBtn_->setEnabled(layerCount_ > 0);
   QString msg;
   if (ok) {
     progress_->setValue(100);
-    msg = QString::fromUtf8("Готово: %1 слоёв, %2 г смолы, %3 с").arg(layers).arg(grams, 0, 'f', 1).arg(secs, 0, 'f', 1);
+    msg = QString::fromUtf8("✔ Готово: %1 слоёв, %2 г смолы, за %3\n%4")
+              .arg(layers)
+              .arg(grams, 0, 'f', 1)
+              .arg(clockText(secs), QDir::toNativeSeparators(outputFile()));
     if (!warnings.isEmpty()) msg += "\n" + warnings.join('\n');
     state_->lastDir = QFileInfo(fileEdit_->text()).absolutePath();
     state_->save();
     writeSidecar(outputFile());
-    sendBtn_->setEnabled(canSend());
+    stale_ = false;
   } else {
     progress_->setValue(0);
-    msg = err == "cancelled" ? QString::fromUtf8("Нарезка прервана") : QString::fromUtf8("Ошибка: ") + err;
+    msg = err == "cancelled" ? QString::fromUtf8("Нарезка прервана") : QString::fromUtf8("✖ Ошибка: ") + err;
   }
   progressLabel_->setText(msg);
+  updateButtons();
+  emit busyChanged(false);
+  const bool send = pendingSend_ && ok;
+  pendingSend_ = false;
   emit finished(ok, msg);
+  if (send) doSend();  // the send button was pressed before the file existed
 }

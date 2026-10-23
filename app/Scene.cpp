@@ -324,6 +324,75 @@ int Scene::paste() {
   return static_cast<int>(clipboard_.size());
 }
 
+int Scene::copyArray(int nx, int ny, double gapX, double gapY, int sum) {
+  const std::vector<int> rows = selection();
+  if (rows.empty() || nx < 1 || ny < 1 || sum < 1) return 0;
+  rs::Box b;
+  for (int r : rows) b.add(items_[static_cast<size_t>(r)].box);
+  const double stepX = b.size().x + gapX, stepY = b.size().y + gapY;
+
+  std::vector<ModelItem> copies;
+  int made = 0;
+  for (int iy = 0; iy < ny && made < sum; ++iy)
+    for (int ix = 0; ix < nx && made < sum; ++ix) {
+      if (ix == 0 && iy == 0) continue;
+      for (int r : rows) {
+        ModelItem c = itemOf(stateOf(items_[static_cast<size_t>(r)]));  // shares the mesh, no world copy
+        c.pl.position.x += ix * stepX;
+        c.pl.position.y += iy * stepY;
+        copies.push_back(std::move(c));
+      }
+      ++made;
+    }
+  if (made == 0) return 0;
+
+  beginBatch();
+  const int first = count();
+  for (ModelItem& c : copies) {
+    c.selected = true;
+    items_.push_back(std::move(c));
+    recompute(count() - 1);
+  }
+  sel_ = count() - 1;
+  (void)first;
+  notify(true, true);
+  endBatch();
+  return made;
+}
+
+namespace {
+
+// Grid that fits `size` cells of the given footprint into the usable platform area.
+void fillGrid(const rs::Vec3& size, double platX, double platY, double gap, double margin, int& nx, int& ny) {
+  const double w = platX - 2 * margin, h = platY - 2 * margin;
+  nx = size.x > 0 ? static_cast<int>(std::floor((w + gap) / (size.x + gap))) : 0;
+  ny = size.y > 0 ? static_cast<int>(std::floor((h + gap) / (size.y + gap))) : 0;
+}
+
+}  // namespace
+
+int Scene::fillCount(double platformX, double platformY, double gap, double margin) const {
+  const rs::Box b = selectionBox();
+  if (!b.valid()) return 0;
+  int nx = 0, ny = 0;
+  fillGrid(b.size(), platformX, platformY, gap, margin, nx, ny);
+  return nx >= 1 && ny >= 1 ? nx * ny - 1 : 0;
+}
+
+int Scene::fillPlatform(double platformX, double platformY, double gap, double margin) {
+  const rs::Box b = selectionBox();
+  if (!b.valid()) return 0;
+  int nx = 0, ny = 0;
+  fillGrid(b.size(), platformX, platformY, gap, margin, nx, ny);
+  if (nx < 1 || ny < 1) return 0;
+  beginBatch();
+  const int made = nx * ny > 1 ? copyArray(nx, ny, gap, gap, nx * ny - 1) : 0;
+  const rs::Box all = selectionBox();  // originals and copies are selected
+  if (all.valid()) translateSelected({-all.center().x, -all.center().y, 0});
+  endBatch();
+  return made;
+}
+
 void Scene::touch(int i) {
   if (i < 0 || i >= count()) return;
   recompute(i);

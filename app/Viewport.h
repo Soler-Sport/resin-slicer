@@ -7,6 +7,8 @@
 #include <QOpenGLShaderProgram>
 #include <QOpenGLVertexArrayObject>
 #include <QOpenGLWidget>
+#include <QRubberBand>
+#include <map>
 #include <memory>
 #include <vector>
 
@@ -100,6 +102,22 @@ class Viewport : public QOpenGLWidget, protected QOpenGLFunctions {
   void updateDrag(const QPoint& pos, Qt::KeyboardModifiers mods);
   void endDrag(bool commit);
 
+  // Dragging a model itself over the platform (left button on a model) and the selection rectangle.
+  struct ModelDrag {
+    bool pending = false, active = false;
+    QVector3D hit0, delta;
+    double planeZ = 0;
+  };
+  int pickHit(const QPoint& p, QVector3D* hit) const;
+  void updateModelDrag(const QPoint& pos, Qt::KeyboardModifiers mods);
+  void endModelDrag(bool commit);
+  void finishBand(Qt::KeyboardModifiers mods);
+  bool previewOn() const { return (drag_.active && drag_.moved) || mdrag_.active; }
+
+  ModelDrag mdrag_;
+  QRubberBand* band_ = nullptr;
+  bool banding_ = false;
+
   Scene* scene_;
   rs::PrinterProfile printer_;
   bool dirty_ = true;
@@ -108,7 +126,11 @@ class Viewport : public QOpenGLWidget, protected QOpenGLFunctions {
   QOpenGLShaderProgram prog_;
   QOpenGLVertexArrayObject vao_;
   Gpu platform_, grid_, border_, volume_;
-  std::vector<Gpu> models_;
+  struct BaseGpu {
+    std::weak_ptr<rs::Mesh> owner;  // detects a freed mesh whose address was reused
+    Gpu gpu;
+  };
+  std::map<const rs::Mesh*, BaseGpu> baseGpu_;
 
   float yaw_ = -55.f, pitch_ = 32.f, dist_ = 900.f;
   QVector3D target_{0, 0, 0};

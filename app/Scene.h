@@ -51,6 +51,14 @@ class Scene : public QObject {
   void copySelection();
   bool hasClipboard() const { return !clipboard_.empty(); }
   int paste();
+  // Copies of the whole selection on an nx x ny grid (the original stays in cell 0,0); the step is the size of
+  // the selection plus the gaps. Makes at most `sum` copies, fills the grid row by row, returns how many.
+  int copyArray(int nx, int ny, double gapX, double gapY, int sum);
+  // Fills the platform (centred, `margin` kept free at the edges) with copies of the selection on a grid with the
+  // given gap, then centres the whole set. Returns the number of copies made (0 when not even two fit).
+  int fillPlatform(double platformX, double platformY, double gap, double margin);
+  // How many copies fillPlatform would make for the current selection.
+  int fillCount(double platformX, double platformY, double gap, double margin) const;
   // Call after editing `pl`, `lift` or `visible` of item i.
   void touch(int i);
   void setSelectedVisible(bool on);

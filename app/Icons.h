@@ -1,197 +1,99 @@
-// Small line icons drawn with QPainter (no image files): crisp at any scale, themed by colour.
+// Line icons rendered from small SVG snippets (shapes of the Feather and Lucide icon sets, MIT / ISC licence).
+// Themed by colour at run time, crisp at any scale.
 #pragma once
 
+#include <QByteArray>
 #include <QColor>
 #include <QIcon>
 #include <QPainter>
-#include <QPainterPath>
 #include <QPixmap>
-#include <QPolygonF>
-#include <cmath>
+#include <QSvgRenderer>
 
 enum class Ico {
   Select, Move, Rotate, Scale, Mirror, Bolt, Menu, Undo, Redo, Open, Folder, Export, Copy, Cube, Layout, Drop,
-  Printer, Gear, Trash, Layers, List, Plus, Home, Fit, Xray, Persp, Ortho
+  Printer, Gear, Trash, Layers, List, Plus, Home, Fit, Xray, Persp, Ortho, Import, Reset, Edit
 };
 
 namespace icons_detail {
 
-inline void poly(QPainter& p, std::initializer_list<QPointF> pts, bool closed = false) {
-  QPolygonF f;
-  for (const QPointF& q : pts) f << q;
-  if (closed) p.drawPolygon(f);
-  else p.drawPolyline(f);
-}
-
-// All icons are laid out on a 24 x 24 grid.
-inline void draw(QPainter& p, Ico k, const QColor& c) {
-  QPen pen(c, 1.7, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin);
-  p.setPen(pen);
-  p.setBrush(Qt::NoBrush);
+inline const char* body(Ico k) {
   switch (k) {
-    case Ico::Select: {
-      QPen dash = pen;
-      dash.setStyle(Qt::DashLine);
-      dash.setWidthF(1.4);
-      p.setPen(dash);
-      p.drawRect(QRectF(3.5, 3.5, 12, 12));
-      p.setPen(pen);
-      p.setBrush(c);
-      poly(p, {{10, 10}, {10, 21}, {13, 18}, {15.5, 22.5}, {17.5, 21.5}, {15, 17}, {19, 17}}, true);
-      break;
-    }
+    case Ico::Select:
+      return R"(<path d="M3 3l7.07 16.97 2.51-7.39 7.39-2.51L3 3z"/><path d="M13 13l6 6"/>)";
     case Ico::Move:
-      p.drawLine(QPointF(12, 3), QPointF(12, 21));
-      p.drawLine(QPointF(3, 12), QPointF(21, 12));
-      poly(p, {{9, 6}, {12, 3}, {15, 6}});
-      poly(p, {{9, 18}, {12, 21}, {15, 18}});
-      poly(p, {{6, 9}, {3, 12}, {6, 15}});
-      poly(p, {{18, 9}, {21, 12}, {18, 15}});
-      break;
+      return R"(<polyline points="5 9 2 12 5 15"/><polyline points="9 5 12 2 15 5"/><polyline points="15 19 12 22 9 19"/><polyline points="19 9 22 12 19 15"/><line x1="2" y1="12" x2="22" y2="12"/><line x1="12" y1="2" x2="12" y2="22"/>)";
     case Ico::Rotate:
-      p.drawArc(QRectF(4.5, 4.5, 15, 15), 40 * 16, 280 * 16);
-      poly(p, {{17.8, 11.5}, {17.8, 17}, {12.8, 16.6}});
-      break;
+      return R"(<polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/>)";
     case Ico::Scale:
-      p.drawRect(QRectF(4, 11, 9, 9));
-      p.drawLine(QPointF(10, 14), QPointF(20, 4));
-      poly(p, {{14.5, 4}, {20, 4}, {20, 9.5}});
-      break;
-    case Ico::Mirror: {
-      QPen dash = pen;
-      dash.setStyle(Qt::DashLine);
-      p.setPen(dash);
-      p.drawLine(QPointF(12, 3), QPointF(12, 21));
-      p.setPen(pen);
-      poly(p, {{3, 19}, {10, 19}, {10, 6}}, true);
-      poly(p, {{21, 19}, {14, 19}, {14, 6}}, true);
-      break;
-    }
+      return R"(<polyline points="15 3 21 3 21 9"/><polyline points="9 21 3 21 3 15"/><line x1="21" y1="3" x2="14" y2="10"/><line x1="3" y1="21" x2="10" y2="14"/>)";
+    case Ico::Mirror:
+      return R"(<path d="M8 3H5a2 2 0 0 0-2 2v14c0 1.1.9 2 2 2h3"/><path d="M16 3h3a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-3"/><path d="M12 20v2"/><path d="M12 14v2"/><path d="M12 8v2"/><path d="M12 2v2"/>)";
     case Ico::Bolt:
-      p.setBrush(c);
-      poly(p, {{13.5, 2}, {5, 13.5}, {11, 13.5}, {10, 22}, {19, 10}, {13, 10}}, true);
-      break;
+      return R"(<polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/>)";
     case Ico::Menu:
-      for (double y : {6.0, 12.0, 18.0}) p.drawLine(QPointF(4, y), QPointF(20, y));
-      break;
+      return R"(<line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="18" x2="21" y2="18"/>)";
     case Ico::Undo:
-    case Ico::Redo: {
-      if (k == Ico::Redo) {
-        p.translate(24, 0);
-        p.scale(-1, 1);
-      }
-      QPainterPath path;
-      path.moveTo(6, 10);
-      path.cubicTo(10, 4.5, 19.5, 6, 19, 16);
-      p.drawPath(path);
-      poly(p, {{10.5, 5.5}, {6, 10}, {10.5, 13.5}});
-      break;
-    }
+      return R"(<path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 5.5 5.5v0a5.5 5.5 0 0 1-5.5 5.5H11"/>)";
+    case Ico::Redo:
+      return R"(<path d="m15 14 5-5-5-5"/><path d="M20 9H9.5A5.5 5.5 0 0 0 4 14.5v0A5.5 5.5 0 0 0 9.5 20H13"/>)";
     case Ico::Open:
-      poly(p, {{3, 7}, {9.5, 7}, {11.5, 9.5}, {21, 9.5}, {21, 19.5}, {3, 19.5}}, true);
-      break;
+      return R"(<path d="m6 14 1.5-2.9A2 2 0 0 1 9.24 10H20a2 2 0 0 1 1.94 2.5l-1.54 6a2 2 0 0 1-1.95 1.5H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h3.9a2 2 0 0 1 1.69.9l.81 1.2a2 2 0 0 0 1.67.9H18a2 2 0 0 1 2 2v2"/>)";
     case Ico::Folder:
-      poly(p, {{3, 6}, {8.5, 6}, {10.5, 8}, {17, 8}, {17, 14}});
-      poly(p, {{6, 11}, {11.5, 11}, {13.5, 13}, {21, 13}, {21, 20}, {6, 20}}, true);
-      break;
+      return R"(<path d="M4 20h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.93a2 2 0 0 1-1.66-.9l-.82-1.2A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13c0 1.1.9 2 2 2Z"/><path d="M12 10v6"/><path d="M9 13h6"/>)";
     case Ico::Export:
-      poly(p, {{4, 14}, {4, 20}, {20, 20}, {20, 14}});
-      p.drawLine(QPointF(12, 16), QPointF(12, 3.5));
-      poly(p, {{8, 7.5}, {12, 3.5}, {16, 7.5}});
-      break;
+      return R"(<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/>)";
+    case Ico::Import:
+      return R"(<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/>)";
     case Ico::Copy:
-      p.drawRect(QRectF(8.5, 8.5, 11.5, 11.5));
-      poly(p, {{15.5, 8.5}, {15.5, 4}, {4, 4}, {4, 15.5}, {8.5, 15.5}});
-      break;
+      return R"(<rect x="9" y="9" width="13" height="13" rx="2" ry="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>)";
     case Ico::Cube:
-      poly(p, {{12, 3}, {20, 7.5}, {20, 16.5}, {12, 21}, {4, 16.5}, {4, 7.5}}, true);
-      poly(p, {{4, 7.5}, {12, 12}, {20, 7.5}});
-      p.drawLine(QPointF(12, 12), QPointF(12, 21));
-      break;
+      return R"(<path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/><polyline points="3.27 6.96 12 12.01 20.73 6.96"/><line x1="12" y1="22.08" x2="12" y2="12"/>)";
     case Ico::Layout:
-      for (double x : {4.0, 13.0})
-        for (double y : {4.0, 13.0}) p.drawRect(QRectF(x, y, 7, 7));
-      break;
+      return R"(<rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/>)";
     case Ico::Drop:
-      p.drawLine(QPointF(4, 20.5), QPointF(20, 20.5));
-      p.drawLine(QPointF(12, 3.5), QPointF(12, 16));
-      poly(p, {{8, 12}, {12, 16}, {16, 12}});
-      break;
+      return R"(<path d="M12 17V3"/><path d="m6 11 6 6 6-6"/><path d="M19 21H5"/>)";
     case Ico::Printer:
-      poly(p, {{7, 9}, {7, 3.5}, {17, 3.5}, {17, 9}});
-      p.drawRect(QRectF(3.5, 9, 17, 8));
-      poly(p, {{7, 14}, {7, 20.5}, {17, 20.5}, {17, 14}}, true);
-      break;
-    case Ico::Gear: {
-      p.drawEllipse(QPointF(12, 12), 4.2, 4.2);
-      for (int i = 0; i < 8; ++i) {
-        const double a = i * 3.14159265 / 4;
-        p.drawLine(QPointF(12 + 6.6 * std::cos(a), 12 + 6.6 * std::sin(a)),
-                   QPointF(12 + 9.2 * std::cos(a), 12 + 9.2 * std::sin(a)));
-      }
-      break;
-    }
+      return R"(<polyline points="6 9 6 2 18 2 18 9"/><path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><rect x="6" y="14" width="12" height="8"/>)";
+    case Ico::Gear:
+      return R"(<line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/><line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/><line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/><line x1="1" y1="14" x2="7" y2="14"/><line x1="9" y1="8" x2="15" y2="8"/><line x1="17" y1="16" x2="23" y2="16"/>)";
     case Ico::Trash:
-      p.drawLine(QPointF(4.5, 7), QPointF(19.5, 7));
-      poly(p, {{6.5, 7}, {7.5, 20.5}, {16.5, 20.5}, {17.5, 7}});
-      poly(p, {{9.5, 7}, {9.5, 3.8}, {14.5, 3.8}, {14.5, 7}});
-      break;
+      return R"(<polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/>)";
     case Ico::Layers:
-      poly(p, {{12, 3.5}, {21, 8.5}, {12, 13.5}, {3, 8.5}}, true);
-      poly(p, {{3, 12.5}, {12, 17.5}, {21, 12.5}});
-      poly(p, {{3, 16.5}, {12, 21.5}, {21, 16.5}});
-      break;
+      return R"(<polygon points="12 2 2 7 12 12 22 7 12 2"/><polyline points="2 17 12 22 22 17"/><polyline points="2 12 12 17 22 12"/>)";
     case Ico::List:
-      for (double y : {6.0, 12.0, 18.0}) {
-        p.drawPoint(QPointF(4.5, y));
-        p.drawLine(QPointF(8.5, y), QPointF(20, y));
-      }
-      break;
+      return R"(<line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/><line x1="3" y1="6" x2="3.01" y2="6"/><line x1="3" y1="12" x2="3.01" y2="12"/><line x1="3" y1="18" x2="3.01" y2="18"/>)";
     case Ico::Plus:
-      p.drawLine(QPointF(12, 5), QPointF(12, 19));
-      p.drawLine(QPointF(5, 12), QPointF(19, 12));
-      break;
+      return R"(<line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/>)";
     case Ico::Home:
-      poly(p, {{3, 12}, {12, 4}, {21, 12}});
-      poly(p, {{6, 10.5}, {6, 20}, {10.5, 20}, {10.5, 14.5}, {13.5, 14.5}, {13.5, 20}, {18, 20}, {18, 10.5}});
-      break;
+      return R"(<path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><polyline points="9 22 9 12 15 12 15 22"/>)";
     case Ico::Fit:
-      poly(p, {{4, 9}, {4, 4}, {9, 4}});
-      poly(p, {{15, 4}, {20, 4}, {20, 9}});
-      poly(p, {{20, 15}, {20, 20}, {15, 20}});
-      poly(p, {{9, 20}, {4, 20}, {4, 15}});
-      p.drawRect(QRectF(9, 9, 6, 6));
-      break;
-    case Ico::Xray: {
-      QPen dash = pen;
-      dash.setStyle(Qt::DashLine);
-      dash.setWidthF(1.3);
-      p.setPen(dash);
-      poly(p, {{12, 3}, {20, 7.5}, {20, 16.5}, {12, 21}, {4, 16.5}, {4, 7.5}}, true);
-      poly(p, {{4, 7.5}, {12, 12}, {20, 7.5}});
-      p.drawLine(QPointF(12, 12), QPointF(12, 21));
-      break;
-    }
+      return R"(<path d="M8 3H5a2 2 0 0 0-2 2v3m18 0V5a2 2 0 0 0-2-2h-3m0 18h3a2 2 0 0 0 2-2v-3M3 16v3a2 2 0 0 0 2 2h3"/>)";
+    case Ico::Xray:
+      return R"(<path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/>)";
     case Ico::Persp:
-      poly(p, {{3, 19}, {21, 19}, {17, 6}, {7, 6}}, true);
-      p.drawLine(QPointF(12, 6), QPointF(12, 19));
-      break;
+      return R"(<path d="M3 20 8 5h8l5 15z"/><line x1="12" y1="5" x2="12" y2="20"/>)";
     case Ico::Ortho:
-      p.drawRect(QRectF(4, 6, 16, 12));
-      p.drawLine(QPointF(12, 6), QPointF(12, 18));
-      break;
+      return R"(<rect x="4" y="5" width="16" height="14" rx="1"/><line x1="12" y1="5" x2="12" y2="19"/>)";
+    case Ico::Reset:
+      return R"(<polyline points="1 4 1 10 7 10"/><path d="M3.51 15a9 9 0 1 0 2.13-9.36L1 10"/>)";
+    case Ico::Edit:
+      return R"(<path d="M12 20h9"/><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"/>)";
   }
+  return "";
 }
 
 inline QPixmap render(Ico k, int px, const QColor& c) {
+  const QByteArray svg = QByteArray("<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"") +
+                         c.name().toLatin1() +
+                         "\" stroke-width=\"1.8\" stroke-linecap=\"round\" stroke-linejoin=\"round\">" + body(k) + "</svg>";
+  QSvgRenderer renderer(svg);
   const qreal dpr = 2.0;
   QPixmap pm(static_cast<int>(px * dpr), static_cast<int>(px * dpr));
   pm.setDevicePixelRatio(dpr);
   pm.fill(Qt::transparent);
   QPainter p(&pm);
   p.setRenderHint(QPainter::Antialiasing, true);
-  p.scale(px / 24.0, px / 24.0);
-  draw(p, k, c);
+  renderer.render(&p, QRectF(0, 0, px, px));
   return pm;
 }
 

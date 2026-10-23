@@ -7,6 +7,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <filesystem>
 #include <fstream>
 #include <string>
 #include <vector>
@@ -21,12 +22,33 @@ using namespace rs;
 
 namespace {
 
+std::string g_exeDir;  // folder of the executable; the printer files ship next to it in "printers"
+
+// The printer list comes from files: the folder given by --printers-dir, else RS_PRINTERS_DIR, else
+// "<exe folder>/printers"; --catalog files are added on top.
+bool loadCatalog(Catalog& catalog, int argc, char** argv, std::string& err) {
+  std::string dir = g_exeDir + "/printers";
+  if (const char* env = std::getenv("RS_PRINTERS_DIR")) dir = env;
+  for (int i = 2; i + 1 < argc; ++i)
+    if (std::string(argv[i]) == "--printers-dir") dir = argv[i + 1];
+  std::string dirErr;
+  if (!catalog.loadDirectory(dir, dirErr)) err += dirErr;
+  for (int i = 2; i + 1 < argc; ++i)
+    if (std::string(argv[i]) == "--catalog" && !catalog.loadFile(argv[i + 1], err)) return false;
+  if (catalog.entries().empty()) {
+    err += "no printers found (looked in " + dir + ")";
+    return false;
+  }
+  return true;
+}
+
 void usage() {
   std::puts(
       "usage:\n"
       "  rs_cli slice <model>... -o out.goo|out.ctb [options]\n"
-      "      --printer <id>          printer from the catalog (default elegoo-jupiter-2)\n"
-      "      --catalog <file.json>   extra printers (same schema as the built-in list)\n"
+      "      --printer <id>          printer from the catalog (default: the first one, see 'printers')\n"
+      "      --printers-dir <dir>    folder with printer files (default: <exe folder>/printers)\n"
+      "      --catalog <file.json>   extra printers (same schema as the shipped files)\n"
       "      --layer-height <mm>     (default from the printer profile)\n"
       "      --exposure <s>          normal layers\n"
       "      --bottom-exposure <s>\n"
@@ -130,20 +152,15 @@ int cmdSlice(int argc, char** argv) {
   std::vector<std::string> models;
   std::string out;
   SliceJobInput job;
-  Catalog catalog = Catalog::builtIn();
-  std::string printerId = "elegoo-jupiter-2";
-  for (int i = 2; i + 1 < argc; ++i) {  // catalog options first: they decide the profile defaults
-    const std::string a = argv[i];
-    if (a == "--catalog") {
-      std::string cerr_;
-      if (!catalog.loadFile(argv[i + 1], cerr_)) {
-        std::fprintf(stderr, "error: %s\n", cerr_.c_str());
-        return 1;
-      }
-    } else if (a == "--printer") {
-      printerId = argv[i + 1];
-    }
+  Catalog catalog;
+  std::string cerr_;
+  if (!loadCatalog(catalog, argc, argv, cerr_)) {
+    std::fprintf(stderr, "error: %s\n", cerr_.c_str());
+    return 1;
   }
+  std::string printerId = catalog.entries().front().printer.id;
+  for (int i = 2; i + 1 < argc; ++i)  // catalog options first: they decide the profile defaults
+    if (std::string(argv[i]) == "--printer") printerId = argv[i + 1];
   const CatalogEntry* entry = catalog.find(printerId);
   if (!entry) {
     std::fprintf(stderr, "error: unknown printer '%s' (see: rs_cli printers)\n", printerId.c_str());
@@ -159,7 +176,7 @@ int cmdSlice(int argc, char** argv) {
     std::string a = argv[i];
     auto val = [&]() -> const char* { return i + 1 < argc ? argv[++i] : (usage(), std::exit(1), "") ; };
     if (a == "-o") out = val();
-    else if (a == "--printer" || a == "--catalog") val();  // handled above
+    else if (a == "--printer" || a == "--catalog" || a == "--printers-dir") val();  // handled above
     else if (a == "--layer-height") job.print.layerHeight = std::atof(val());
     else if (a == "--exposure") job.print.exposure = std::atof(val());
     else if (a == "--bottom-exposure") job.print.bottomExposure = std::atof(val());
@@ -223,16 +240,15 @@ int main(int argc, char** argv) {
     usage();
     return 1;
   }
+  g_exeDir = std::filesystem::absolute(argv[0]).parent_path().string();
   const std::string cmd = argv[1];
   if (cmd == "slice") return cmdSlice(argc, argv);
   if (cmd == "printers") {
-    Catalog c = Catalog::builtIn();
-    for (int i = 2; i + 1 < argc; ++i) {
-      std::string e;
-      if (std::string(argv[i]) == "--catalog" && !c.loadFile(argv[i + 1], e)) {
-        std::fprintf(stderr, "error: %s\n", e.c_str());
-        return 1;
-      }
+    Catalog c;
+    std::string e;
+    if (!loadCatalog(c, argc, argv, e)) {
+      std::fprintf(stderr, "error: %s\n", e.c_str());
+      return 1;
     }
     for (const CatalogEntry& e : c.entries())
       std::printf("%-26s %-24s %-5s %5d x %-5d %6.1f x %.1f x %.0f mm\n", e.printer.id.c_str(), e.printer.name.c_str(),

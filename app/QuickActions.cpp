@@ -12,11 +12,38 @@
 #include <QJsonObject>
 #include <QLabel>
 #include <QMessageBox>
-#include <QPushButton>
-#include <QScrollArea>
 #include <QStandardPaths>
 #include <QVBoxLayout>
 #include <algorithm>
+
+QString QuickProfile::stepTitle(const QString& id) {
+  if (id == "scale") return QString::fromUtf8("Масштаб");
+  if (id == "orient") return QString::fromUtf8("Ориентация (заданные углы)");
+  if (id == "fill") return QString::fromUtf8("Заполнение платы копиями");
+  if (id == "layout") return QString::fromUtf8("Авто-раскладка");
+  if (id == "export") return QString::fromUtf8("Экспорт модели (STL)");
+  if (id == "save") return QString::fromUtf8("Сохранение нарезки");
+  return id;
+}
+
+bool QuickProfile::enabled(const QString& id) const {
+  if (id == "scale") return scale;
+  if (id == "orient") return orient;
+  if (id == "fill") return fill;
+  if (id == "layout") return layout;
+  if (id == "export") return exportModel;
+  if (id == "save") return saveSlice;
+  return false;
+}
+
+void QuickProfile::normalizeOrder() {
+  QStringList clean;
+  for (const QString& id : order)
+    if (allSteps().contains(id) && !clean.contains(id)) clean << id;
+  for (const QString& id : allSteps())
+    if (!clean.contains(id)) clean << id;
+  order = clean;
+}
 
 namespace {
 
@@ -24,15 +51,22 @@ QJsonObject toJson(const QuickProfile& p) {
   QJsonObject scale{{"on", p.scale}, {"mode", p.scaleMode == 1 ? "size" : "percent"}, {"percent", p.scalePercent},
                     {"axis", p.scaleAxis}, {"size", p.scaleSize}};
   QJsonObject orient{{"on", p.orient}, {"rot", QJsonArray{p.rotX, p.rotY, p.rotZ}}};
+  QJsonObject fill{{"on", p.fill}, {"gap", p.fillGap}, {"margin", p.fillMargin}};
   QJsonObject exp{{"on", p.exportModel}, {"ask", p.exportAsk}, {"dir", p.exportDir}};
   QJsonObject save{{"on", p.saveSlice}, {"ask", p.saveAsk}, {"dir", p.saveDir}};
-  return QJsonObject{{"name", p.name}, {"scale", scale}, {"orient", orient}, {"layout", p.layout},
-                     {"exportModel", exp}, {"saveSlice", save}, {"openManager", p.openManager}};
+  return QJsonObject{{"name", p.name}, {"order", QJsonArray::fromStringList(p.order)}, {"scale", scale},
+                     {"orient", orient}, {"fill", fill}, {"layout", p.layout}, {"exportModel", exp},
+                     {"saveSlice", save}, {"openManager", p.openManager}};
 }
 
 QuickProfile fromJson(const QJsonObject& o) {
   QuickProfile p;
   p.name = o.value("name").toString(p.name);
+  if (o.contains("order")) {
+    p.order.clear();
+    for (const QJsonValue& v : o.value("order").toArray()) p.order << v.toString();
+  }
+  p.normalizeOrder();
   const QJsonObject s = o.value("scale").toObject();
   p.scale = s.value("on").toBool(p.scale);
   p.scaleMode = s.value("mode").toString() == "size" ? 1 : 0;
@@ -47,6 +81,10 @@ QuickProfile fromJson(const QJsonObject& o) {
     p.rotY = rot[1].toDouble();
     p.rotZ = rot[2].toDouble();
   }
+  const QJsonObject f = o.value("fill").toObject();
+  p.fill = f.value("on").toBool(p.fill);
+  p.fillGap = f.value("gap").toDouble(p.fillGap);
+  p.fillMargin = f.value("margin").toDouble(p.fillMargin);
   p.layout = o.value("layout").toBool(p.layout);
   const QJsonObject e = o.value("exportModel").toObject();
   p.exportModel = e.value("on").toBool(p.exportModel);
@@ -97,7 +135,7 @@ bool QuickSettings::save(QString* err) const {
   QDir().mkpath(QFileInfo(filePath()).absolutePath());
   QJsonArray arr;
   for (const QuickProfile& p : profiles) arr.append(toJson(p));
-  QJsonObject root{{"version", 1}, {"current", current}, {"profiles", arr}};
+  QJsonObject root{{"version", 2}, {"current", current}, {"profiles", arr}};
   QFile f(filePath());
   if (!f.open(QIODevice::WriteOnly | QIODevice::Truncate) || f.write(QJsonDocument(root).toJson()) < 0) {
     if (err) *err = QString::fromUtf8("Не удалось записать %1").arg(f.fileName());
@@ -120,6 +158,13 @@ QDoubleSpinBox* spin(double lo, double hi, double step, int dec, const QString& 
   return s;
 }
 
+QLabel* note(const QString& text) {
+  auto* l = new QLabel(text);
+  l->setObjectName("muted");
+  l->setWordWrap(true);
+  return l;
+}
+
 }  // namespace
 
 QLineEdit* QuickActionsDialog::dirRow(QFormLayout* form, const QString& label) {
@@ -127,7 +172,7 @@ QLineEdit* QuickActionsDialog::dirRow(QFormLayout* form, const QString& label) {
   auto* h = new QHBoxLayout(row);
   h->setContentsMargins(0, 0, 0, 0);
   auto* edit = new QLineEdit;
-  edit->setPlaceholderText(QString::fromUtf8("Папка"));
+  edit->setPlaceholderText(QString::fromUtf8("пусто — папка последней загруженной модели"));
   auto* browse = new QPushButton("…");
   browse->setFixedWidth(34);
   h->addWidget(edit, 1);
@@ -140,9 +185,58 @@ QLineEdit* QuickActionsDialog::dirRow(QFormLayout* form, const QString& label) {
   return edit;
 }
 
+QWidget* QuickActionsDialog::page(const QString& id) {
+  auto* w = new QWidget;
+  auto* v = new QVBoxLayout(w);
+  auto* form = new QFormLayout;
+  auto u8 = [](const char* s) { return QString::fromUtf8(s); };
+  if (id == "scale") {
+    scaleMode_ = new QComboBox;
+    scaleMode_->addItem(u8("в процентах"));
+    scaleMode_->addItem(u8("до заданного размера"));
+    scalePercent_ = spin(1, 5000, 5, 1, " %");
+    scaleAxis_ = new QComboBox;
+    for (const char* a : {"X", "Y", "Z"}) scaleAxis_->addItem(a);
+    scaleSize_ = spin(0.1, 5000, 1, 2, u8(" мм"));
+    form->addRow(u8("Режим"), scaleMode_);
+    form->addRow(u8("Коэффициент"), scalePercent_);
+    form->addRow(u8("Ось размера"), scaleAxis_);
+    form->addRow(u8("Размер"), scaleSize_);
+  } else if (id == "orient") {
+    rotX_ = spin(-360, 360, 5, 1, "°");
+    rotY_ = spin(-360, 360, 5, 1, "°");
+    rotZ_ = spin(-360, 360, 5, 1, "°");
+    form->addRow(u8("Вокруг X"), rotX_);
+    form->addRow(u8("Вокруг Y"), rotY_);
+    form->addRow(u8("Вокруг Z"), rotZ_);
+  } else if (id == "fill") {
+    fillGap_ = spin(0, 500, 0.5, 2, u8(" мм"));
+    fillMargin_ = spin(0, 500, 0.5, 2, u8(" мм"));
+    form->addRow(u8("Зазор между копиями"), fillGap_);
+    form->addRow(u8("Отступ от краёв платы"), fillMargin_);
+    v->addWidget(note(u8("Выбранные модели копируются по сетке на всю плиту, набор ставится по центру. Если модель "
+                         "не помещается даже дважды, шаг ничего не делает.")));
+  } else if (id == "layout") {
+    v->addWidget(note(u8("Раскладывает все видимые модели на плите с зазором из параметров раскладки.")));
+  } else if (id == "export") {
+    exportAsk_ = new QCheckBox(u8("Спрашивать путь (откроется окно сохранения)"));
+    form->addRow(exportAsk_);
+    exportDir_ = dirRow(form, u8("Папка"));
+  } else if (id == "save") {
+    saveAsk_ = new QCheckBox(u8("Спрашивать путь (откроется окно сохранения)"));
+    form->addRow(saveAsk_);
+    saveDir_ = dirRow(form, u8("Папка"));
+    managerOn_ = new QCheckBox(u8("После сохранения открыть выбор принтеров (ScaleX)"));
+    form->addRow(managerOn_);
+  }
+  v->insertLayout(0, form);
+  v->addStretch();
+  return w;
+}
+
 QuickActionsDialog::QuickActionsDialog(QuickSettings settings, QWidget* parent) : QDialog(parent), s_(std::move(settings)) {
   setWindowTitle(QString::fromUtf8("Быстрые действия"));
-  resize(560, 720);
+  resize(760, 520);
   auto* root = new QVBoxLayout(this);
 
   auto* top = new QHBoxLayout;
@@ -154,77 +248,40 @@ QuickActionsDialog::QuickActionsDialog(QuickSettings settings, QWidget* parent) 
   auto* del = new QPushButton(QString::fromUtf8("Удалить"));
   for (auto* b : {add, ren, del}) top->addWidget(b);
   root->addLayout(top);
+  root->addWidget(note(QString::fromUtf8(
+      "Шаги выполняются сверху вниз для выбранных моделей (если ничего не выбрано, для всех). Порядок меняется "
+      "перетаскиванием или кнопками, флажок включает шаг. Ctrl+D запускает текущий профиль без окон.")));
 
-  auto* hint = new QLabel(QString::fromUtf8(
-      "Шаги выполняются по порядку для выбранных моделей (если ничего не выбрано, для всех). "
-      "Ctrl+D запускает текущий профиль."));
-  hint->setObjectName("muted");
-  hint->setWordWrap(true);
-  root->addWidget(hint);
+  auto* body = new QHBoxLayout;
+  auto* left = new QVBoxLayout;
+  steps_ = new QListWidget;
+  steps_->setDragDropMode(QAbstractItemView::InternalMove);
+  steps_->setDefaultDropAction(Qt::MoveAction);
+  steps_->setMinimumWidth(250);
+  left->addWidget(steps_, 1);
+  auto* mv = new QHBoxLayout;
+  auto* up = new QPushButton(QString::fromUtf8("▲ Выше"));
+  auto* down = new QPushButton(QString::fromUtf8("▼ Ниже"));
+  mv->addWidget(up);
+  mv->addWidget(down);
+  left->addLayout(mv);
+  auto* later = new QLabel(QString::fromUtf8(
+      "Пока нет в программе: ремонт сетки, выдалбливание, заполнение внутренним каркасом, опоры, авто-ориентация, "
+      "экспорт проекта."));
+  later->setObjectName("muted");
+  later->setWordWrap(true);
+  left->addWidget(later);
+  body->addLayout(left);
 
-  auto* scroll = new QScrollArea;
-  scroll->setWidgetResizable(true);
-  scroll->setFrameShape(QFrame::NoFrame);
-  auto* body = new QWidget;
-  auto* bv = new QVBoxLayout(body);
-  scroll->setWidget(body);
-  root->addWidget(scroll, 1);
-
-  auto group = [&](const QString& title, QCheckBox*& on) {
-    auto* g = new QGroupBox;
-    auto* gv = new QVBoxLayout(g);
-    on = new QCheckBox(title);
-    gv->addWidget(on);
-    auto* form = new QFormLayout;
-    gv->addLayout(form);
-    bv->addWidget(g);
-    return form;
-  };
-
-  auto* fs = group(QString::fromUtf8("2. Масштаб"), scaleOn_);
-  scaleMode_ = new QComboBox;
-  scaleMode_->addItem(QString::fromUtf8("в процентах"));
-  scaleMode_->addItem(QString::fromUtf8("до заданного размера"));
-  scalePercent_ = spin(1, 5000, 5, 1, " %");
-  scaleAxis_ = new QComboBox;
-  for (const char* a : {"X", "Y", "Z"}) scaleAxis_->addItem(a);
-  scaleSize_ = spin(0.1, 5000, 1, 2, QString::fromUtf8(" мм"));
-  fs->addRow(QString::fromUtf8("Режим"), scaleMode_);
-  fs->addRow(QString::fromUtf8("Коэффициент"), scalePercent_);
-  fs->addRow(QString::fromUtf8("Ось размера"), scaleAxis_);
-  fs->addRow(QString::fromUtf8("Размер"), scaleSize_);
-
-  auto* fo = group(QString::fromUtf8("3. Ориентация (заданные углы)"), orientOn_);
-  rotX_ = spin(-360, 360, 5, 1, "°");
-  rotY_ = spin(-360, 360, 5, 1, "°");
-  rotZ_ = spin(-360, 360, 5, 1, "°");
-  fo->addRow(QString::fromUtf8("Вокруг X"), rotX_);
-  fo->addRow(QString::fromUtf8("Вокруг Y"), rotY_);
-  fo->addRow(QString::fromUtf8("Вокруг Z"), rotZ_);
-
-  group(QString::fromUtf8("7. Авто-раскладка"), layoutOn_);
-
-  auto* fe = group(QString::fromUtf8("8. Экспорт модели (STL)"), exportOn_);
-  exportAsk_ = new QCheckBox(QString::fromUtf8("Спрашивать путь"));
-  fe->addRow(exportAsk_);
-  exportDir_ = dirRow(fe, QString::fromUtf8("Папка"));
-
-  auto* fv = group(QString::fromUtf8("10. Сохранение нарезки"), saveOn_);
-  saveAsk_ = new QCheckBox(QString::fromUtf8("Спрашивать путь"));
-  fv->addRow(saveAsk_);
-  saveDir_ = dirRow(fv, QString::fromUtf8("Папка"));
-
-  group(QString::fromUtf8("11. Открыть выбор принтеров (ScaleX) после сохранения"), managerOn_);
-
-  auto* later = new QGroupBox(QString::fromUtf8("Шаги, которых пока нет в программе"));
-  auto* lv = new QVBoxLayout(later);
-  for (const char* t : {"1. Ремонт сетки", "4. Выдалбливание", "5. Заполнение", "6. Опоры", "9. Экспорт проекта"}) {
-    auto* c = new QCheckBox(QString::fromUtf8(t));
-    c->setEnabled(false);
-    lv->addWidget(c);
+  pages_ = new QStackedWidget;
+  for (const QString& id : QuickProfile::allSteps()) {
+    auto* box = new QGroupBox(QuickProfile::stepTitle(id));
+    auto* bl = new QVBoxLayout(box);
+    bl->addWidget(page(id));
+    pages_->addWidget(box);
   }
-  bv->addWidget(later);
-  bv->addStretch();
+  body->addWidget(pages_, 1);
+  root->addLayout(body, 1);
 
   auto* b = new QHBoxLayout;
   auto* save = new QPushButton(QString::fromUtf8("Сохранить"));
@@ -240,6 +297,13 @@ QuickActionsDialog::QuickActionsDialog(QuickSettings settings, QWidget* parent) 
   fillCombo();
   push();
 
+  connect(steps_, &QListWidget::currentRowChanged, this, [this](int row) {
+    if (row < 0) return;
+    const QString id = steps_->item(row)->data(Qt::UserRole).toString();
+    pages_->setCurrentIndex(static_cast<int>(QuickProfile::allSteps().indexOf(id)));
+  });
+  connect(up, &QPushButton::clicked, this, [this] { moveStep(-1); });
+  connect(down, &QPushButton::clicked, this, [this] { moveStep(1); });
   connect(profile_, qOverload<int>(&QComboBox::currentIndexChanged), this, [this](int i) {
     if (loading_ || i < 0) return;
     pull();
@@ -289,6 +353,14 @@ QuickActionsDialog::QuickActionsDialog(QuickSettings settings, QWidget* parent) 
   connect(cancel, &QPushButton::clicked, this, [this] { done(Cancelled); });
 }
 
+void QuickActionsDialog::moveStep(int delta) {
+  const int row = steps_->currentRow(), to = row + delta;
+  if (row < 0 || to < 0 || to >= steps_->count()) return;
+  QListWidgetItem* it = steps_->takeItem(row);
+  steps_->insertItem(to, it);
+  steps_->setCurrentRow(to);
+}
+
 void QuickActionsDialog::fillCombo() {
   loading_ = true;
   profile_->clear();
@@ -300,20 +372,26 @@ void QuickActionsDialog::fillCombo() {
 void QuickActionsDialog::push() {
   loading_ = true;
   const QuickProfile& p = s_.active();
-  scaleOn_->setChecked(p.scale);
+  steps_->clear();
+  for (const QString& id : p.order) {
+    auto* it = new QListWidgetItem(QuickProfile::stepTitle(id));
+    it->setData(Qt::UserRole, id);
+    it->setFlags((it->flags() | Qt::ItemIsUserCheckable | Qt::ItemIsDragEnabled) & ~Qt::ItemIsDropEnabled);
+    it->setCheckState(p.enabled(id) ? Qt::Checked : Qt::Unchecked);
+    steps_->addItem(it);
+  }
+  steps_->setCurrentRow(0);
   scaleMode_->setCurrentIndex(p.scaleMode);
   scalePercent_->setValue(p.scalePercent);
   scaleAxis_->setCurrentIndex(p.scaleAxis);
   scaleSize_->setValue(p.scaleSize);
-  orientOn_->setChecked(p.orient);
   rotX_->setValue(p.rotX);
   rotY_->setValue(p.rotY);
   rotZ_->setValue(p.rotZ);
-  layoutOn_->setChecked(p.layout);
-  exportOn_->setChecked(p.exportModel);
+  fillGap_->setValue(p.fillGap);
+  fillMargin_->setValue(p.fillMargin);
   exportAsk_->setChecked(p.exportAsk);
   exportDir_->setText(p.exportDir);
-  saveOn_->setChecked(p.saveSlice);
   saveAsk_->setChecked(p.saveAsk);
   saveDir_->setText(p.saveDir);
   managerOn_->setChecked(p.openManager);
@@ -322,20 +400,31 @@ void QuickActionsDialog::push() {
 
 void QuickActionsDialog::pull() {
   QuickProfile& p = s_.active();
-  p.scale = scaleOn_->isChecked();
+  p.order.clear();
+  for (int i = 0; i < steps_->count(); ++i) {
+    const QListWidgetItem* it = steps_->item(i);
+    const QString id = it->data(Qt::UserRole).toString();
+    const bool on = it->checkState() == Qt::Checked;
+    p.order << id;
+    if (id == "scale") p.scale = on;
+    else if (id == "orient") p.orient = on;
+    else if (id == "fill") p.fill = on;
+    else if (id == "layout") p.layout = on;
+    else if (id == "export") p.exportModel = on;
+    else if (id == "save") p.saveSlice = on;
+  }
+  p.normalizeOrder();
   p.scaleMode = scaleMode_->currentIndex();
   p.scalePercent = scalePercent_->value();
   p.scaleAxis = scaleAxis_->currentIndex();
   p.scaleSize = scaleSize_->value();
-  p.orient = orientOn_->isChecked();
   p.rotX = rotX_->value();
   p.rotY = rotY_->value();
   p.rotZ = rotZ_->value();
-  p.layout = layoutOn_->isChecked();
-  p.exportModel = exportOn_->isChecked();
+  p.fillGap = fillGap_->value();
+  p.fillMargin = fillMargin_->value();
   p.exportAsk = exportAsk_->isChecked();
   p.exportDir = exportDir_->text();
-  p.saveSlice = saveOn_->isChecked();
   p.saveAsk = saveAsk_->isChecked();
   p.saveDir = saveDir_->text();
   p.openManager = managerOn_->isChecked();

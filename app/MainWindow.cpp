@@ -14,15 +14,19 @@
 #include <QFormLayout>
 #include <QGridLayout>
 #include <QHBoxLayout>
+#include <QInputDialog>
+#include <QMenu>
 #include <QMessageBox>
 #include <QMimeData>
-#include <QProgressDialog>
 #include <QPushButton>
 #include <QSettings>
 #include <QSignalBlocker>
+#include <QSplitter>
 #include <QStatusBar>
+#include <QThread>
 #include <QVBoxLayout>
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <future>
 #include <memory>
@@ -117,6 +121,16 @@ const PrimitiveInfo kPrimitives[] = {
 
 }  // namespace
 
+struct MainWindow::LoadState {
+  QStringList files, paths, errors;
+  std::vector<std::future<Loaded>> futs;
+  size_t launched = 0, consumed = 0;
+  int added = 0, firstNew = 0;
+  bool wasEmpty = false, cancelled = false;
+  QElapsedTimer timer;
+  QTimer tick;
+};
+
 MainWindow::MainWindow() {
   state_.load();
   QString quickError;
@@ -143,6 +157,11 @@ MainWindow::MainWindow() {
   });
   refreshStatus();
   if (!quickError.isEmpty()) statusBar()->showMessage(quickError + u8(" — использованы значения по умолчанию"), 10000);
+  if (!state_.startupError.isEmpty()) {
+    QStringList lines;
+    for (const QString& l : state_.startupError.split('\n', Qt::SkipEmptyParts)) lines << u8("✖ ") + l;
+    QTimer::singleShot(0, this, [this, lines] { showToast(lines, false); });
+  }
 }
 
 // --------------------------------------------------------------------------- building blocks
@@ -275,13 +294,13 @@ QWidget* MainWindow::buildToolbar() {
     h->addWidget(s);
     h->addSpacing(6);
   };
-  h->addWidget(toolbarButton(u8("Принтер"), Ico::Printer, "printer.settings"));
+  h->addWidget(toolbarButton(u8("Принтер"), Ico::Printer, "printer.add"));
   vsep();
   h->addWidget(toolbarButton(u8("Открыть"), Ico::Open, "file.open"));
   h->addWidget(toolbarButton(u8("Папка"), Ico::Folder, "file.openFolder"));
   h->addWidget(toolbarButton(u8("Экспорт"), Ico::Export, "file.export"));
   vsep();
-  h->addWidget(toolbarButton(u8("Копия"), Ico::Copy, "edit.duplicate"));
+  h->addWidget(toolbarButton(u8("Копия"), Ico::Copy, "edit.copyDialog"));
   auto* prim = toolbarButton(u8("Примитив"), Ico::Cube, {});
   prim->setToolTip(u8("Добавить примитив: параллелепипед, цилиндр, конус, пирамида, сфера, тор"));
   auto* pm = new QMenu(prim);
@@ -310,8 +329,8 @@ QWidget* MainWindow::buildRightPanel() {
   auto header = [&](Ico ic, const QString& text, QLabel** titleOut) {
     auto* w = new QWidget;
     auto* h = new QHBoxLayout(w);
-    h->setContentsMargins(14, 12, 14, 6);
-    h->setSpacing(8);
+    h->setContentsMargins(14, 12, 10, 6);
+    h->setSpacing(6);
     auto* icon = new QLabel;
     icon->setPixmap(makeIcon(ic, 16).pixmap(16, 16));
     auto* t = new QLabel(text);
@@ -321,6 +340,15 @@ QWidget* MainWindow::buildRightPanel() {
     h->addStretch();
     if (titleOut) *titleOut = t;
     return w;
+  };
+  auto smallButton = [](Ico ic, const QString& tip) {
+    auto* b = new QToolButton;
+    b->setObjectName("iconBtn");
+    b->setIcon(makeIcon(ic, 16));
+    b->setIconSize(QSize(16, 16));
+    b->setFixedSize(26, 26);
+    b->setToolTip(tip);
+    return b;
   };
 
   // file list
@@ -347,19 +375,41 @@ QWidget* MainWindow::buildRightPanel() {
   v->addLayout(lb);
   v->addWidget(separator(false));
 
-  // configuration
-  v->addWidget(header(Ico::Gear, u8("Конфигурация"), nullptr));
+  // configuration: the print profiles of the current printer
+  QWidget* cfgHead = header(Ico::Gear, u8("Конфигурация"), nullptr);
+  auto* newB = smallButton(Ico::Plus, u8("Новый профиль печати (копия текущего)"));
+  auto* impB = smallButton(Ico::Import, u8("Импорт профилей печати"));
+  auto* expB = smallButton(Ico::Export, u8("Экспорт профилей печати"));
+  auto* expMenu = new QMenu(expB);
+  expMenu->addAction(u8("Текущий профиль…"), this, [this] { profileExport(false); });
+  expMenu->addAction(u8("Все профили принтера…"), this, [this] { profileExport(true); });
+  expB->setMenu(expMenu);
+  expB->setPopupMode(QToolButton::InstantPopup);
+  for (auto* b : {newB, impB, expB}) cfgHead->layout()->addWidget(b);
+  v->addWidget(cfgHead);
+  profileList_ = new QListWidget;
+  profileList_->setContextMenuPolicy(Qt::CustomContextMenu);
+  v->addWidget(profileList_, 2);
   cfgCard_ = new QLabel;
+  cfgCard_->setObjectName("muted");
   cfgCard_->setWordWrap(true);
-  cfgCard_->setContentsMargins(14, 0, 14, 0);
+  cfgCard_->setContentsMargins(14, 6, 14, 10);
   v->addWidget(cfgCard_);
-  auto* cfgBtn = new QPushButton(u8("Параметры печати…"));
-  auto* cfgRow = new QHBoxLayout;
-  cfgRow->setContentsMargins(12, 8, 12, 12);
-  cfgRow->addWidget(cfgBtn);
-  v->addLayout(cfgRow);
-  connect(cfgBtn, &QPushButton::clicked, this, [this] { modes_->setCurrentIndex(4); });
-  v->addStretch(1);
+  connect(newB, &QToolButton::clicked, this, &MainWindow::profileNew);
+  connect(impB, &QToolButton::clicked, this, &MainWindow::profileImport);
+  connect(profileList_, &QListWidget::currentRowChanged, this, [this](int row) {
+    if (updatingList_ || row < 0 || row == state_.profileIndex) return;
+    state_.applyProfile(row);
+    // the list itself stays as it is (rebuilding it would drop the hovered row's buttons and a double click)
+    refreshStatus();
+    slicePage_->markStale();
+    slicePage_->refresh();
+  });
+  connect(profileList_, &QListWidget::customContextMenuRequested, this, &MainWindow::profileMenu);
+  connect(profileList_, &QListWidget::itemDoubleClicked, this, [this](QListWidgetItem* it) {
+    const int row = profileList_->row(it);
+    QTimer::singleShot(0, this, [this, row] { profileSettings(row); });
+  });
   v->addWidget(separator(false));
 
   // slice
@@ -388,44 +438,73 @@ QWidget* MainWindow::buildPrinterBar() {
   printers_->setExpanding(false);
   printers_->setUsesScrollButtons(true);
   printers_->setElideMode(Qt::ElideRight);
+  printers_->setContextMenuPolicy(Qt::CustomContextMenu);
   h->addWidget(printers_, 1);
   auto* plus = new QToolButton;
   plus->setObjectName("iconBtn");
   plus->setIcon(makeIcon(Ico::Plus, 16));
   plus->setIconSize(QSize(16, 16));
   plus->setFixedSize(26, 26);
-  plus->setToolTip(u8("Параметры принтеров и каталог"));
+  plus->setToolTip(u8("Добавить принтер из каталога или создать свой"));
   h->addWidget(plus);
-  connect(plus, &QToolButton::clicked, this, [this] {
-    PrinterDialog dlg(state_, this);
-    if (dlg.exec() == QDialog::Accepted) printerChanged();
-  });
+  connect(plus, &QToolButton::clicked, this, &MainWindow::addPrinterToList);
   rebuildPrinterTabs();
   connect(printers_, &QTabBar::currentChanged, this, [this](int i) {
-    if (i < 0 || updatingList_) return;
+    if (i < 0) return;
     const std::string id = printers_->tabData(i).toString().toStdString();
     if (id != state_.printerId) selectPrinter(id);
+  });
+  connect(printers_, &QWidget::customContextMenuRequested, this, [this](const QPoint& pos) {
+    const int i = printers_->tabAt(pos);
+    if (i < 0) return;
+    const std::string id = printers_->tabData(i).toString().toStdString();
+    QMenu menu(this);
+    menu.addAction(u8("Параметры принтера и печати…"), this, [this, id] {
+      if (id != state_.printerId) selectPrinter(id);
+      runCommand("printer.settings");
+    });
+    menu.addAction(u8("Убрать из списка"), this, [this, id] {
+      if (!state_.removePrinter(id)) {
+        statusBar()->showMessage(u8("В списке должен остаться хотя бы один принтер"), 5000);
+        return;
+      }
+      if (id == state_.printerId) {
+        state_.profiles.clear();
+        selectPrinter(state_.myPrinters.first().toStdString());
+      } else {
+        state_.save();
+        rebuildPrinterTabs();
+      }
+    });
+    menu.exec(printers_->mapToGlobal(pos));
   });
   return bar;
 }
 
 void MainWindow::rebuildPrinterTabs() {
   const QSignalBlocker block(printers_);
-  const auto& entries = state_.catalog.entries();
-  // Rebuild only when the catalog changed: this runs from the tab bar's own signal when a tab is clicked.
-  bool same = printers_->count() == static_cast<int>(entries.size());
-  for (int i = 0; same && i < printers_->count(); ++i)
-    same = printers_->tabData(i).toString() == QString::fromStdString(entries[static_cast<size_t>(i)].printer.id) &&
-           printers_->tabText(i) == QString::fromStdString(entries[static_cast<size_t>(i)].printer.name);
-  if (!same) {
-    while (printers_->count() > 0) printers_->removeTab(0);
-    for (const rs::CatalogEntry& e : entries) {
-      const int i = printers_->addTab(QString::fromStdString(e.printer.name));
-      printers_->setTabData(i, QString::fromStdString(e.printer.id));
+  while (printers_->count() > 0) printers_->removeTab(0);
+  for (const QString& id : state_.myPrinters)
+    if (const rs::CatalogEntry* e = state_.catalog.find(id.toStdString())) {
+      const int i = printers_->addTab(QString::fromStdString(e->printer.name));
+      printers_->setTabData(i, id);
     }
-  }
   for (int i = 0; i < printers_->count(); ++i)
     if (printers_->tabData(i).toString().toStdString() == state_.printerId) printers_->setCurrentIndex(i);
+}
+
+void MainWindow::addPrinterToList() {
+  AddPrinterDialog dlg(state_, this);
+  if (dlg.exec() == QDialog::Accepted && !dlg.chosenId().empty()) {
+    selectPrinter(dlg.chosenId());
+    if (dlg.createdCustom()) {  // a new custom printer: its parameters are the first thing to set
+      PrinterDialog edit(state_, this, 0);
+      if (edit.exec() == QDialog::Accepted) printerChanged();
+    }
+  } else {
+    state_.save();
+    rebuildPrinterTabs();
+  }
 }
 
 QWidget* MainWindow::buildTransformPages() {
@@ -577,10 +656,56 @@ void MainWindow::buildOverlays() {
     layoutOverlays();
   });
 
+  // results of background work (quick actions, start-up problems) appear here instead of in a dialog
+  toast_ = new QLabel(view_);
+  toast_->setObjectName("hudBanner");
+  toast_->setTextFormat(Qt::RichText);
+  toast_->setWordWrap(true);
+  toast_->setAttribute(Qt::WA_TransparentForMouseEvents);
+  toast_->hide();
+  toastTimer_ = new QTimer(this);
+  toastTimer_->setSingleShot(true);
+  connect(toastTimer_, &QTimer::timeout, toast_, &QWidget::hide);
+
   view_->installEventFilter(this);
   for (QWidget* w : {static_cast<QWidget*>(floatPanel_), static_cast<QWidget*>(cube_), viewTools_, infoPanel_,
-                     static_cast<QWidget*>(hudBanner_)})
+                     static_cast<QWidget*>(hudBanner_), static_cast<QWidget*>(toast_)})
     w->raise();
+}
+
+void MainWindow::showToast(const QStringList& lines, bool ok) {
+  QStringList html;
+  for (const QString& l : lines) {
+    QString color = ok ? "#d0d3d8" : "#f0b4b4";
+    if (l.startsWith(QString::fromUtf8("✔"))) color = "#4cc38a";
+    else if (l.startsWith(QString::fromUtf8("✖"))) color = "#e26a6a";
+    else if (l.startsWith(QString::fromUtf8("—"))) color = "#8a8f98";
+    html << QString("<span style='color:%1'>%2</span>").arg(color, l.toHtmlEscaped());
+  }
+  toast_->setMaximumWidth(std::max(300, view_->width() - 40));
+  toast_->setText(html.join("<br>"));
+  toast_->adjustSize();
+  toast_->show();
+  toast_->raise();
+  layoutOverlays();
+  toastTimer_->start(std::max(6000, 2500 * static_cast<int>(lines.size())));
+}
+
+void MainWindow::showProgress(const QString& text, int value, int maximum, std::function<void()> cancel) {
+  sbProgressText_->setText(text);
+  sbProgress_->setRange(0, std::max(0, maximum));  // 0..0 is the busy indicator
+  if (maximum > 0) sbProgress_->setValue(std::clamp(value, 0, maximum));
+  cancelAction_ = std::move(cancel);
+  sbProgressText_->show();
+  sbProgress_->show();
+  sbCancel_->setVisible(static_cast<bool>(cancelAction_));
+}
+
+void MainWindow::hideProgress() {
+  sbProgressText_->hide();
+  sbProgress_->hide();
+  sbCancel_->hide();
+  cancelAction_ = nullptr;
 }
 
 void MainWindow::buildUi() {
@@ -623,10 +748,25 @@ void MainWindow::buildUi() {
   sbVerts_ = new QLabel;
   sbTris_ = new QLabel;
   sbVolume_ = new QLabel;
+  sbProgressText_ = new QLabel;
+  sbProgress_ = new QProgressBar;
+  sbProgress_->setObjectName("statusProgress");
+  sbProgress_->setTextVisible(true);
+  sbCancel_ = new QToolButton;
+  sbCancel_->setObjectName("iconBtn");
+  sbCancel_->setText(u8("✕"));
+  sbCancel_->setToolTip(u8("Прервать"));
+  connect(sbCancel_, &QToolButton::clicked, this, [this] {
+    if (cancelAction_) cancelAction_();
+  });
   statusBar()->addWidget(sbSel_);
   statusBar()->addWidget(sbFit_);
+  statusBar()->addPermanentWidget(sbProgressText_);
+  statusBar()->addPermanentWidget(sbProgress_);
+  statusBar()->addPermanentWidget(sbCancel_);
   for (auto* l : {sbVerts_, sbTris_, sbVolume_}) statusBar()->addPermanentWidget(l);
   statusBar()->setSizeGripEnabled(false);
+  hideProgress();
 
   printerChanged();
   buildCommands();
@@ -658,13 +798,25 @@ void MainWindow::buildUi() {
     scene_.at(i).visible = vis;
     scene_.touch(i);
   });
-  connect(slicePage_, &SlicePage::profileChanged, this, &MainWindow::refreshStatus);
+  connect(slicePage_, &SlicePage::profileChanged, this, [this] {
+    refreshProfiles();
+    refreshStatus();
+  });
+  connect(slicePage_, &SlicePage::progressChanged, this, [this](int done, int total, double elapsed) {
+    const double left = done > 0 ? elapsed * (total - done) / done : 0.0;
+    showProgress(u8("Нарезка: слой %1 из %2 · осталось ≈ %3 с").arg(done).arg(total).arg(left, 0, 'f', 0), done, total,
+                 [this] { slicePage_->cancelRunning(); });
+  });
+  connect(slicePage_, &SlicePage::busyChanged, this, [this](bool busy) {
+    if (!busy) hideProgress();
+  });
   setTool(Viewport::Tool::None);
 }
 
 void MainWindow::setProjectName(const QString& name) {
   projectName_ = name;
   projectLabel_->setText(u8("Проект: ") + (name.isEmpty() ? u8("без названия") : name));
+  if (ovProject_) ovProject_->setText(name.isEmpty() ? u8("без названия") : name);
 }
 
 void MainWindow::setTool(Viewport::Tool t) {
@@ -706,6 +858,10 @@ void MainWindow::layoutOverlays() {
   infoPanel_->move(14, H - infoPanel_->height() - 12);
   hudBanner_->adjustSize();
   hudBanner_->move((W - hudBanner_->width()) / 2, 12);
+  if (toast_->isVisible()) {
+    toast_->adjustSize();
+    toast_->move((W - toast_->width()) / 2, hudBanner_->isVisible() ? 52 : 12);
+  }
 }
 
 void MainWindow::layoutEmptyHint() {
@@ -716,6 +872,11 @@ void MainWindow::layoutEmptyHint() {
 
 bool MainWindow::eventFilter(QObject* o, QEvent* e) {
   if (o == view_ && e->type() == QEvent::Resize) layoutOverlays();
+  if (e->type() == QEvent::Enter || e->type() == QEvent::Leave) {  // operations of a hovered profile row
+    const QVariant ops = o->property("ops");
+    if (ops.isValid())
+      if (auto* w = qobject_cast<QWidget*>(ops.value<QObject*>())) w->setVisible(e->type() == QEvent::Enter);
+  }
   if (list_ && o == list_->viewport()) {
     if (e->type() == QEvent::Resize) layoutEmptyHint();
     if (e->type() == QEvent::MouseButtonDblClick && scene_.count() == 0) {
@@ -779,7 +940,8 @@ void MainWindow::buildCommands() {
   addCmd(mFile, gFile, "file.openFolder", u8("Открыть папку с моделями…"), "Ctrl+Shift+O", [this] { openFolder(); });
   addCmd(mFile, gFile, "file.export", u8("Экспорт STL…"), "Ctrl+E", [this] { exportStl(); });
   mFile->addSeparator();
-  addCmd(mFile, gFile, "printer.settings", u8("Принтеры и параметры…"), "", [this] {
+  addCmd(mFile, gFile, "printer.add", u8("Добавить принтер…"), "", [this] { addPrinterToList(); }, false);
+  addCmd(mFile, gFile, "printer.settings", u8("Параметры принтера и печати…"), "", [this] {
     PrinterDialog dlg(state_, this);
     if (dlg.exec() == QDialog::Accepted) printerChanged();
   }, false);
@@ -804,6 +966,8 @@ void MainWindow::buildCommands() {
     statusBar()->showMessage(u8("Скопировано моделей: %1").arg(scene_.selectedCount()), 3000);
   });
   addCmd(mEdit, gEdit, "edit.paste", u8("Вставить"), "Ctrl+V", [this] { pasteModels(); });
+  addCmd(mEdit, gEdit, "edit.copyDialog", u8("Копирование: массив или заполнение платы…"), "Ctrl+Shift+C",
+         [this] { copyDialog(); });
   addCmd(mEdit, gEdit, "edit.duplicate", u8("Дублировать выбранные"), "", [this, need] {
     if (need()) scene_.duplicateSelected();
   });
@@ -851,6 +1015,10 @@ void MainWindow::buildCommands() {
     quick_.save(&err);
     statusBar()->showMessage(u8("Профиль быстрых действий: %1").arg(quick_.active().name), 5000);
   });
+  addCmd(mQuick, gQuick, "quick.log", u8("Быстрые действия: журнал последнего запуска"), "", [this] {
+    if (lastJournal_.isEmpty()) statusBar()->showMessage(u8("Быстрые действия ещё не запускались"), 4000);
+    else showToast(lastJournal_);
+  }, false);
 
   // View
   addCmd(mView, gView, "view.default", u8("Вид по умолчанию (изометрия)"), "Shift+V", [this] { view_->setPreset(0); }, false);
@@ -926,14 +1094,13 @@ void MainWindow::showAbout() {
   const QString text =
       u8("<h3>Resin Slicer</h3>"
          "<p>Версия пакета: <b>%1</b> (сборка %2, %3)</p>"
-         "<p>Слайсер для фотополимерных принтеров: STL, OBJ, 3MF, PLY → Goo v5.1 (Jupiter 2) и CTB v5 "
-         "(Saturn 4 Ultra 12K и 16K).</p>"
-         "<p>Qt %4 · формат вывода: %5<br>Каталог принтеров: %6</p>"
+         "<p>Слайсер для фотополимерных принтеров: STL, OBJ, 3MF, PLY → Goo v5.1 и CTB v5.</p>"
+         "<p>Qt %4 · формат вывода: %5<br>Принтеров в каталоге: %6</p>"
          "<p style='color:#8a8f98'>Код написан по функциональной спецификации и образцам файлов, без кода и "
-         "ресурсов эталона.</p>")
+         "ресурсов эталона. Иконки: наборы Feather и Lucide (MIT / ISC).</p>")
           .arg(QString(RS_VERSION), QString(RS_GIT_REV), QString::fromLatin1(__DATE__), QString::fromLatin1(qVersion()),
                QString::fromLatin1(state_.printer.format == rs::FileFormat::Ctb5 ? "CTB v5" : "Goo v5.1"))
-          .arg(u8("%1 принтеров").arg(state_.catalog.entries().size()));
+          .arg(state_.catalog.entries().size());
   QMessageBox::about(this, u8("О программе"), text);
 }
 
@@ -950,6 +1117,110 @@ void MainWindow::pasteModels() {
     return;
   }
   scene_.paste();
+}
+
+// --------------------------------------------------------------------------- copying
+
+void MainWindow::copyDialog() {
+  if (scene_.selectedCount() == 0) {
+    statusBar()->showMessage(u8("Выберите модель"), 4000);
+    return;
+  }
+  QSettings s("ResinSlicer", "ResinSlicer");
+  QDialog dlg(this);
+  dlg.setWindowTitle(u8("Копирование"));
+  dlg.setMinimumWidth(420);
+  auto* v = new QVBoxLayout(&dlg);
+
+  auto* sum = new QSpinBox;
+  sum->setRange(1, 100000);
+  auto* mode = new QComboBox;
+  mode->addItem(u8("Массив"));
+  mode->addItem(u8("Заполнить плиту"));
+  auto* top = new QFormLayout;
+  top->addRow(u8("Копий"), sum);
+  top->addRow(u8("Режим"), mode);
+  v->addLayout(top);
+
+  auto* stack = new QStackedWidget;
+  auto* nx = new QSpinBox, *ny = new QSpinBox;
+  for (auto* b : {nx, ny}) b->setRange(1, 5000);
+  nx->setValue(s.value("copy/nx", 2).toInt());
+  ny->setValue(s.value("copy/ny", 2).toInt());
+  auto* dx = dspin(-5000, 5000, 0.1, 2, u8(" мм")), *dy = dspin(-5000, 5000, 0.1, 2, u8(" мм"));
+  dx->setValue(s.value("copy/dx", 0.5).toDouble());
+  dy->setValue(s.value("copy/dy", 0.5).toDouble());
+  auto* arr = new QWidget;
+  auto* ag = new QGridLayout(arr);
+  ag->addWidget(new QLabel(u8("Количество")), 0, 1, Qt::AlignHCenter);
+  ag->addWidget(new QLabel(u8("Интервал")), 0, 2, Qt::AlignHCenter);
+  auto* xl = new QLabel("X"), *yl = new QLabel("Y");
+  xl->setStyleSheet("color: #e26a6a; font-weight: 600;");
+  yl->setStyleSheet("color: #4cc38a; font-weight: 600;");
+  ag->addWidget(xl, 1, 0);
+  ag->addWidget(nx, 1, 1);
+  ag->addWidget(dx, 1, 2);
+  ag->addWidget(yl, 2, 0);
+  ag->addWidget(ny, 2, 1);
+  ag->addWidget(dy, 2, 2);
+  stack->addWidget(arr);
+
+  auto* fgap = dspin(0, 500, 0.5, 2, u8(" мм")), *fmargin = dspin(0, 500, 0.5, 2, u8(" мм"));
+  fgap->setValue(s.value("copy/fgap", 2.0).toDouble());
+  fmargin->setValue(s.value("copy/fmargin", 5.0).toDouble());
+  auto* fill = new QWidget;
+  auto* ff = new QFormLayout(fill);
+  ff->addRow(u8("Зазор между копиями"), fgap);
+  ff->addRow(u8("Отступ от краёв платы"), fmargin);
+  auto* fillNote = new QLabel(u8("Выбранные модели копируются по сетке на всю плиту, набор ставится по центру."));
+  fillNote->setObjectName("muted");
+  fillNote->setWordWrap(true);
+  ff->addRow(fillNote);
+  stack->addWidget(fill);
+  v->addWidget(stack);
+
+  const double platX = state_.printer.sizeX, platY = state_.printer.sizeY;
+  bool sumEdited = false;
+  auto syncSum = [&] {
+    if (mode->currentIndex() == 1) {
+      sum->setEnabled(false);
+      sum->setValue(std::max(1, scene_.fillCount(platX, platY, fgap->value(), fmargin->value())));
+    } else {
+      sum->setEnabled(true);
+      if (!sumEdited) sum->setValue(std::max(1, nx->value() * ny->value() - 1));
+    }
+  };
+  syncSum();
+  QObject::connect(sum, &QSpinBox::editingFinished, &dlg, [&] { sumEdited = true; });
+  QObject::connect(mode, qOverload<int>(&QComboBox::currentIndexChanged), &dlg, [&](int i) {
+    stack->setCurrentIndex(i);
+    syncSum();
+  });
+  for (auto* b : {nx, ny}) QObject::connect(b, qOverload<int>(&QSpinBox::valueChanged), &dlg, [&](int) {
+    sumEdited = false;
+    syncSum();
+  });
+  for (auto* b : {fgap, fmargin}) QObject::connect(b, qOverload<double>(&QDoubleSpinBox::valueChanged), &dlg, [&](double) { syncSum(); });
+
+  auto* box = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
+  box->button(QDialogButtonBox::Ok)->setText(u8("Применить"));
+  box->button(QDialogButtonBox::Ok)->setObjectName("primary");
+  box->button(QDialogButtonBox::Cancel)->setText(u8("Отмена"));
+  v->addWidget(box);
+  QObject::connect(box, &QDialogButtonBox::accepted, &dlg, &QDialog::accept);
+  QObject::connect(box, &QDialogButtonBox::rejected, &dlg, &QDialog::reject);
+  if (dlg.exec() != QDialog::Accepted) return;
+
+  s.setValue("copy/nx", nx->value());
+  s.setValue("copy/ny", ny->value());
+  s.setValue("copy/dx", dx->value());
+  s.setValue("copy/dy", dy->value());
+  s.setValue("copy/fgap", fgap->value());
+  s.setValue("copy/fmargin", fmargin->value());
+  const int made = mode->currentIndex() == 1
+                       ? scene_.fillPlatform(platX, platY, fgap->value(), fmargin->value())
+                       : scene_.copyArray(nx->value(), ny->value(), dx->value(), dy->value(), sum->value());
+  statusBar()->showMessage(made > 0 ? u8("Создано копий: %1").arg(made) : u8("Копии не созданы: модель не помещается или сетка пуста"), 6000);
 }
 
 // --------------------------------------------------------------------------- primitives
@@ -1017,6 +1288,8 @@ void MainWindow::editQuickActions() {
   if (r == QuickActionsDialog::RunRequested) runQuickActions();
 }
 
+// Runs the steps of the active profile in its order for the selected models (all of them when nothing is selected).
+// Nothing here opens a window unless the profile asks for a path: the outcome is a notice on the 3D view.
 void MainWindow::runQuickActions() {
   if (quickRunning_) return;
   std::vector<int> targets = scene_.selection();
@@ -1024,7 +1297,7 @@ void MainWindow::runQuickActions() {
     for (int i = 0; i < scene_.count(); ++i)
       if (scene_.at(i).visible) targets.push_back(i);
   if (targets.empty()) {
-    QMessageBox::information(this, u8("Быстрые действия"), u8("Нет моделей: сначала откройте или добавьте модель."));
+    showToast({u8("✖ Быстрые действия: нет моделей, сначала откройте или добавьте модель")}, false);
     return;
   }
   if (slicePage_->running()) {
@@ -1032,125 +1305,351 @@ void MainWindow::runQuickActions() {
     return;
   }
 
-  const QuickProfile p = quick_.active();
+  struct Ctx {
+    QuickProfile p;
+    QStringList journal;
+    std::vector<int> targets;
+    QString base;
+    int idx = 0;
+    bool batch = false;
+    int done = 0, failed = 0;
+  };
+  auto ctx = std::make_shared<Ctx>();
+  ctx->p = quick_.active();
+  ctx->p.normalizeOrder();
+  ctx->targets = targets;
+  ctx->base = projectName_.isEmpty() ? QString("model") : projectName_;
   quickRunning_ = true;
-  auto journal = std::make_shared<QStringList>();
-  const QString okMark = QString::fromUtf8("✔ "), skipMark = QString::fromUtf8("— "), badMark = QString::fromUtf8("✖ ");
-  auto finish = [this, journal, title = u8("Быстрые действия: ") + p.name] {
+  scene_.beginBatch();  // the editing steps form one undo step
+  ctx->batch = true;
+
+  auto next = std::make_shared<std::function<void()>>();
+  auto finish = [this, ctx, next] {
+    if (ctx->batch) {
+      scene_.endBatch();
+      ctx->batch = false;
+    }
     quickRunning_ = false;
-    // RS_QUICK_LOG: write the journal to a file instead of a dialog (automated checks)
+    if (ctx->journal.isEmpty()) ctx->journal << u8("— Нет включённых шагов: включите их в настройках (шестерёнка слева)");
+    lastJournal_ = ctx->journal;
+    // RS_QUICK_LOG: also write the journal to a file (automated checks)
     const QString logPath = qEnvironmentVariable("RS_QUICK_LOG");
     if (!logPath.isEmpty()) {
       QFile f(logPath);
-      if (f.open(QIODevice::WriteOnly | QIODevice::Truncate)) f.write(journal->join("\n").toUtf8());
-      return;
+      if (f.open(QIODevice::WriteOnly | QIODevice::Truncate)) f.write(ctx->journal.join("\n").toUtf8());
     }
-    QMessageBox::information(this, title, journal->join("\n"));
+    showToast(ctx->journal, ctx->failed == 0);
+    statusBar()->showMessage(u8("Быстрые действия «%1»: выполнено шагов %2%3")
+                                 .arg(quick_.active().name)
+                                 .arg(ctx->done)
+                                 .arg(ctx->failed ? u8(", с ошибками: %1").arg(ctx->failed) : QString()),
+                             8000);
+    // Breaks the reference cycle (the step function holds `next`). Done on the next turn of the event loop,
+    // because this very function may still be running inside the closure being released.
+    QTimer::singleShot(0, this, [next] { *next = nullptr; });
   };
-  const QString base = projectName_.isEmpty() ? QString("model") : projectName_;
 
-  // The steps that edit the scene form one undo step.
-  scene_.beginBatch();
-  if (p.scale) {
-    int n = 0;
-    for (int i : targets) {
-      scene_.setSelection({i});
-      const rs::Box b = scene_.at(i).box;
-      const rs::Vec3 sz = b.size();
-      const double along = p.scaleAxis == 0 ? sz.x : p.scaleAxis == 1 ? sz.y : sz.z;
-      const double f = p.scaleMode == 0 ? p.scalePercent / 100.0 : (along > 1e-9 ? p.scaleSize / along : 0.0);
-      if (!(f > 0) || !std::isfinite(f)) continue;
-      const rs::Vec3 c = b.center();
-      scene_.scaleSelected({f, f, f}, {c.x, c.y, b.mn.z});
-      ++n;
-    }
-    *journal << (n ? okMark + u8("Масштаб: моделей %1").arg(n) : skipMark + u8("Масштаб: нет подходящих моделей"));
-  } else {
-    *journal << skipMark + u8("Масштаб: выключен");
-  }
-
-  if (p.orient && (p.rotX != 0 || p.rotY != 0 || p.rotZ != 0)) {
-    const rs::Mat3 r = rs::Mat3::rotationXYZ(p.rotX, p.rotY, p.rotZ);
-    for (int i : targets) {
-      scene_.setSelection({i});
-      scene_.rotateSelected(r, scene_.at(i).box.center());
-    }
-    *journal << okMark + u8("Ориентация: углы %1°, %2°, %3°").arg(p.rotX).arg(p.rotY).arg(p.rotZ);
-  } else {
-    *journal << skipMark + u8("Ориентация: выключена");
-  }
-
-  if (p.layout) {
-    autoArrange();
-    *journal << okMark + u8("Авто-раскладка: выполнена");
-  } else {
-    *journal << skipMark + u8("Авто-раскладка: выключена");
-  }
-  scene_.setSelection(targets);
-  scene_.endBatch();
-
-  auto pickPath = [this, &base](bool ask, const QString& dir, const QString& ext, const QString& filter,
-                                const QString& title) -> QString {
+  auto pickPath = [this, ctx](bool ask, const QString& dir, const QString& ext, const QString& filter,
+                              const QString& title) -> QString {
     const QString d = dir.isEmpty() ? (state_.lastDir.isEmpty() ? QDir::homePath() : state_.lastDir) : dir;
-    const QString suggested = QDir(d).filePath(base + ext);
-    if (ask || dir.isEmpty()) return QFileDialog::getSaveFileName(this, title, suggested, filter);
+    const QString suggested = QDir(d).filePath(ctx->base + ext);
+    if (ask) return QFileDialog::getSaveFileName(this, title, suggested, filter);
     QDir().mkpath(d);
     return suggested;
   };
+  const QString okMark = u8("✔ "), badMark = u8("✖ ");
 
-  if (p.exportModel) {
-    const QString path = pickPath(p.exportAsk, p.exportDir, ".stl", "STL (*.stl)", u8("Экспорт модели"));
-    if (path.isEmpty()) {
-      *journal << skipMark + u8("Экспорт модели: отменён, конвейер остановлен");
-      finish();
-      return;
-    }
-    const rs::Mesh mesh = scene_.combinedWorld();
-    std::string err;
-    if (mesh.empty()) *journal << skipMark + u8("Экспорт модели: нет данных");
-    else if (rs::saveSTL(path.toStdString(), mesh, err)) *journal << okMark + u8("Экспорт модели: ") + path;
-    else *journal << badMark + u8("Экспорт модели: ") + QString::fromStdString(err);
-  } else {
-    *journal << skipMark + u8("Экспорт модели: выключен");
-  }
+  *next = [this, ctx, next, finish, pickPath, okMark, badMark] {
+    const QuickProfile& p = ctx->p;
+    while (ctx->idx < p.order.size()) {
+      const QString id = p.order[ctx->idx++];
+      if (!p.enabled(id)) continue;
+      const QString title = QuickProfile::stepTitle(id);
 
-  if (!p.saveSlice) {
-    *journal << skipMark + u8("Сохранение нарезки: выключено");
-    finish();
-    return;
-  }
-  slicePage_->refresh();
-  const QString ext = QString::fromLatin1(state_.printer.fileExtension());
-  const QString path = pickPath(p.saveAsk, p.saveDir, ext,
-                                QString("%1 (*%2)").arg(ext == ".ctb" ? "CTB" : "Goo", ext), u8("Сохранить нарезку"));
-  if (path.isEmpty()) {
-    *journal << skipMark + u8("Сохранение нарезки: отменено");
-    finish();
-    return;
-  }
-  slicePage_->setOutputPath(path);
-  showSlicePage();  // the progress of the slicing job is shown on that page
-  const auto conn = connect(
-      slicePage_, &SlicePage::finished, this,
-      [this, journal, p, finish, path, okMark, skipMark, badMark](bool ok, const QString& msg) {
-        *journal << (ok ? okMark : badMark) + u8("Нарезка: ") + msg + (ok ? " → " + path : QString());
-        if (p.openManager) {
-          if (ok) {
-            slicePage_->sendNow();
-            *journal << okMark + u8("Выбор принтеров (ScaleX): окно открыто");
-          } else {
-            *journal << skipMark + u8("Выбор принтеров: пропущен, нарезка не удалась");
-          }
+      if (id == "scale") {
+        int n = 0;
+        for (int i : ctx->targets) {
+          scene_.setSelection({i});
+          const rs::Box b = scene_.at(i).box;
+          const rs::Vec3 sz = b.size();
+          const double along = p.scaleAxis == 0 ? sz.x : p.scaleAxis == 1 ? sz.y : sz.z;
+          const double f = p.scaleMode == 0 ? p.scalePercent / 100.0 : (along > 1e-9 ? p.scaleSize / along : 0.0);
+          if (!(f > 0) || !std::isfinite(f)) continue;
+          const rs::Vec3 c = b.center();
+          scene_.scaleSelected({f, f, f}, {c.x, c.y, b.mn.z});
+          ++n;
         }
-        finish();
-      },
-      Qt::SingleShotConnection);
-  slicePage_->startSlice();
-  if (!slicePage_->running()) {  // refused to start (for example, nothing to slice)
-    disconnect(conn);
-    *journal << badMark + u8("Нарезка: не запущена");
+        scene_.setSelection(ctx->targets);
+        ctx->journal << (n ? okMark + title + u8(": моделей %1").arg(n) : badMark + title + u8(": нет подходящих моделей"));
+        n ? ++ctx->done : ++ctx->failed;
+      } else if (id == "orient") {
+        if (p.rotX == 0 && p.rotY == 0 && p.rotZ == 0) {
+          ctx->journal << u8("— ") + title + u8(": углы нулевые");
+          continue;
+        }
+        const rs::Mat3 r = rs::Mat3::rotationXYZ(p.rotX, p.rotY, p.rotZ);
+        for (int i : ctx->targets) {
+          scene_.setSelection({i});
+          scene_.rotateSelected(r, scene_.at(i).box.center());
+        }
+        scene_.setSelection(ctx->targets);
+        ctx->journal << okMark + title + u8(": %1°, %2°, %3°").arg(p.rotX).arg(p.rotY).arg(p.rotZ);
+        ++ctx->done;
+      } else if (id == "fill") {
+        scene_.setSelection(ctx->targets);
+        const int made = scene_.fillPlatform(state_.printer.sizeX, state_.printer.sizeY, p.fillGap, p.fillMargin);
+        if (made > 0) {
+          ctx->targets = scene_.selection();  // the copies take part in the next steps
+          ctx->journal << okMark + title + u8(": создано копий %1").arg(made);
+          ++ctx->done;
+        } else {
+          ctx->journal << badMark + title + u8(": модель не помещается на плиту дважды");
+          ++ctx->failed;
+        }
+      } else if (id == "layout") {
+        autoArrange();
+        ctx->journal << okMark + title;
+        ++ctx->done;
+      } else if (id == "export") {
+        const QString path = pickPath(p.exportAsk, p.exportDir, ".stl", "STL (*.stl)", u8("Экспорт модели"));
+        if (path.isEmpty()) {
+          ctx->journal << u8("— ") + title + u8(": отменён, конвейер остановлен");
+          finish();
+          return;
+        }
+        const rs::Mesh mesh = scene_.combinedWorld();
+        std::string err;
+        if (mesh.empty()) {
+          ctx->journal << badMark + title + u8(": нет данных");
+          ++ctx->failed;
+        } else if (rs::saveSTL(path.toStdString(), mesh, err)) {
+          ctx->journal << okMark + title + ": " + QDir::toNativeSeparators(path);
+          ++ctx->done;
+        } else {
+          ctx->journal << badMark + title + ": " + QString::fromStdString(err);
+          ++ctx->failed;
+        }
+      } else if (id == "save") {
+        if (ctx->batch) {  // the slice is cut from the scene as it is now
+          scene_.setSelection(ctx->targets);
+          scene_.endBatch();
+          ctx->batch = false;
+        }
+        slicePage_->refresh();
+        const QString ext = QString::fromLatin1(state_.printer.fileExtension());
+        const QString path = pickPath(p.saveAsk, p.saveDir, ext, QString("%1 (*%2)").arg(ext == ".ctb" ? "CTB" : "Goo", ext),
+                                      u8("Сохранить нарезку"));
+        if (path.isEmpty()) {
+          ctx->journal << u8("— ") + title + u8(": отменено, конвейер остановлен");
+          finish();
+          return;
+        }
+        slicePage_->setOutputPath(path);
+        const auto conn = connect(
+            slicePage_, &SlicePage::finished, this,
+            [this, ctx, next, finish, path, title, okMark, badMark](bool ok, const QString& msg) {
+              QString line = msg.split('\n').first();  // the page's own text starts with its own mark
+              if (line.startsWith(okMark) || line.startsWith(badMark)) line = line.mid(okMark.size());
+              ctx->journal << (ok ? okMark : badMark) + title + ": " + line +
+                                  (ok ? " → " + QDir::toNativeSeparators(path) : QString());
+              ok ? ++ctx->done : ++ctx->failed;
+              if (ok && ctx->p.openManager) {
+                slicePage_->sendNow();
+                ctx->journal << okMark + u8("Выбор принтеров (ScaleX): окно открыто");
+                ++ctx->done;
+              } else if (ctx->p.openManager) {
+                ctx->journal << u8("— Выбор принтеров: пропущен, нарезка не удалась");
+              }
+              if (*next) (*next)();  // continue with the steps that follow the slice
+              else finish();
+            },
+            Qt::SingleShotConnection);
+        slicePage_->startSlice();
+        if (!slicePage_->running()) {  // refused to start (for example, nothing to slice)
+          disconnect(conn);
+          ctx->journal << badMark + title + u8(": не запущена");
+          ++ctx->failed;
+          continue;
+        }
+        return;  // resumes from the finished signal
+      }
+    }
     finish();
+  };
+  (*next)();
+}
+
+// --------------------------------------------------------------------------- print profiles
+
+// Every row shows the profile name; with the cursor over it the operations appear: its settings, copy, rename,
+// delete. The operations run on the next turn of the event loop because they rebuild this very list.
+void MainWindow::refreshProfiles() {
+  updatingList_ = true;
+  const QSignalBlocker block(profileList_);
+  profileList_->clear();
+  for (int i = 0; i < static_cast<int>(state_.profiles.size()); ++i) {
+    auto* item = new QListWidgetItem;
+    item->setSizeHint(QSize(0, 34));
+    profileList_->addItem(item);
+
+    auto* row = new QWidget;
+    auto* h = new QHBoxLayout(row);
+    h->setContentsMargins(12, 0, 6, 0);
+    h->setSpacing(2);
+    auto* name = new QLabel(state_.profiles[static_cast<size_t>(i)].name);
+    name->setAttribute(Qt::WA_TransparentForMouseEvents);  // clicks and double clicks reach the list
+    h->addWidget(name, 1);
+
+    auto* ops = new QWidget;
+    auto* oh = new QHBoxLayout(ops);
+    oh->setContentsMargins(0, 0, 0, 0);
+    oh->setSpacing(1);
+    auto op = [&](Ico ic, const QString& tip, void (MainWindow::*fn)(int)) {
+      auto* b = new QToolButton;
+      b->setObjectName("rowBtn");
+      b->setIcon(makeIcon(ic, 16, QColor("#ffffff")));
+      b->setIconSize(QSize(16, 16));
+      b->setFixedSize(24, 24);
+      b->setToolTip(tip);
+      connect(b, &QToolButton::clicked, this, [this, i, fn] { QTimer::singleShot(0, this, [this, i, fn] { (this->*fn)(i); }); });
+      oh->addWidget(b);
+    };
+    op(Ico::Gear, u8("Настройки профиля"), &MainWindow::profileSettings);
+    op(Ico::Copy, u8("Копировать профиль"), &MainWindow::profileDuplicate);
+    op(Ico::Edit, u8("Переименовать"), &MainWindow::profileRename);
+    op(Ico::Trash, u8("Удалить"), &MainWindow::profileRemove);
+    ops->hide();
+    h->addWidget(ops);
+    row->setProperty("ops", QVariant::fromValue(static_cast<QObject*>(ops)));
+    row->installEventFilter(this);  // shows the operations while the cursor is over the row
+    profileList_->setItemWidget(item, row);
   }
+  profileList_->setCurrentRow(state_.profileIndex);
+  updatingList_ = false;
+}
+
+void MainWindow::hoverProfileRow(int i) {
+  QListWidgetItem* it = profileList_->item(i);
+  QWidget* row = it ? profileList_->itemWidget(it) : nullptr;
+  if (!row) return;
+  QEnterEvent ev(QPointF(5, 5), QPointF(5, 5), QPointF(5, 5));
+  QCoreApplication::sendEvent(row, &ev);
+}
+
+void MainWindow::profileSettings(int i) {
+  if (i < 0 || i >= static_cast<int>(state_.profiles.size())) return;
+  if (i != state_.profileIndex) state_.applyProfile(i);
+  PrinterDialog dlg(state_, this, 2);  // opens on the print parameters of this profile
+  if (dlg.exec() == QDialog::Accepted) printerChanged();
+  else profilesChanged();
+}
+
+void MainWindow::profileDuplicate(int i) {
+  if (i < 0 || i >= static_cast<int>(state_.profiles.size())) return;
+  if (i != state_.profileIndex) state_.applyProfile(i);
+  state_.addProfile(state_.profiles[static_cast<size_t>(i)].name + u8(" (копия)"));
+  profilesChanged();
+}
+
+void MainWindow::profileRename(int i) {
+  if (i < 0 || i >= static_cast<int>(state_.profiles.size())) return;
+  bool ok = false;
+  const QString name = QInputDialog::getText(this, u8("Профиль печати"), u8("Название профиля"), QLineEdit::Normal,
+                                             state_.profiles[static_cast<size_t>(i)].name, &ok)
+                           .trimmed();
+  if (!ok || name.isEmpty()) return;
+  state_.renameProfile(i, name);
+  refreshProfiles();
+}
+
+void MainWindow::profileRemove(int i) {
+  if (i < 0 || i >= static_cast<int>(state_.profiles.size())) return;
+  if (state_.profiles.size() < 2) {
+    statusBar()->showMessage(u8("Должен остаться хотя бы один профиль"), 4000);
+    return;
+  }
+  if (QMessageBox::question(this, u8("Профиль печати"), u8("Удалить профиль «%1»?").arg(state_.profiles[static_cast<size_t>(i)].name)) !=
+      QMessageBox::Yes)
+    return;
+  state_.removeProfile(i);
+  profilesChanged();
+}
+
+// The active print profile changed: everything that shows or uses its values follows.
+void MainWindow::profilesChanged() {
+  refreshStatus();
+  slicePage_->markStale();
+  slicePage_->refresh();
+  refreshProfiles();
+}
+
+void MainWindow::profileNew() {
+  bool ok = false;
+  const QString name = QInputDialog::getText(this, u8("Новый профиль печати"), u8("Название профиля"), QLineEdit::Normal,
+                                             state_.profiles[static_cast<size_t>(state_.profileIndex)].name + u8(" (копия)"), &ok)
+                           .trimmed();
+  if (!ok || name.isEmpty()) return;
+  state_.addProfile(name);
+  profilesChanged();
+}
+
+void MainWindow::profileImport() {
+  const QString path = QFileDialog::getOpenFileName(this, u8("Импорт профилей печати"), state_.lastDir, "JSON (*.json)");
+  if (path.isEmpty()) return;
+  QString err;
+  const int n = state_.importProfiles(path, &err);
+  if (n < 0) {
+    QMessageBox::warning(this, u8("Импорт профилей"), err);
+    return;
+  }
+  statusBar()->showMessage(u8("Добавлено профилей: %1").arg(n), 5000);
+  refreshProfiles();
+}
+
+void MainWindow::profileExport(bool all) {
+  const QString base = all ? QString("profiles") : state_.profiles[static_cast<size_t>(state_.profileIndex)].name;
+  const QString path = QFileDialog::getSaveFileName(this, u8("Экспорт профилей печати"),
+                                                    QDir(state_.lastDir.isEmpty() ? QDir::homePath() : state_.lastDir).filePath(base + ".json"),
+                                                    "JSON (*.json)");
+  if (path.isEmpty()) return;
+  QString err;
+  if (!state_.exportProfiles(path, all ? -1 : state_.profileIndex, &err)) QMessageBox::warning(this, u8("Экспорт профилей"), err);
+}
+
+void MainWindow::profileMenu(const QPoint& pos) {
+  const QListWidgetItem* it = profileList_->itemAt(pos);
+  if (!it) return;
+  const int row = profileList_->row(it);
+  if (row != state_.profileIndex) {
+    state_.applyProfile(row);
+    profilesChanged();
+  }
+  QMenu menu(this);
+  menu.addAction(u8("Переименовать…"), this, [this] {
+    bool ok = false;
+    const QString name = QInputDialog::getText(this, u8("Профиль печати"), u8("Название профиля"), QLineEdit::Normal,
+                                               state_.profiles[static_cast<size_t>(state_.profileIndex)].name, &ok);
+    if (ok && !name.trimmed().isEmpty()) {
+      state_.renameProfile(state_.profileIndex, name);
+      refreshProfiles();
+    }
+  });
+  menu.addAction(u8("Дублировать"), this, [this] {
+    state_.addProfile(state_.profiles[static_cast<size_t>(state_.profileIndex)].name + u8(" (копия)"));
+    profilesChanged();
+  });
+  menu.addAction(u8("Сбросить к значениям принтера"), this, [this] {
+    state_.resetProfile(state_.profileIndex);
+    profilesChanged();
+  });
+  menu.addAction(u8("Экспорт…"), this, [this] { profileExport(false); });
+  menu.addSeparator();
+  QAction* del = menu.addAction(u8("Удалить"), this, [this] {
+    if (!state_.removeProfile(state_.profileIndex)) statusBar()->showMessage(u8("Должен остаться хотя бы один профиль"), 4000);
+    else profilesChanged();
+  });
+  del->setEnabled(state_.profiles.size() > 1);
+  menu.exec(profileList_->mapToGlobal(pos));
 }
 
 // --------------------------------------------------------------------------- refresh
@@ -1246,7 +1745,7 @@ void MainWindow::refreshStatus() {
               b.mx.z > pr.sizeZ;
   sbFit_->setText(outside ? u8("   <span style='color:#e26a6a'>Модель выходит за пределы платформы</span>")
                           : u8("   Платформа %1 × %2 мм").arg(pr.sizeX, 0, 'f', 1).arg(pr.sizeY, 0, 'f', 2));
-  cfgCard_->setText(u8("Принтер: %1\nСмола: %2\nСлой: %3 мм\nЭкспозиция: %4 с, низ %5 с\nСглаживание: %6")
+  cfgCard_->setText(u8("Принтер: %1\nСмола: %2\nСлой %3 мм · экспозиция %4 с, низ %5 с\nСглаживание: %6")
                         .arg(QString::fromStdString(pr.name), QString::fromStdString(state_.resin.name))
                         .arg(p.layerHeight, 0, 'f', 3)
                         .arg(p.exposure, 0, 'f', 1)
@@ -1257,7 +1756,22 @@ void MainWindow::refreshStatus() {
 
 // --------------------------------------------------------------------------- loading
 
-bool MainWindow::loadModel(const QString& path) { return loadModels({path}) == 1; }
+bool MainWindow::loadModel(const QString& path) {
+  const int before = scene_.count();
+  loadModels({path});
+  waitForLoading();
+  return scene_.count() > before;
+}
+
+bool MainWindow::waitForLoading(int timeoutMs) {
+  QElapsedTimer t;
+  t.start();
+  while (load_ && t.elapsed() < timeoutMs) {
+    QCoreApplication::processEvents(QEventLoop::AllEvents, 30);
+    QThread::msleep(5);
+  }
+  return !load_;
+}
 
 int MainWindow::loadModels(const QStringList& paths) {
   const QStringList files = expandPaths(paths);
@@ -1265,66 +1779,91 @@ int MainWindow::loadModels(const QStringList& paths) {
     statusBar()->showMessage(u8("Модели не найдены (STL, OBJ, 3MF, PLY)"), 5000);
     return 0;
   }
-  QElapsedTimer timer;
-  timer.start();
-  const bool wasEmpty = scene_.count() == 0;
-  const int n = static_cast<int>(files.size());
-
-  QProgressDialog progress(u8("Загрузка моделей…"), u8("Отмена"), 0, n, this);
-  progress.setWindowModality(Qt::WindowModal);
-  progress.setMinimumDuration(500);
-
-  // Decode a few files at a time on worker threads; the scene itself is only touched from this thread.
-  const int width = static_cast<int>(std::clamp(std::thread::hardware_concurrency(), 2u, 8u));
-  QStringList errors;
-  int added = 0;
-  scene_.beginBatch();
-  const int firstNew = scene_.count();
-  for (int start = 0; start < n; start += width) {
-    const int end = std::min(n, start + width);
-    std::vector<std::future<Loaded>> jobs;
-    for (int k = start; k < end; ++k) jobs.push_back(std::async(std::launch::async, decodeModel, files[k]));
-    for (auto& job : jobs) {
-      Loaded l = job.get();
-      const QFileInfo fi(l.path);
-      if (l.ok) {
-        scene_.add(fi.completeBaseName(), std::move(l.mesh), fi.fileName());
-        ++added;
-      } else {
-        errors << fi.fileName() + ": " + QString::fromStdString(l.err);
-      }
-    }
-    progress.setValue(end);
-    QCoreApplication::processEvents();
-    if (progress.wasCanceled()) break;
+  if (load_) {  // more files while loading: they join the queue
+    load_->files += files;
+    return static_cast<int>(files.size());
   }
-  if (added > 0) {
+  auto st = std::make_shared<LoadState>();
+  st->files = files;
+  st->paths = paths;
+  st->wasEmpty = scene_.count() == 0;
+  st->firstNew = scene_.count();
+  st->timer.start();
+  load_ = st;
+  scene_.beginBatch();
+  showProgress(u8("Загрузка моделей…"), 0, files.size() > 1 ? static_cast<int>(files.size()) : 0,
+               [this] {
+                 if (load_) load_->cancelled = true;
+               });
+  connect(&st->tick, &QTimer::timeout, this, &MainWindow::loadTick);
+  st->tick.start(30);
+  return static_cast<int>(files.size());
+}
+
+// Decoding runs on worker threads (a few files at a time); the scene itself is only touched here.
+void MainWindow::loadTick() {
+  if (!load_) return;
+  LoadState& st = *load_;
+  const int width = static_cast<int>(std::clamp(std::thread::hardware_concurrency(), 2u, 8u));
+  const size_t total = static_cast<size_t>(st.files.size());
+  while (!st.cancelled && st.launched < total && st.launched - st.consumed < static_cast<size_t>(width)) {
+    st.futs.push_back(std::async(std::launch::async, decodeModel, st.files[static_cast<int>(st.launched)]));
+    ++st.launched;
+  }
+  while (st.consumed < st.launched && st.futs[st.consumed].wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
+    Loaded l = st.futs[st.consumed].get();
+    ++st.consumed;
+    const QFileInfo fi(l.path);
+    if (l.ok) {
+      scene_.add(fi.completeBaseName(), std::move(l.mesh), fi.fileName());
+      ++st.added;
+    } else {
+      st.errors << fi.fileName() + ": " + QString::fromStdString(l.err);
+    }
+  }
+  if (st.consumed < st.launched) {
+    const QString name = QFileInfo(st.files[static_cast<int>(st.consumed)]).fileName();
+    showProgress(u8("Загрузка: %1 из %2 · %3").arg(st.consumed + 1).arg(total).arg(name),
+                 static_cast<int>(st.consumed), total > 1 ? static_cast<int>(total) : 0, [this] {
+                   if (load_) load_->cancelled = true;
+                 });
+  }
+  if (st.consumed == st.launched && (st.launched == total || st.cancelled)) finishLoading();
+}
+
+void MainWindow::finishLoading() {
+  const std::shared_ptr<LoadState> st = load_;
+  st->tick.stop();
+  if (st->added > 0) {
     if (scene_.count() > 1) autoArrange();
     std::vector<int> fresh;
-    for (int i = firstNew; i < scene_.count(); ++i) fresh.push_back(i);
+    for (int i = st->firstNew; i < scene_.count(); ++i) fresh.push_back(i);
     scene_.setSelection(fresh);
   }
   scene_.endBatch();
-  progress.reset();
+  hideProgress();
+  load_.reset();
 
-  if (added > 0) {
-    state_.lastDir = QFileInfo(files.first()).absolutePath();
-    if (wasEmpty) {
-      const QString name = added == 1 ? QFileInfo(files.first()).completeBaseName()
-                           : (paths.size() == 1 && QFileInfo(paths.first()).isDir())
-                               ? QFileInfo(paths.first()).fileName()
-                               : u8("%1 моделей").arg(added);
+  if (st->added > 0) {
+    state_.lastDir = QFileInfo(st->files.first()).absolutePath();
+    if (st->wasEmpty) {
+      const QString name = st->added == 1 ? QFileInfo(st->files.first()).completeBaseName()
+                           : (st->paths.size() == 1 && QFileInfo(st->paths.first()).isDir())
+                               ? QFileInfo(st->paths.first()).fileName()
+                               : u8("%1 моделей").arg(st->added);
       setProjectName(name);
     }
-    statusBar()->showMessage(u8("Загружено моделей: %1 за %2 с").arg(added).arg(timer.elapsed() / 1000.0, 0, 'f', 1), 6000);
+    statusBar()->showMessage(
+        u8("Загружено моделей: %1 за %2 с").arg(st->added).arg(st->timer.elapsed() / 1000.0, 0, 'f', 1), 6000);
+  } else if (st->cancelled) {
+    statusBar()->showMessage(u8("Загрузка прервана"), 5000);
   }
-  if (!errors.isEmpty()) {
-    const int shown = std::min<int>(8, static_cast<int>(errors.size()));
-    QString text = errors.mid(0, shown).join("\n");
-    if (errors.size() > shown) text += u8("\n… и ещё %1").arg(errors.size() - shown);
+  if (!st->errors.isEmpty()) {
+    const int shown = std::min<int>(8, static_cast<int>(st->errors.size()));
+    QString text = st->errors.mid(0, shown).join("\n");
+    if (st->errors.size() > shown) text += u8("\n… и ещё %1").arg(st->errors.size() - shown);
     QMessageBox::warning(this, u8("Не удалось открыть часть моделей"), text);
   }
-  return added;
 }
 
 void MainWindow::openFiles() {
@@ -1363,7 +1902,9 @@ void MainWindow::autoArrange() {
 void MainWindow::printerChanged() {
   view_->setPrinter(state_.printer);
   rebuildPrinterTabs();
+  refreshProfiles();
   refreshStatus();
+  slicePage_->markStale();
   slicePage_->refresh();
 }
 

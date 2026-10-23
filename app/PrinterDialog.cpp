@@ -5,194 +5,772 @@
 #include <QDir>
 #include <QFileDialog>
 #include <QFormLayout>
+#include <QGridLayout>
+#include <QGroupBox>
 #include <QHBoxLayout>
+#include <QInputDialog>
+#include <QMenu>
 #include <QMessageBox>
-#include <QPushButton>
-#include <QTcpSocket>
+#include <QScrollArea>
 #include <QTabWidget>
+#include <QTcpSocket>
+#include <QToolButton>
 #include <QVBoxLayout>
+#include <algorithm>
+#include <map>
+
+#include "Icons.h"
 
 namespace {
+
+QString u8(const char* s) { return QString::fromUtf8(s); }
+
 QDoubleSpinBox* dspin(double lo, double hi, double step, int dec, const QString& suffix = {}) {
   auto* s = new QDoubleSpinBox;
   s->setRange(lo, hi);
   s->setSingleStep(step);
   s->setDecimals(dec);
   s->setSuffix(suffix);
+  s->setKeyboardTracking(false);
   return s;
 }
+
+QSpinBox* ispin(int lo, int hi) {
+  auto* s = new QSpinBox;
+  s->setRange(lo, hi);
+  s->setKeyboardTracking(false);
+  return s;
+}
+
+QToolButton* iconButton(Ico ic, const QString& tip) {
+  auto* b = new QToolButton;
+  b->setObjectName("iconBtn");
+  b->setIcon(makeIcon(ic, 18));
+  b->setIconSize(QSize(18, 18));
+  b->setFixedSize(30, 30);
+  b->setToolTip(tip);
+  return b;
+}
+
+QWidget* scrollable(QWidget* inner) {
+  auto* sa = new QScrollArea;
+  sa->setWidgetResizable(true);
+  sa->setFrameShape(QFrame::NoFrame);
+  sa->setWidget(inner);
+  return sa;
+}
+
 }  // namespace
 
-PrinterDialog::PrinterDialog(AppState& state, QWidget* parent) : QDialog(parent), state_(state) {
-  setWindowTitle(QString::fromUtf8("Параметры принтера"));
-  setMinimumWidth(580);
-  selectedId_ = state.printerId;
+// --------------------------------------------------------------------------- add a printer
 
-  catalog_ = new QComboBox;
-  int current = 0;
-  for (const rs::CatalogEntry& e : state.catalog.entries()) {
-    catalog_->addItem(QString("%1  (%2)").arg(QString::fromStdString(e.printer.name),
-                                              e.printer.format == rs::FileFormat::Ctb5 ? "CTB" : "Goo"),
-                      QString::fromStdString(e.printer.id));
-    if (e.printer.id == state.printerId) current = catalog_->count() - 1;
+AddPrinterDialog::AddPrinterDialog(AppState& state, QWidget* parent) : QDialog(parent), state_(state) {
+  setWindowTitle(u8("Добавить принтер"));
+  resize(980, 640);
+  auto* root = new QVBoxLayout(this);
+  auto* body = new QHBoxLayout;
+  root->addLayout(body, 1);
+
+  // left: the printers already added; the last card makes a custom printer
+  auto* left = new QVBoxLayout;
+  auto* leftTitle = new QLabel(u8("Уже добавленные принтеры"));
+  leftTitle->setObjectName("section");
+  cards_ = new QListWidget;
+  cards_->setViewMode(QListView::IconMode);
+  cards_->setIconSize(QSize(64, 64));
+  cards_->setGridSize(QSize(140, 128));
+  cards_->setResizeMode(QListView::Adjust);
+  cards_->setMovement(QListView::Static);
+  cards_->setWordWrap(true);
+  cards_->setSpacing(4);
+  cards_->setFixedWidth(320);
+  left->addWidget(leftTitle);
+  left->addWidget(cards_, 1);
+  body->addLayout(left);
+
+  // right: supported printers by manufacturer
+  auto* right = new QVBoxLayout;
+  search_ = new QLineEdit;
+  search_->setPlaceholderText(u8("Поиск среди поддерживаемых принтеров"));
+  search_->setClearButtonEnabled(true);
+  tree_ = new QTreeWidget;
+  tree_->setHeaderHidden(true);
+  tree_->setIndentation(20);
+  tree_->setUniformRowHeights(true);
+  tree_->setExpandsOnDoubleClick(true);
+  right->addWidget(search_);
+  right->addWidget(tree_, 1);
+  body->addLayout(right, 1);
+
+  auto* b = new QHBoxLayout;
+  next_ = new QPushButton(u8("Далее"));
+  next_->setObjectName("primary");
+  next_->setMinimumWidth(120);
+  auto* cancel = new QPushButton(u8("Отмена"));
+  cancel->setMinimumWidth(120);
+  b->addStretch();
+  b->addWidget(next_);
+  b->addWidget(cancel);
+  root->addLayout(b);
+
+  buildCards();
+  refreshTree();
+  updateNext();
+
+  connect(search_, &QLineEdit::textChanged, this, [this] { refreshTree(); });
+  connect(tree_, &QTreeWidget::currentItemChanged, this, [this](QTreeWidgetItem* cur) {
+    if (cur && cur->data(0, Qt::UserRole).isValid()) cards_->clearSelection();
+    updateNext();
+  });
+  connect(cards_, &QListWidget::currentItemChanged, this, [this](QListWidgetItem* cur) {
+    if (cur && cur->data(Qt::UserRole).toString() != "+custom") tree_->clearSelection();
+    updateNext();
+  });
+  connect(tree_, &QTreeWidget::itemDoubleClicked, this, [this](QTreeWidgetItem* it) {
+    if (it->data(0, Qt::UserRole).isValid()) next_->click();
+  });
+  connect(cards_, &QListWidget::itemClicked, this, [this](QListWidgetItem* it) {
+    if (it->data(Qt::UserRole).toString() != "+custom") return;
+    // a custom printer starts as a copy of the picked one (or of the first catalog printer)
+    std::string base = pickedId();
+    if (base.empty() && !state_.catalog.entries().empty()) base = state_.catalog.entries().front().printer.id;
+    const rs::CatalogEntry* e = state_.catalog.find(base);
+    if (!e) return;
+    bool ok = false;
+    const QString name = QInputDialog::getText(this, windowTitle(), u8("Название нового принтера"), QLineEdit::Normal,
+                                               QString::fromStdString(e->printer.name) + u8(" (свой)"), &ok)
+                             .trimmed();
+    if (!ok || name.isEmpty()) return;
+    chosen_ = state_.addPrinterFrom(base, name);
+    created_ = !chosen_.empty();
+    if (created_) accept();
+  });
+  connect(next_, &QPushButton::clicked, this, [this] {
+    chosen_ = pickedId();
+    if (chosen_.empty()) return;
+    state_.addToMyPrinters(chosen_);
+    accept();
+  });
+  connect(cancel, &QPushButton::clicked, this, &QDialog::reject);
+}
+
+void AddPrinterDialog::buildCards() {
+  cards_->clear();
+  for (const QString& id : state_.myPrinters) {
+    const rs::CatalogEntry* e = state_.catalog.find(id.toStdString());
+    if (!e) continue;
+    auto* it = new QListWidgetItem(makeIcon(Ico::Printer, 56), QString::fromStdString(e->printer.name));
+    it->setData(Qt::UserRole, id);
+    it->setTextAlignment(Qt::AlignHCenter | Qt::AlignTop);
+    it->setSizeHint(QSize(136, 120));
+    cards_->addItem(it);
   }
-  catalog_->setCurrentIndex(current);
+  auto* plus = new QListWidgetItem(makeIcon(Ico::Plus, 56), u8("Свой принтер"));
+  plus->setData(Qt::UserRole, "+custom");
+  plus->setTextAlignment(Qt::AlignHCenter | Qt::AlignTop);
+  plus->setSizeHint(QSize(136, 120));
+  plus->setToolTip(u8("Создать свой принтер на основе выбранного"));
+  cards_->addItem(plus);
+}
+
+std::string AddPrinterDialog::pickedId() const {
+  if (const QTreeWidgetItem* t = tree_->currentItem(); t && t->data(0, Qt::UserRole).isValid() && t->isSelected())
+    return t->data(0, Qt::UserRole).toString().toStdString();
+  if (const QListWidgetItem* c = cards_->currentItem(); c && c->isSelected() && c->data(Qt::UserRole).toString() != "+custom")
+    return c->data(Qt::UserRole).toString().toStdString();
+  return {};
+}
+
+void AddPrinterDialog::updateNext() { next_->setEnabled(!pickedId().empty()); }
+
+void AddPrinterDialog::refreshTree() {
+  const QString filter = search_->text().trimmed();
+  tree_->clear();
+  std::map<QString, std::vector<const rs::CatalogEntry*>> byVendor;
+  for (const rs::CatalogEntry& e : state_.catalog.entries()) {
+    const QString name = QString::fromStdString(e.printer.name);
+    const QString vendor = e.printer.vendor.empty() ? u8("Другие") : QString::fromStdString(e.printer.vendor);
+    if (!filter.isEmpty() && !name.contains(filter, Qt::CaseInsensitive) && !vendor.contains(filter, Qt::CaseInsensitive)) continue;
+    byVendor[vendor].push_back(&e);
+  }
+  QFont bold = tree_->font();
+  bold.setBold(true);
+  for (auto& [vendor, list] : byVendor) {
+    auto* top = new QTreeWidgetItem(tree_, QStringList(vendor));
+    top->setFont(0, bold);
+    std::sort(list.begin(), list.end(), [](const rs::CatalogEntry* a, const rs::CatalogEntry* b) { return a->printer.name < b->printer.name; });
+    for (const rs::CatalogEntry* e : list) {
+      const QString id = QString::fromStdString(e->printer.id);
+      auto* child = new QTreeWidgetItem(top, QStringList(QString("%1   —   %2 × %3 px · %4 · %5 × %6 × %7 мм%8")
+                                                             .arg(QString::fromStdString(e->printer.name))
+                                                             .arg(e->printer.xres)
+                                                             .arg(e->printer.yres)
+                                                             .arg(e->printer.format == rs::FileFormat::Ctb5 ? "CTB" : "Goo")
+                                                             .arg(e->printer.sizeX, 0, 'f', 1)
+                                                             .arg(e->printer.sizeY, 0, 'f', 1)
+                                                             .arg(e->printer.sizeZ, 0, 'f', 0)
+                                                             .arg(state_.myPrinters.contains(id) ? u8("   ✔ добавлен") : QString())));
+      child->setData(0, Qt::UserRole, id);
+    }
+    top->setExpanded(!filter.isEmpty() || byVendor.size() <= 3);
+  }
+}
+
+// --------------------------------------------------------------------------- the main dialog
+
+PrinterDialog::PrinterDialog(AppState& state, QWidget* parent, int startTab) : QDialog(parent), state_(state) {
+  setWindowTitle(u8("Параметры принтера и печати"));
+  resize(760, 720);
+
+  // top: printer and print profile, with the operations on them
+  printerBox_ = new QComboBox;
+  profileBox_ = new QComboBox;
+  auto* addP = iconButton(Ico::Plus, u8("Добавить принтер из каталога или создать свой"));
+  auto* delP = iconButton(Ico::Trash, u8("Убрать принтер из списка (свой принтер удаляется)"));
+  auto* addF = iconButton(Ico::Plus, u8("Новый профиль печати (копия текущего)"));
+  auto* renF = iconButton(Ico::Edit, u8("Переименовать профиль"));
+  auto* delF = iconButton(Ico::Trash, u8("Удалить профиль"));
+  auto* rstF = iconButton(Ico::Reset, u8("Сбросить профиль к значениям принтера по умолчанию"));
+  auto* impF = iconButton(Ico::Import, u8("Импорт профилей из файла"));
+  auto* expF = iconButton(Ico::Export, u8("Экспорт профилей"));
+  auto* expMenu = new QMenu(expF);
+  expMenu->addAction(u8("Текущий профиль…"), this, [this] { profileExport(false); });
+  expMenu->addAction(u8("Все профили принтера…"), this, [this] { profileExport(true); });
+  expF->setMenu(expMenu);
+  expF->setPopupMode(QToolButton::InstantPopup);
+
+  auto* top = new QGridLayout;
+  top->setHorizontalSpacing(6);
+  top->addWidget(new QLabel(u8("Принтер")), 0, 0);
+  top->addWidget(printerBox_, 0, 1);
+  top->addWidget(addP, 0, 2);
+  top->addWidget(delP, 0, 3);
+  top->addWidget(new QLabel(u8("Профиль печати")), 1, 0);
+  top->addWidget(profileBox_, 1, 1);
+  auto* profileButtons = new QHBoxLayout;
+  profileButtons->setSpacing(2);
+  for (auto* b : {addF, renF, delF, rstF, impF, expF}) profileButtons->addWidget(b);
+  top->addLayout(profileButtons, 1, 2, 1, 2);
+  top->setColumnStretch(1, 1);
+
+  auto* tabs = new QTabWidget;
+  tabs->addTab(buildPrinterTab(), u8("Принтер"));
+  tabs->addTab(buildResinTab(), u8("Смола"));
+  tabs->addTab(scrollable(buildPrintTab()), u8("Печать"));
+  tabs->addTab(scrollable(buildAdvancedTab()), u8("Расширенные"));
+  tabs->addTab(buildSendTab(), u8("Отправка (ScaleX)"));
+  tabs->setCurrentIndex(std::clamp(startTab, 0, tabs->count() - 1));
+
+  auto* note = new QLabel(u8("Параметры принтера и смолы общие для всех профилей печати этого принтера: "
+                             "правка на любой вкладке сразу действует во всех профилях."));
+  note->setObjectName("muted");
+  note->setWordWrap(true);
+
+  auto* box = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
+  box->button(QDialogButtonBox::Ok)->setText(u8("Применить"));
+  box->button(QDialogButtonBox::Ok)->setObjectName("primary");
+  box->button(QDialogButtonBox::Cancel)->setText(u8("Отмена"));
+  connect(box, &QDialogButtonBox::accepted, this, &PrinterDialog::apply);
+  connect(box, &QDialogButtonBox::rejected, this, &QDialog::reject);
+
+  auto* lay = new QVBoxLayout(this);
+  lay->addLayout(top);
+  lay->addWidget(tabs, 1);
+  lay->addWidget(note);
+  lay->addWidget(box);
+
+  connect(printerBox_, qOverload<int>(&QComboBox::currentIndexChanged), this, [this](int i) {
+    if (loading_ || i < 0) return;
+    switchPrinter(printerBox_->itemData(i).toString().toStdString());
+  });
+  connect(profileBox_, qOverload<int>(&QComboBox::currentIndexChanged), this, [this](int i) {
+    if (loading_ || i < 0) return;
+    pull();
+    state_.applyProfile(i);
+    push();
+  });
+  connect(addP, &QToolButton::clicked, this, &PrinterDialog::addPrinter);
+  connect(delP, &QToolButton::clicked, this, &PrinterDialog::removePrinter);
+  connect(addF, &QToolButton::clicked, this, &PrinterDialog::profileAdd);
+  connect(renF, &QToolButton::clicked, this, &PrinterDialog::profileRename);
+  connect(delF, &QToolButton::clicked, this, &PrinterDialog::profileDelete);
+  connect(rstF, &QToolButton::clicked, this, &PrinterDialog::profileReset);
+  connect(impF, &QToolButton::clicked, this, &PrinterDialog::profileImport);
+  for (auto* s : {sizeX_, sizeY_}) connect(s, qOverload<double>(&QDoubleSpinBox::valueChanged), this, &PrinterDialog::updatePixelSize);
+  for (auto* s : {xres_, yres_}) connect(s, qOverload<int>(&QSpinBox::valueChanged), this, &PrinterDialog::updatePixelSize);
+  connect(format_, qOverload<int>(&QComboBox::currentIndexChanged), this, [this](int i) { ctbGroup_->setEnabled(i == 1); });
+  push();
+}
+
+QWidget* PrinterDialog::buildPrinterTab() {
+  name_ = new QLineEdit;
+  xres_ = ispin(64, 100000);
+  yres_ = ispin(64, 100000);
+  sizeX_ = dspin(1, 5000, 1, 2, u8(" мм"));
+  sizeY_ = dspin(1, 5000, 1, 2, u8(" мм"));
+  sizeZ_ = dspin(1, 5000, 1, 2, u8(" мм"));
+  mirrorX_ = new QCheckBox(u8("Флаг зеркала по X в файле (Goo)"));
+  mirrorY_ = new QCheckBox(u8("Флаг зеркала по Y в файле (Goo)"));
+  flipX_ = new QCheckBox(u8("Отражать изображение по X при растеризации"));
+  flipY_ = new QCheckBox(u8("Отражать изображение по Y при растеризации"));
   formatInfo_ = new QLabel;
   formatInfo_->setObjectName("muted");
   formatInfo_->setWordWrap(true);
-
-  name_ = new QLineEdit;
-  xres_ = new QSpinBox;
-  xres_->setRange(64, 100000);
-  yres_ = new QSpinBox;
-  yres_->setRange(64, 100000);
-  sizeX_ = dspin(1, 5000, 1, 2, QString::fromUtf8(" мм"));
-  sizeY_ = dspin(1, 5000, 1, 2, QString::fromUtf8(" мм"));
-  sizeZ_ = dspin(1, 5000, 1, 2, QString::fromUtf8(" мм"));
-  partitions_ = new QSpinBox;
-  partitions_->setRange(1, 8);
-  bits_ = new QSpinBox;
-  bits_->setRange(1, 7);
-  mirrorX_ = new QCheckBox(QString::fromUtf8("Флаг зеркала по X в файле (Goo)"));
-  mirrorY_ = new QCheckBox(QString::fromUtf8("Флаг зеркала по Y в файле (Goo)"));
-  flipX_ = new QCheckBox(QString::fromUtf8("Отражать изображение по X при растеризации"));
-  flipY_ = new QCheckBox(QString::fromUtf8("Отражать изображение по Y при растеризации"));
   pixelInfo_ = new QLabel;
   pixelInfo_->setObjectName("muted");
   pixelInfo_->setWordWrap(true);
 
-  auto* printerTab = new QWidget;
-  auto* f = new QFormLayout(printerTab);
-  f->addRow(QString::fromUtf8("Принтер из каталога"), catalog_);
+  auto* w = new QWidget;
+  auto* f = new QFormLayout(w);
   f->addRow(formatInfo_);
-  f->addRow(QString::fromUtf8("Название"), name_);
-  f->addRow(QString::fromUtf8("Разрешение X, px"), xres_);
-  f->addRow(QString::fromUtf8("Разрешение Y, px"), yres_);
-  f->addRow(QString::fromUtf8("Область печати X"), sizeX_);
-  f->addRow(QString::fromUtf8("Область печати Y"), sizeY_);
-  f->addRow(QString::fromUtf8("Высота Z"), sizeZ_);
-  f->addRow(QString::fromUtf8("Секций изображения"), partitions_);
-  f->addRow(QString::fromUtf8("Глубина серого, бит"), bits_);
+  f->addRow(u8("Название"), name_);
+  f->addRow(u8("Разрешение X, px"), xres_);
+  f->addRow(u8("Разрешение Y, px"), yres_);
+  f->addRow(u8("Область печати X"), sizeX_);
+  f->addRow(u8("Область печати Y"), sizeY_);
+  f->addRow(u8("Высота Z"), sizeZ_);
   f->addRow(mirrorX_);
   f->addRow(mirrorY_);
   f->addRow(flipX_);
   f->addRow(flipY_);
   f->addRow(pixelInfo_);
+  auto* factory = new QPushButton(u8("Вернуть заводские значения принтера"));
+  connect(factory, &QPushButton::clicked, this, [this] {
+    if (!state_.isBuiltIn(state_.printerId)) {
+      QMessageBox::information(this, windowTitle(), u8("У собственного принтера нет заводских значений."));
+      return;
+    }
+    if (QMessageBox::question(this, windowTitle(), u8("Вернуть параметры принтера к значениям из каталога?")) != QMessageBox::Yes) return;
+    state_.resetPrinter(state_.printerId);
+    push();
+  });
+  f->addRow(factory);
+  return w;
+}
 
-  resinName_ = new QLineEdit(QString::fromStdString(state.resin.name));
-  density_ = dspin(0.5, 3, 0.01, 2, QString::fromUtf8(" г/мл"));
-  density_->setValue(state.resin.density);
-  price_ = dspin(0, 100000, 1, 2, QString::fromUtf8(" за литр"));
-  price_->setValue(state.resin.pricePerLiter);
-  auto* resinTab = new QWidget;
-  auto* rf = new QFormLayout(resinTab);
-  rf->addRow(QString::fromUtf8("Название"), resinName_);
-  rf->addRow(QString::fromUtf8("Плотность"), density_);
-  rf->addRow(QString::fromUtf8("Цена"), price_);
+QWidget* PrinterDialog::buildResinTab() {
+  resinName_ = new QLineEdit;
+  resinType_ = new QLineEdit;
+  density_ = dspin(0.5, 3, 0.01, 2, u8(" г/мл"));
+  price_ = dspin(0, 100000, 1, 2, u8(" за литр"));
+  auto* w = new QWidget;
+  auto* f = new QFormLayout(w);
+  f->addRow(u8("Название"), resinName_);
+  f->addRow(u8("Тип"), resinType_);
+  f->addRow(u8("Плотность"), density_);
+  f->addRow(u8("Цена"), price_);
+  return w;
+}
 
+QWidget* PrinterDialog::buildPrintTab() {
+  auto* w = new QWidget;
+  auto* v = new QVBoxLayout(w);
+
+  layerH_ = dspin(0.005, 0.5, 0.005, 3, u8(" мм"));
+  bottomLayers_ = ispin(0, 1000);
+  transition_ = ispin(0, 1000);
+  transitionExclusive_ = new QCheckBox(u8("Переход до k/(N+1): последний переходный слой не достигает обычной экспозиции"));
+  delayIsWait_ = new QCheckBox(u8("Задержка выключения света — время ожидания (а не пауза перед подъёмом)"));
+  aa_ = new QComboBox;
+  aa_->addItem(u8("выкл"), 1);
+  aa_->addItem(u8("точное покрытие"), 2);
+
+  auto* layers = new QGroupBox(u8("Слои"));
+  auto* lf = new QFormLayout(layers);
+  lf->addRow(u8("Толщина слоя"), layerH_);
+  lf->addRow(u8("Нижних слоёв"), bottomLayers_);
+  lf->addRow(u8("Переходных слоёв"), transition_);
+  lf->addRow(transitionExclusive_);
+  lf->addRow(u8("Сглаживание"), aa_);
+  v->addWidget(layers);
+
+  rows_ = {
+      {"Экспозиция, с", &rs::PrintProfile::exposure, &rs::PrintProfile::bottomExposure, 0.1, 600, 0.1, 2},
+      {"Задержка выключения света, с", &rs::PrintProfile::lightOffDelay, &rs::PrintProfile::bottomLightOffDelay, 0, 600, 0.1, 2},
+      {"Пауза до засветки, с", &rs::PrintProfile::waitBeforeCure, &rs::PrintProfile::bottomWaitBeforeCure, 0, 600, 0.1, 2},
+      {"Пауза после засветки, с", &rs::PrintProfile::waitAfterCure, &rs::PrintProfile::bottomWaitAfterCure, 0, 600, 0.1, 2},
+      {"Пауза после подъёма, с", &rs::PrintProfile::waitAfterLift, &rs::PrintProfile::bottomWaitAfterLift, 0, 600, 0.1, 2},
+      {"Подъём 1, мм", &rs::PrintProfile::liftHeight, &rs::PrintProfile::bottomLiftHeight, 0, 500, 0.5, 3},
+      {"Скорость подъёма 1, мм/мин", &rs::PrintProfile::liftSpeed, &rs::PrintProfile::bottomLiftSpeed, 0, 5000, 5, 2},
+      {"Подъём 2, мм", &rs::PrintProfile::liftHeight2, &rs::PrintProfile::bottomLiftHeight2, 0, 500, 0.5, 3},
+      {"Скорость подъёма 2, мм/мин", &rs::PrintProfile::liftSpeed2, &rs::PrintProfile::bottomLiftSpeed2, 0, 5000, 5, 2},
+      {"Скорость опускания 1, мм/мин", &rs::PrintProfile::retractSpeed, &rs::PrintProfile::bottomRetractSpeed, 0, 5000, 5, 2},
+      {"Скорость опускания 2, мм/мин", &rs::PrintProfile::retractSpeed2, &rs::PrintProfile::bottomRetractSpeed2, 0, 5000, 5, 2},
+  };
+  auto* motion = new QGroupBox(u8("Экспозиция и движение платформы"));
+  auto* g = new QGridLayout(motion);
+  g->addWidget(new QLabel(u8("Обычные слои")), 0, 1, Qt::AlignHCenter);
+  g->addWidget(new QLabel(u8("Нижние слои")), 0, 2, Qt::AlignHCenter);
+  int r = 1;
+  for (PrintRow& row : rows_) {
+    row.nw = dspin(row.lo, row.hi, row.step, row.decimals);
+    row.bw = dspin(row.lo, row.hi, row.step, row.decimals);
+    g->addWidget(new QLabel(u8(row.label)), r, 0);
+    g->addWidget(row.nw, r, 1);
+    g->addWidget(row.bw, r, 2);
+    ++r;
+  }
+  pwm_ = ispin(0, 255);
+  bottomPwm_ = ispin(0, 255);
+  g->addWidget(new QLabel(u8("Яркость света (ШИМ), 0–255")), r, 0);
+  g->addWidget(pwm_, r, 1);
+  g->addWidget(bottomPwm_, r, 2);
+  g->setColumnStretch(1, 1);
+  g->setColumnStretch(2, 1);
+  v->addWidget(motion);
+  v->addWidget(delayIsWait_);
+  v->addStretch();
+  return w;
+}
+
+QWidget* PrinterDialog::buildAdvancedTab() {
+  format_ = new QComboBox;
+  format_->addItem(u8("Goo v5.1 (.goo)"));
+  format_->addItem(u8("CTB v5 (.ctb)"));
+  machineType_ = new QLineEdit;
+  vendor_ = new QLineEdit;
+  protocol_ = new QLineEdit;
+  originX_ = dspin(-100, 100, 0.5, 2, u8(" px"));
+  originY_ = dspin(-100, 100, 0.5, 2, u8(" px"));
+  layerOverhead_ = dspin(0, 100, 0.01, 2, u8(" с"));
+  ignoreMotion_ = new QCheckBox(u8("Оценка времени не учитывает движения (значения подъёма в файле условные)"));
+  partitions_ = ispin(1, 8);
+  bits_ = ispin(1, 7);
+
+  auto* w = new QWidget;
+  auto* v = new QVBoxLayout(w);
+  auto* file = new QGroupBox(u8("Файл и протокол"));
+  auto* ff = new QFormLayout(file);
+  ff->addRow(u8("Формат файла"), format_);
+  ff->addRow(u8("Тип машины в файле"), machineType_);
+  ff->addRow(u8("Производитель"), vendor_);
+  ff->addRow(u8("Сетевой протокол"), protocol_);
+  ff->addRow(u8("Секций изображения"), partitions_);
+  ff->addRow(u8("Глубина серого, бит"), bits_);
+  v->addWidget(file);
+
+  auto* geometry = new QGroupBox(u8("Геометрия и оценка"));
+  auto* gf = new QFormLayout(geometry);
+  gf->addRow(u8("Сдвиг начала координат по X"), originX_);
+  gf->addRow(u8("Сдвиг начала координат по Y"), originY_);
+  gf->addRow(u8("Накладные расходы на слой"), layerOverhead_);
+  gf->addRow(ignoreMotion_);
+  v->addWidget(geometry);
+
+  previewW_ = ispin(16, 4000);
+  previewH_ = ispin(16, 4000);
+  restAfterRetract_ = dspin(0, 100, 0.1, 2, u8(" с"));
+  restAfterRetract2_ = dspin(0, 100, 0.1, 2, u8(" с"));
+  restBeforeLift_ = dspin(0, 100, 0.1, 2, u8(" с"));
+  aaLevel_ = ispin(1, 16);
+  auto* ctb = new QGroupBox(u8("Контейнер CTB (значения взяты из файлов вендора, менять осторожно)"));
+  ctbGroup_ = ctb;
+  auto* cf = new QFormLayout(ctb);
+  cf->addRow(u8("Превью, ширина"), previewW_);
+  cf->addRow(u8("Превью, высота"), previewH_);
+  cf->addRow(u8("Пауза после опускания 1"), restAfterRetract_);
+  cf->addRow(u8("Пауза после опускания 2"), restAfterRetract2_);
+  cf->addRow(u8("Пауза перед подъёмом"), restBeforeLift_);
+  cf->addRow(u8("Уровень сглаживания в файле"), aaLevel_);
+  v->addWidget(ctb);
+  v->addStretch();
+  return w;
+}
+
+QWidget* PrinterDialog::buildSendTab() {
   // Sending: the ScaleX LAN Manager address handed to slm_chitu_send, and where that app lives.
   const ScaleXBridge::Settings sx = ScaleXBridge::loadSettings();
   scaleHost_ = new QLineEdit(sx.host);
-  scaleHost_->setPlaceholderText(QString::fromUtf8("пусто = адрес из настроек slm_chitu_send"));
-  scalePort_ = new QSpinBox;
-  scalePort_->setRange(0, 65535);
-  scalePort_->setSpecialValueText(QString::fromUtf8("не задан"));
+  scaleHost_->setPlaceholderText(u8("пусто = адрес из настроек slm_chitu_send"));
+  scalePort_ = ispin(0, 65535);
+  scalePort_->setSpecialValueText(u8("не задан"));
   scalePort_->setValue(sx.port);
   installDir_ = new QLineEdit(QDir::toNativeSeparators(sx.installDir));
   auto* browseDir = new QPushButton("…");
   browseDir->setFixedWidth(36);
-  auto* testBtn = new QPushButton(QString::fromUtf8("Проверить соединение"));
+  auto* testBtn = new QPushButton(u8("Проверить соединение"));
   scaleResult_ = new QLabel;
   scaleResult_->setObjectName("muted");
   scaleResult_->setWordWrap(true);
-  auto* note = new QLabel(QString::fromUtf8(
-      "Нарезанный файл передаётся в slm_chitu_send, а он отправляет его в ScaleX LAN Manager. "
-      "Адрес ниже слайсер передаёт вместе с каждым файлом, slm_chitu_send запоминает его у себя. "
-      "Пустой адрес оставляет то, что уже настроено в slm_chitu_send."));
+  auto* note = new QLabel(u8("Нарезанный файл передаётся в slm_chitu_send, а он отправляет его в ScaleX LAN Manager. "
+                             "Адрес ниже слайсер передаёт вместе с каждым файлом, slm_chitu_send запоминает его у себя. "
+                             "Пустой адрес оставляет то, что уже настроено в slm_chitu_send."));
   note->setObjectName("muted");
   note->setWordWrap(true);
   auto* dirRow = new QHBoxLayout;
   dirRow->addWidget(installDir_);
   dirRow->addWidget(browseDir);
-  auto* scaleTab = new QWidget;
-  auto* sf = new QFormLayout(scaleTab);
+  auto* w = new QWidget;
+  auto* sf = new QFormLayout(w);
   sf->addRow(note);
-  sf->addRow(QString::fromUtf8("Адрес ScaleX LAN Manager"), scaleHost_);
-  sf->addRow(QString::fromUtf8("Порт"), scalePort_);
+  sf->addRow(u8("Адрес ScaleX LAN Manager"), scaleHost_);
+  sf->addRow(u8("Порт"), scalePort_);
   sf->addRow(testBtn);
   sf->addRow(scaleResult_);
-  sf->addRow(QString::fromUtf8("Папка slm_chitu_send"), dirRow);
+  sf->addRow(u8("Папка slm_chitu_send"), dirRow);
   connect(testBtn, &QPushButton::clicked, this, &PrinterDialog::testScaleX);
   connect(browseDir, &QPushButton::clicked, this, &PrinterDialog::browseInstallDir);
-
-  auto* tabs = new QTabWidget;
-  tabs->addTab(printerTab, QString::fromUtf8("Принтер"));
-  tabs->addTab(resinTab, QString::fromUtf8("Смола"));
-  tabs->addTab(scaleTab, QString::fromUtf8("Отправка (ScaleX)"));
-
-  auto* box = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
-  box->button(QDialogButtonBox::Ok)->setText(QString::fromUtf8("Применить"));
-  box->button(QDialogButtonBox::Ok)->setObjectName("primary");
-  box->button(QDialogButtonBox::Cancel)->setText(QString::fromUtf8("Отмена"));
-  connect(box, &QDialogButtonBox::accepted, this, &PrinterDialog::apply);
-  connect(box, &QDialogButtonBox::rejected, this, &QDialog::reject);
-
-  auto* lay = new QVBoxLayout(this);
-  lay->addWidget(tabs);
-  lay->addWidget(box);
-
-  for (auto* s : {sizeX_, sizeY_}) connect(s, qOverload<double>(&QDoubleSpinBox::valueChanged), this, &PrinterDialog::updatePixelSize);
-  for (auto* s : {xres_, yres_}) connect(s, qOverload<int>(&QSpinBox::valueChanged), this, &PrinterDialog::updatePixelSize);
-  connect(catalog_, qOverload<int>(&QComboBox::currentIndexChanged), this, &PrinterDialog::catalogChanged);
-  fillFields(state.printer);
+  return w;
 }
 
-void PrinterDialog::fillFields(const rs::PrinterProfile& p) {
+// --------------------------------------------------------------------------- state <-> widgets
+
+void PrinterDialog::fillPrinterCombo() {
+  printerBox_->clear();
+  for (const QString& id : state_.myPrinters)
+    if (const rs::CatalogEntry* e = state_.catalog.find(id.toStdString()))
+      printerBox_->addItem(QString::fromStdString(e->printer.name), id);
+  for (int i = 0; i < printerBox_->count(); ++i)
+    if (printerBox_->itemData(i).toString().toStdString() == state_.printerId) printerBox_->setCurrentIndex(i);
+}
+
+void PrinterDialog::fillProfileCombo() {
+  profileBox_->clear();
+  for (const NamedProfile& p : state_.profiles) profileBox_->addItem(p.name);
+  profileBox_->setCurrentIndex(state_.profileIndex);
+}
+
+void PrinterDialog::push() {
+  loading_ = true;
+  fillPrinterCombo();
+  fillProfileCombo();
+
+  const rs::PrinterProfile& p = state_.printer;
   name_->setText(QString::fromStdString(p.name));
   xres_->setValue(p.xres);
   yres_->setValue(p.yres);
   sizeX_->setValue(p.sizeX);
   sizeY_->setValue(p.sizeY);
   sizeZ_->setValue(p.sizeZ);
-  partitions_->setValue(p.partitions);
-  bits_->setValue(p.pixelBitWidth);
   mirrorX_->setChecked(p.mirrorX);
   mirrorY_->setChecked(p.mirrorY);
   flipX_->setChecked(p.flipImageX);
   flipY_->setChecked(p.flipImageY);
   const bool ctb = p.format == rs::FileFormat::Ctb5;
-  formatInfo_->setText(QString::fromUtf8("Формат файла: %1 · сетевой протокол: %2")
-                           .arg(ctb ? "CTB v5 (.ctb)" : "Goo v5.1 (.goo)", p.protocol.empty() ? QString::fromUtf8("—") : QString::fromStdString(p.protocol)));
-  // The container fixes these for a given format.
-  bits_->setEnabled(false);
-  partitions_->setEnabled(false);
+  formatInfo_->setText(u8("Формат файла: %1 · сетевой протокол: %2")
+                           .arg(ctb ? "CTB v5 (.ctb)" : "Goo v5.1 (.goo)",
+                                p.protocol.empty() ? u8("—") : QString::fromStdString(p.protocol)));
   mirrorX_->setEnabled(!ctb);
   mirrorY_->setEnabled(!ctb);
+
+  const rs::ResinProfile& r = state_.resin;
+  resinName_->setText(QString::fromStdString(r.name));
+  resinType_->setText(QString::fromStdString(r.type));
+  density_->setValue(r.density);
+  price_->setValue(r.pricePerLiter);
+
+  const rs::PrintProfile& q = state_.print;
+  layerH_->setValue(q.layerHeight);
+  bottomLayers_->setValue(q.bottomLayers);
+  transition_->setValue(q.transitionLayers);
+  transitionExclusive_->setChecked(q.transitionExclusiveEnd);
+  delayIsWait_->setChecked(q.delayIsWaitTime);
+  aa_->setCurrentIndex(q.antiAlias > 1 ? 1 : 0);
+  for (PrintRow& row : rows_) {
+    row.nw->setValue(q.*row.normal);
+    row.bw->setValue(q.*row.bottom);
+  }
+  pwm_->setValue(q.pwm);
+  bottomPwm_->setValue(q.bottomPwm);
+
+  format_->setCurrentIndex(ctb ? 1 : 0);
+  machineType_->setText(QString::fromStdString(p.machineType));
+  vendor_->setText(QString::fromStdString(p.vendor));
+  protocol_->setText(QString::fromStdString(p.protocol));
+  originX_->setValue(p.originShiftX);
+  originY_->setValue(p.originShiftY);
+  layerOverhead_->setValue(p.layerOverheadSec);
+  ignoreMotion_->setChecked(p.estimateIgnoresMotion);
+  partitions_->setValue(p.partitions);
+  bits_->setValue(p.pixelBitWidth);
+  previewW_->setValue(p.ctb.previewWidth);
+  previewH_->setValue(p.ctb.previewHeight);
+  restAfterRetract_->setValue(p.ctb.restAfterRetract);
+  restAfterRetract2_->setValue(p.ctb.restAfterRetract2);
+  restBeforeLift_->setValue(p.ctb.restBeforeLift);
+  aaLevel_->setValue(static_cast<int>(p.ctb.antiAliasLevel));
+  ctbGroup_->setEnabled(ctb);
   updatePixelSize();
+  loading_ = false;
 }
 
-void PrinterDialog::catalogChanged(int index) {
-  selectedId_ = catalog_->itemData(index).toString().toStdString();
-  if (const rs::CatalogEntry* e = state_.catalog.find(selectedId_)) fillFields(e->printer);
+void PrinterDialog::pull() {
+  rs::PrinterProfile& p = state_.printer;
+  p.name = name_->text().toStdString();
+  p.xres = xres_->value();
+  p.yres = yres_->value();
+  p.sizeX = sizeX_->value();
+  p.sizeY = sizeY_->value();
+  p.sizeZ = sizeZ_->value();
+  p.mirrorX = mirrorX_->isChecked();
+  p.mirrorY = mirrorY_->isChecked();
+  p.flipImageX = flipX_->isChecked();
+  p.flipImageY = flipY_->isChecked();
+  p.format = format_->currentIndex() == 1 ? rs::FileFormat::Ctb5 : rs::FileFormat::Goo51;
+  p.machineType = machineType_->text().toStdString();
+  p.vendor = vendor_->text().toStdString();
+  p.protocol = protocol_->text().toStdString();
+  p.originShiftX = originX_->value();
+  p.originShiftY = originY_->value();
+  p.layerOverheadSec = layerOverhead_->value();
+  p.estimateIgnoresMotion = ignoreMotion_->isChecked();
+  p.partitions = partitions_->value();
+  p.pixelBitWidth = bits_->value();
+  p.ctb.previewWidth = previewW_->value();
+  p.ctb.previewHeight = previewH_->value();
+  p.ctb.restAfterRetract = restAfterRetract_->value();
+  p.ctb.restAfterRetract2 = restAfterRetract2_->value();
+  p.ctb.restBeforeLift = restBeforeLift_->value();
+  p.ctb.antiAliasLevel = static_cast<uint32_t>(aaLevel_->value());
+  if (p.partitions < 1) p.partitions = 1;
+  if (p.xres % p.partitions != 0) p.xres -= p.xres % p.partitions;  // the image splits into whole columns
+
+  rs::ResinProfile& r = state_.resin;
+  r.name = resinName_->text().toStdString();
+  r.type = resinType_->text().toStdString();
+  r.density = density_->value();
+  r.pricePerLiter = price_->value();
+
+  rs::PrintProfile& q = state_.print;
+  q.layerHeight = layerH_->value();
+  q.bottomLayers = bottomLayers_->value();
+  q.transitionLayers = transition_->value();
+  q.transitionExclusiveEnd = transitionExclusive_->isChecked();
+  q.delayIsWaitTime = delayIsWait_->isChecked();
+  q.antiAlias = aa_->currentData().toInt();
+  for (const PrintRow& row : rows_) {
+    q.*row.normal = row.nw->value();
+    q.*row.bottom = row.bw->value();
+  }
+  q.pwm = pwm_->value();
+  q.bottomPwm = bottomPwm_->value();
 }
 
 void PrinterDialog::updatePixelSize() {
-  pixelInfo_->setText(QString::fromUtf8("Размер пикселя: %1 × %2 мм. Проверьте ориентацию на асимметричной модели: "
-                                        "флаги зеркала лишь записываются в файл, принтер применяет их сам.")
-                          .arg(sizeX_->value() / xres_->value(), 0, 'f', 4)
-                          .arg(sizeY_->value() / yres_->value(), 0, 'f', 4));
+  pixelInfo_->setText(u8("Размер пикселя: %1 × %2 мм. Проверьте ориентацию на асимметричной модели: "
+                         "флаги зеркала лишь записываются в файл, принтер применяет их сам.")
+                          .arg(sizeX_->value() / std::max(1, xres_->value()), 0, 'f', 4)
+                          .arg(sizeY_->value() / std::max(1, yres_->value()), 0, 'f', 4));
 }
+
+// --------------------------------------------------------------------------- printers
+
+void PrinterDialog::switchPrinter(const std::string& id) {
+  if (id == state_.printerId) return;
+  pull();
+  state_.saveCurrentPrinter();
+  state_.save();
+  state_.selectPrinter(id);
+  push();
+}
+
+void PrinterDialog::addPrinter() {
+  AddPrinterDialog dlg(state_, this);
+  if (dlg.exec() != QDialog::Accepted || dlg.chosenId().empty()) return;
+  pull();
+  state_.saveCurrentPrinter();
+  if (dlg.chosenId() != state_.printerId) {
+    state_.save();
+    state_.selectPrinter(dlg.chosenId());
+  }
+  push();
+}
+
+void PrinterDialog::removePrinter() {
+  const std::string id = state_.printerId;
+  const bool custom = AppState::isCustomPrinter(id);
+  const QString text = custom ? u8("Удалить свой принтер «%1» вместе с его профилями?")
+                              : u8("Убрать принтер «%1» из списка? Его можно вернуть кнопкой «+».");
+  if (QMessageBox::question(this, windowTitle(), text.arg(QString::fromStdString(state_.printer.name))) != QMessageBox::Yes) return;
+  if (!state_.removePrinter(id)) {
+    QMessageBox::information(this, windowTitle(), u8("В списке должен остаться хотя бы один принтер."));
+    return;
+  }
+  state_.profiles.clear();  // do not write the removed printer's profiles back while switching
+  state_.selectPrinter(state_.myPrinters.first().toStdString());
+  push();
+}
+
+// --------------------------------------------------------------------------- print profiles
+
+void PrinterDialog::profileAdd() {
+  bool ok = false;
+  const QString name = QInputDialog::getText(this, windowTitle(), u8("Название профиля"), QLineEdit::Normal,
+                                             state_.profiles[static_cast<size_t>(state_.profileIndex)].name + u8(" (копия)"), &ok)
+                           .trimmed();
+  if (!ok || name.isEmpty()) return;
+  pull();
+  state_.addProfile(name);
+  push();
+}
+
+void PrinterDialog::profileRename() {
+  bool ok = false;
+  const QString name = QInputDialog::getText(this, windowTitle(), u8("Название профиля"), QLineEdit::Normal,
+                                             state_.profiles[static_cast<size_t>(state_.profileIndex)].name, &ok)
+                           .trimmed();
+  if (!ok || name.isEmpty()) return;
+  state_.renameProfile(state_.profileIndex, name);
+  loading_ = true;
+  fillProfileCombo();
+  loading_ = false;
+}
+
+void PrinterDialog::profileDelete() {
+  if (state_.profiles.size() < 2) {
+    QMessageBox::information(this, windowTitle(), u8("У принтера должен остаться хотя бы один профиль печати."));
+    return;
+  }
+  if (QMessageBox::question(this, windowTitle(), u8("Удалить профиль «%1»?").arg(state_.profiles[static_cast<size_t>(state_.profileIndex)].name)) !=
+      QMessageBox::Yes)
+    return;
+  state_.removeProfile(state_.profileIndex);
+  push();
+}
+
+void PrinterDialog::profileReset() {
+  if (QMessageBox::question(this, windowTitle(), u8("Сбросить параметры печати и смолу этого профиля к значениям принтера по умолчанию?")) !=
+      QMessageBox::Yes)
+    return;
+  state_.resetProfile(state_.profileIndex);
+  push();
+}
+
+void PrinterDialog::profileImport() {
+  const QString path = QFileDialog::getOpenFileName(this, u8("Импорт профилей печати"), state_.lastDir, "JSON (*.json)");
+  if (path.isEmpty()) return;
+  pull();
+  QString err;
+  const int n = state_.importProfiles(path, &err);
+  if (n < 0) {
+    QMessageBox::warning(this, windowTitle(), err);
+    return;
+  }
+  push();
+  QMessageBox::information(this, windowTitle(), u8("Добавлено профилей: %1").arg(n));
+}
+
+void PrinterDialog::profileExport(bool all) {
+  pull();
+  const QString base = all ? QString("profiles") : state_.profiles[static_cast<size_t>(state_.profileIndex)].name;
+  const QString path = QFileDialog::getSaveFileName(this, u8("Экспорт профилей печати"), QDir(state_.lastDir).filePath(base + ".json"), "JSON (*.json)");
+  if (path.isEmpty()) return;
+  QString err;
+  if (!state_.exportProfiles(path, all ? -1 : state_.profileIndex, &err)) QMessageBox::warning(this, windowTitle(), err);
+}
+
+// --------------------------------------------------------------------------- ScaleX and apply
 
 void PrinterDialog::testScaleX() {
   const QString host = scaleHost_->text().trimmed();
   const int port = scalePort_->value();
   if (host.isEmpty() || port == 0) {
-    scaleResult_->setText(QString::fromUtf8("Адрес не задан: будет использован адрес из slm_chitu_send."));
+    scaleResult_->setText(u8("Адрес не задан: будет использован адрес из slm_chitu_send."));
     return;
   }
   const QString bad = ScaleXBridge::validateAddress(host, port);
   if (!bad.isEmpty()) {
-    scaleResult_->setText(QString::fromUtf8("✖ ") + bad);
+    scaleResult_->setText(u8("✖ ") + bad);
     return;
   }
   QApplication::setOverrideCursor(Qt::WaitCursor);
@@ -201,12 +779,12 @@ void PrinterDialog::testScaleX() {
   const bool ok = s.waitForConnected(2500);
   const QString why = s.errorString();
   QApplication::restoreOverrideCursor();
-  scaleResult_->setText(ok ? QString::fromUtf8("✔ %1:%2 отвечает").arg(host).arg(port)
-                           : QString::fromUtf8("✖ нет соединения с %1:%2 (%3)").arg(host).arg(port).arg(why));
+  scaleResult_->setText(ok ? u8("✔ %1:%2 отвечает").arg(host).arg(port)
+                           : u8("✖ нет соединения с %1:%2 (%3)").arg(host).arg(port).arg(why));
 }
 
 void PrinterDialog::browseInstallDir() {
-  const QString d = QFileDialog::getExistingDirectory(this, QString::fromUtf8("Папка slm_chitu_send"), installDir_->text());
+  const QString d = QFileDialog::getExistingDirectory(this, u8("Папка slm_chitu_send"), installDir_->text());
   if (!d.isEmpty()) installDir_->setText(QDir::toNativeSeparators(d));
 }
 
@@ -218,31 +796,15 @@ void PrinterDialog::apply() {
   if (!sx.host.isEmpty()) {
     const QString bad = ScaleXBridge::validateAddress(sx.host, sx.port);
     if (!bad.isEmpty()) {
-      QMessageBox::warning(this, QString::fromUtf8("Адрес ScaleX"), bad);
+      QMessageBox::warning(this, u8("Адрес ScaleX"), bad);
       return;
     }
   }
   if (sx.installDir.isEmpty()) sx.installDir = ScaleXBridge::loadSettings().installDir;
   ScaleXBridge::saveSettings(sx);
 
-  if (selectedId_ != state_.printerId) state_.selectPrinter(selectedId_);  // brings the printer's default profile
-  rs::PrinterProfile& p = state_.printer;
-  const std::string newName = name_->text().toStdString();
-  if (newName != p.name) p.machineType = newName;  // the machine type written to files only follows a rename
-  p.name = newName;
-  p.xres = xres_->value();
-  p.yres = yres_->value();
-  p.sizeX = sizeX_->value();
-  p.sizeY = sizeY_->value();
-  p.sizeZ = sizeZ_->value();
-  p.mirrorX = mirrorX_->isChecked();
-  p.mirrorY = mirrorY_->isChecked();
-  p.flipImageX = flipX_->isChecked();
-  p.flipImageY = flipY_->isChecked();
-  if (p.xres % p.partitions != 0) p.xres -= p.xres % p.partitions;
-  state_.resin.name = resinName_->text().toStdString();
-  state_.resin.density = density_->value();
-  state_.resin.pricePerLiter = price_->value();
+  pull();
+  state_.saveCurrentPrinter();  // printer edits are shared by all its print profiles and survive a restart
   state_.save();
   accept();
 }

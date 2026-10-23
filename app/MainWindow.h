@@ -11,10 +11,13 @@
 #include <QListWidget>
 #include <QMainWindow>
 #include <QMenu>
+#include <QProgressBar>
 #include <QStackedWidget>
 #include <QTabBar>
+#include <QTimer>
 #include <QToolButton>
 #include <functional>
+#include <memory>
 #include <vector>
 
 #include "AppState.h"
@@ -30,11 +33,14 @@ class MainWindow : public QMainWindow {
   Q_OBJECT
  public:
   MainWindow();
-  // Loads one model file; returns false (after showing the reason) when it cannot be read.
+  // Loads one model file and waits for it; false (after showing the reason) when it cannot be read.
   bool loadModel(const QString& path);
-  // Loads files and folders (every model file directly inside a folder) in one go: decoding runs in
-  // parallel, the models are arranged once at the end and selected together.
+  // Starts loading files and folders (every model file directly inside a folder). Decoding runs on worker
+  // threads while the window stays responsive and shows the progress; the models are arranged once at the end
+  // and selected together. Returns the number of files queued.
   int loadModels(const QStringList& paths);
+  // Spins the event loop until loading has finished (for scripted runs); false on timeout.
+  bool waitForLoading(int timeoutMs = 600000);
   // Adds a primitive solid with the given bounding-box size (mm) without asking.
   void addPrimitiveSized(rs::PrimitiveKind kind, double x, double y, double z);
   void showSlicePage();
@@ -43,6 +49,8 @@ class MainWindow : public QMainWindow {
   Viewport* viewport() { return view_; }
   Scene& scene() { return scene_; }
   AppState& state() { return state_; }
+  // For scripted checks: makes the row of profile `i` behave as if the cursor entered it (its buttons appear).
+  void hoverProfileRow(int i);
   // 0 move, 1 rotate, 2 scale: activates the tool and shows its parameters.
   void setTransformTab(int i) { setTool(static_cast<Viewport::Tool>(i + 1)); }
   // Runs a command by its id (the same action a shortcut or menu item triggers); false if unknown or disabled.
@@ -77,6 +85,7 @@ class MainWindow : public QMainWindow {
     QAction* act = nullptr;
     bool prepareOnly = true;
   };
+  struct LoadState;
 
   void buildUi();
   QWidget* buildTopBar();
@@ -97,6 +106,7 @@ class MainWindow : public QMainWindow {
   void layoutOverlays();
   void layoutEmptyHint();
   void rebuildPrinterTabs();
+  void addPrinterToList();
   void editShortcuts();
   void showAbout();
   void refreshTooltips();
@@ -104,20 +114,46 @@ class MainWindow : public QMainWindow {
   void printerChanged();
   void newProject();
   void pasteModels();
+  void copyDialog();
   void addPrimitive(rs::PrimitiveKind kind);
   void runQuickActions();
   void editQuickActions();
   void setProjectName(const QString& name);
+
+  // progress in the status bar (loading, slicing)
+  void showProgress(const QString& text, int value, int maximum, std::function<void()> cancel = {});
+  void hideProgress();
+  // loading
+  void loadTick();
+  void finishLoading();
+  // short notice on the 3D view instead of a window
+  void showToast(const QStringList& lines, bool ok = true);
+
+  // print profiles of the current printer (list in the configuration panel)
+  void refreshProfiles();
+  void profilesChanged();
+  void profileNew();
+  void profileImport();
+  void profileExport(bool all);
+  void profileMenu(const QPoint& pos);
+  // Operations on profile `i` (the buttons shown when the cursor is over its row, and the double click).
+  void profileSettings(int i);
+  void profileDuplicate(int i);
+  void profileRename(int i);
+  void profileRemove(int i);
 
   AppState state_;
   Scene scene_;
   QuickSettings quick_;
   bool quickRunning_ = false;
   QString projectName_;
+  QStringList lastJournal_;
+  std::shared_ptr<LoadState> load_;
 
   Viewport* view_ = nullptr;
   ViewCube* cube_ = nullptr;
   QListWidget* list_ = nullptr;
+  QListWidget* profileList_ = nullptr;
   QTabBar* modes_ = nullptr;
   QTabBar* printers_ = nullptr;
   QStackedWidget* stack_ = nullptr;
@@ -138,6 +174,8 @@ class MainWindow : public QMainWindow {
   QLabel *ovProject_ = nullptr, *ovResin_ = nullptr, *ovLayerH_ = nullptr, *ovLayers_ = nullptr, *ovExposure_ = nullptr,
          *ovTime_ = nullptr;
   QLabel* hudBanner_ = nullptr;
+  QLabel* toast_ = nullptr;
+  QTimer* toastTimer_ = nullptr;
 
   // right column
   QLabel *fileTitle_ = nullptr, *emptyHint_ = nullptr, *cfgCard_ = nullptr;
@@ -146,6 +184,10 @@ class MainWindow : public QMainWindow {
   // top bar and status bar
   QLabel* projectLabel_ = nullptr;
   QLabel *sbSel_ = nullptr, *sbFit_ = nullptr, *sbVerts_ = nullptr, *sbTris_ = nullptr, *sbVolume_ = nullptr;
+  QLabel* sbProgressText_ = nullptr;
+  QProgressBar* sbProgress_ = nullptr;
+  QToolButton* sbCancel_ = nullptr;
+  std::function<void()> cancelAction_;
 
   QDoubleSpinBox *posX_, *posY_, *lift_, *rotX_, *rotY_, *rotZ_, *scaleX_, *scaleY_, *scaleZ_, *gap_;
   std::vector<Cmd> cmds_;

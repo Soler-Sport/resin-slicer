@@ -189,6 +189,48 @@ TEST(copy_paste_duplicate_delete) {
   CHECK(s.count() == 0 && s.selected() == -1);
 }
 
+TEST(copy_array_fills_the_grid_without_overlap) {
+  Scene s;
+  addBox(s, 20);
+  // 3 x 2 grid, gap 4: five copies, the original stays in the first cell
+  CHECK(s.copyArray(3, 2, 4, 4, 100) == 5);
+  CHECK(s.count() == 6);
+  for (int i = 0; i < s.count(); ++i) {
+    CHECK(s.at(i).selected);
+    for (int j = i + 1; j < s.count(); ++j) {
+      const rs::Box &a = s.at(i).box, &b = s.at(j).box;
+      const bool apart = a.mx.x + 3.99 < b.mn.x || b.mx.x + 3.99 < a.mn.x || a.mx.y + 3.99 < b.mn.y || b.mx.y + 3.99 < a.mn.y;
+      CHECK(apart);
+    }
+  }
+  // the sum limits the number of copies
+  Scene t;
+  addBox(t, 10);
+  CHECK(t.copyArray(5, 5, 1, 1, 7) == 7 && t.count() == 8);
+  CHECK(t.copyArray(0, 5, 1, 1, 7) == 0);
+  t.undo();  // one step for the whole array
+  CHECK(t.count() == 8 - 7);
+}
+
+TEST(fill_platform_with_copies) {
+  Scene s;
+  addBox(s, 20);
+  // 218.88 x 122.88 mm platform, 5 mm margin, 2 mm gap: 9 x 5 cells, 44 copies next to the original
+  CHECK(s.fillCount(218.88, 122.88, 2, 5) == 44);
+  CHECK(s.fillPlatform(218.88, 122.88, 2, 5) == 44);
+  CHECK(s.count() == 45);
+  const rs::Box all = s.combinedBox();
+  CHECK(std::fabs(all.center().x) < 1e-6 && std::fabs(all.center().y) < 1e-6);  // centred
+  CHECK(all.mn.x >= -218.88 / 2 + 5 - 1e-6 && all.mx.x <= 218.88 / 2 - 5 + 1e-6);
+  CHECK(all.mn.y >= -122.88 / 2 + 5 - 1e-6 && all.mx.y <= 122.88 / 2 - 5 + 1e-6);
+  // a model that does not fit twice makes no copies
+  Scene t;
+  addBox(t, 120);
+  CHECK(t.fillPlatform(218.88, 122.88, 2, 5) == 0 && t.count() == 1);
+  s.undo();
+  CHECK(s.count() == 1);  // one undo step for the whole fill
+}
+
 TEST(hide_show_mirror_drop) {
   Scene s;
   addBox(s);

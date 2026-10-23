@@ -1,6 +1,6 @@
 set(CMAKE_AUTOMOC ON)
 
-find_package(Qt6 REQUIRED COMPONENTS Network)
+find_package(Qt6 REQUIRED COMPONENTS Network Svg)
 
 qt_add_executable(resin_slicer WIN32
   main.cpp
@@ -18,7 +18,12 @@ qt_add_executable(resin_slicer WIN32
   SendDialog.cpp
   ScaleXBridge.cpp
 )
-target_link_libraries(resin_slicer PRIVATE rs_core Qt6::Core Qt6::Gui Qt6::Widgets Qt6::OpenGLWidgets Qt6::Network)
+target_link_libraries(resin_slicer PRIVATE rs_core Qt6::Core Qt6::Gui Qt6::Widgets Qt6::OpenGLWidgets Qt6::Network Qt6::Svg)
+
+# The printer list is data: ship the printer files next to the executable (the app reads "<exe folder>/printers").
+add_custom_command(TARGET resin_slicer POST_BUILD
+  COMMAND ${CMAKE_COMMAND} -E copy_directory "${CMAKE_SOURCE_DIR}/data/printers" "$<TARGET_FILE_DIR:resin_slicer>/printers"
+  COMMENT "Copying printer files")
 
 # Version shown in "About": the project version plus the short commit the build was made from (if git is available).
 execute_process(COMMAND git -C "${CMAKE_SOURCE_DIR}" rev-parse --short HEAD

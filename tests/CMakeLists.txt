@@ -2,7 +2,7 @@ add_executable(rs_tests test_core.cpp)
 target_link_libraries(rs_tests PRIVATE rs_core)
 target_include_directories(rs_tests PRIVATE ${CMAKE_SOURCE_DIR}/core/src)
 # The native-slicer sample used for byte-level regression lives next to the Python tools.
-target_compile_definitions(rs_tests PRIVATE RS_SAMPLE_DIR="${CMAKE_SOURCE_DIR}/..")
+target_compile_definitions(rs_tests PRIVATE RS_SAMPLE_DIR="${CMAKE_SOURCE_DIR}/.." RS_DATA_DIR="${CMAKE_SOURCE_DIR}/data")
 add_test(NAME rs_tests COMMAND rs_tests)
 
 # The scene model of the GUI (selection, undo, gizmo transformations) is tested without any widgets.
@@ -14,5 +14,12 @@ if(RS_BUILD_APP)
     target_link_libraries(rs_scene_tests PRIVATE rs_core Qt6::Core)
     target_include_directories(rs_scene_tests PRIVATE ${CMAKE_SOURCE_DIR}/app)
     add_test(NAME rs_scene_tests COMMAND rs_scene_tests)
+
+    # printer files, print profiles and user printers, on temporary folders (never the user's real settings)
+    add_executable(rs_state_tests test_state.cpp ${CMAKE_SOURCE_DIR}/app/AppState.cpp)
+    target_link_libraries(rs_state_tests PRIVATE rs_core Qt6::Core)
+    target_include_directories(rs_state_tests PRIVATE ${CMAKE_SOURCE_DIR}/app)
+    target_compile_definitions(rs_state_tests PRIVATE RS_DATA_DIR="${CMAKE_SOURCE_DIR}/data")
+    add_test(NAME rs_state_tests COMMAND rs_state_tests)
   endif()
 endif()

@@ -9,7 +9,12 @@
 #include <QSurfaceFormat>
 #include <QTimer>
 
+#include <memory>
+
+#include "AppState.h"
 #include "MainWindow.h"
+#include "PrinterDialog.h"
+#include "QuickActions.h"
 #include "SendDialog.h"
 #include "Theme.h"
 
@@ -40,6 +45,10 @@ int main(int argc, char** argv) {
   QCommandLineOption selectOpt("select", "Select model <n> (0 based) before the drag", "n");
   QCommandLineOption toolOpt("tool", "Gizmo tool: 0 move, 1 rotate, 2 scale", "n");
   QCommandLineOption dragOpt("drag", "Left-drag in the 3D view from x1,y1 to x2,y2 (window coordinates)", "x1,y1,x2,y2");
+  QCommandLineOption dialogOpt("dialog", "Show a dialog and (with --screenshot) save its picture: printer, add, quick", "name");
+  parser.addOption(dialogOpt);
+  QCommandLineOption hoverOpt("hover-profile", "Show the operation buttons of print profile <n> (0 based), as under the cursor", "n");
+  parser.addOption(hoverOpt);
   QCommandLineOption primOpt("primitive", "Add a primitive: kind,x,y,z (kind 0 box, 1 cylinder, 2 cone, 3 pyramid, 4 sphere, 5 torus)", "spec");
   parser.addOption(primOpt);
   QCommandLineOption cmdOpt("cmd", "Run commands by id (comma separated, e.g. edit.selectAll,tf.hide)", "ids");
@@ -53,6 +62,32 @@ int main(int argc, char** argv) {
   parser.addOption(sendDlg);
   parser.addOption(printer);
   parser.process(app);
+
+  if (parser.isSet(dialogOpt)) {
+    AppState st;
+    st.load();
+    const QString name = parser.value(dialogOpt);
+    std::unique_ptr<QDialog> d;
+    if (name == "printer") d = std::make_unique<PrinterDialog>(st);
+    else if (name == "add") d = std::make_unique<AddPrinterDialog>(st);
+    else if (name == "quick") {
+      QuickSettings qs;
+      qs.load(nullptr);
+      d = std::make_unique<QuickActionsDialog>(qs);
+    } else {
+      return 2;
+    }
+    d->setAttribute(Qt::WA_ShowWithoutActivating);
+    d->move(-20000, -20000);
+    if (parser.isSet(shot)) {
+      const QString out = parser.value(shot);
+      QTimer::singleShot(800, [&d, out] {
+        d->grab().save(out);
+        d->done(0);
+      });
+    }
+    return d->exec();
+  }
 
   if (parser.isSet(sendDlg)) {
     QSettings("ResinSlicer", "ResinSlicer").setValue("network/printers", parser.values(printer));
@@ -75,7 +110,10 @@ int main(int argc, char** argv) {
   }
   w.show();
   if (parser.isSet(printerId)) w.selectPrinter(parser.value(printerId).toStdString());
-  if (!parser.positionalArguments().isEmpty()) w.loadModels(parser.positionalArguments());
+  if (!parser.positionalArguments().isEmpty()) {
+    w.loadModels(parser.positionalArguments());
+    w.waitForLoading();  // scripted options below act on the loaded models
+  }
 
   if (parser.isSet(page) && parser.value(page) == "slice") w.showSlicePage();
 
@@ -91,6 +129,7 @@ int main(int argc, char** argv) {
     if (c.size() == 4 && c[0].toInt() >= 0 && c[0].toInt() < rs::kPrimitiveKindCount)
       w.addPrimitiveSized(static_cast<rs::PrimitiveKind>(c[0].toInt()), c[1].toDouble(), c[2].toDouble(), c[3].toDouble());
   }
+  if (parser.isSet(hoverOpt)) w.hoverProfileRow(parser.value(hoverOpt).toInt());
   if (parser.isSet(selectOpt)) w.scene().select(parser.value(selectOpt).toInt());
   if (parser.isSet(toolOpt)) w.setTransformTab(parser.value(toolOpt).toInt());
   if (parser.isSet(cmdOpt))

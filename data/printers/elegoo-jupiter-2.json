@@ -1,0 +1,26 @@
+{
+  "printers": [
+    {
+      "id": "elegoo-jupiter-2",
+      "name": "ELEGOO Jupiter 2",
+      "machineType": "ELEGOO Jupiter 2",
+      "vendor": "ELEGOO",
+      "protocol": "el3d5",
+      "format": "goo5.1",
+      "resolution": [15120, 6230],
+      "size": [302.4, 161.98, 300],
+      "mirror": [true, false],
+      "partitions": 2,
+      "pixelBits": 3,
+      "originShift": [0, 0],
+      "layerOverhead": 5.46,
+      "print": {
+        "layerHeight": 0.05, "bottomLayers": 4, "transitionLayers": 10,
+        "exposure": 3.0, "bottomExposure": 36.0,
+        "lift": [4.5, 60], "lift2": [4.5, 280], "retractSpeed": [280, 60],
+        "waits": [0, 1, 1], "antiAlias": 1, "pwm": 255
+      },
+      "resin": { "name": "Normal", "density": 1.15 }
+    }
+  ]
+}

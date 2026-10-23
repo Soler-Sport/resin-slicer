@@ -39,6 +39,14 @@ PrinterProfile smallPrinter() {
   return p;
 }
 
+// The printer list is data, not code: the tests read the shipped files from the source tree.
+Catalog shippedCatalog() {
+  Catalog c;
+  std::string err;
+  if (!c.loadDirectory(std::string(RS_DATA_DIR) + "/printers", err)) std::printf("    catalog: %s\n", err.c_str());
+  return c;
+}
+
 std::vector<uint8_t> hex(const char* s) {
   std::vector<uint8_t> v;
   for (; s[0] && s[1]; s += 2) {
@@ -422,7 +430,7 @@ TEST(ctb_rle_and_cipher) {
 }
 
 TEST(catalog_builtin_and_override) {
-  Catalog cat = Catalog::builtIn();
+  Catalog cat = shippedCatalog();
   const CatalogEntry* sat = cat.find("elegoo-saturn-4-ultra");
   const CatalogEntry* jup = cat.find("elegoo-jupiter-2");
   CHECK(sat && jup);
@@ -439,7 +447,7 @@ TEST(catalog_builtin_and_override) {
 }
 
 TEST(ctb_end_to_end_small_printer) {
-  Catalog cat = Catalog::builtIn();
+  Catalog cat = shippedCatalog();
   SliceJobInput in;
   in.mesh = Mesh::makeBox(10, 10, 1);
   in.printer = cat.find("elegoo-saturn-4-ultra")->printer;
@@ -507,7 +515,7 @@ TEST(ctb_vendor_sample_regression) {
   CHECK(rle == raw);
 
   // Slice the same 20 mm cube with the catalog profile and compare pixels with the vendor's.
-  Catalog cat = Catalog::builtIn();
+  Catalog cat = shippedCatalog();
   const CatalogEntry* sat = cat.find("elegoo-saturn-4-ultra");
   SliceJobInput in;
   in.mesh = Mesh::makeBox(20, 20, 20);
@@ -552,7 +560,7 @@ TEST(ctb_vendor_sample_regression_16k) {
   CHECK(info.crcOk && info.signatureOk);
   CHECK(info.machineName == "ELEGOO Saturn 4 Ultra 16K" && info.xres == 15120 && info.yres == 6230);
 
-  Catalog cat = Catalog::builtIn();
+  Catalog cat = shippedCatalog();
   const CatalogEntry* e = cat.find("elegoo-saturn-4-ultra-16k");
   CHECK(e != nullptr);
   if (!e) return;

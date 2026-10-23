@@ -19,8 +19,9 @@ layout(location=0) in vec3 pos;
 layout(location=1) in vec3 nrm;
 uniform mat4 mvp;
 uniform mat4 model;
+uniform mat3 nmat;
 out vec3 vN;
-void main() { vN = mat3(model) * nrm; gl_Position = mvp * model * vec4(pos, 1.0); }
+void main() { vN = nmat * nrm; gl_Position = mvp * model * vec4(pos, 1.0); }
 )";
 
 const char* kFrag = R"(#version 330 core
@@ -162,6 +163,7 @@ Viewport::Viewport(Scene* scene, QWidget* parent) : QOpenGLWidget(parent), scene
   });
   connect(scene_, &Scene::selectionChanged, this, [this] {
     if (drag_.active) endDrag(false);
+    if (mdrag_.active) endModelDrag(false);
     update();
   });
 }
@@ -172,7 +174,7 @@ Viewport::~Viewport() {
   grid_ = Gpu();
   border_ = Gpu();
   volume_ = Gpu();
-  models_.clear();
+  baseGpu_.clear();
   doneCurrent();
 }
 
@@ -295,9 +297,18 @@ void Viewport::rebuild() {
   }
   volume_ = upload(d);
 
-  models_.clear();
+  // One GPU buffer per distinct mesh: copies of a model share it and only differ by their placement matrix, so
+  // moving, copying or deleting models never re-uploads geometry.
+  std::map<const rs::Mesh*, BaseGpu> next;
   for (int i = 0; i < scene_->count(); ++i) {
-    const rs::Mesh& m = scene_->at(i).world;
+    const std::shared_ptr<rs::Mesh>& base = scene_->at(i).base;
+    if (!base || next.count(base.get())) continue;
+    auto old = baseGpu_.find(base.get());
+    if (old != baseGpu_.end() && !old->second.owner.expired()) {
+      next[base.get()] = std::move(old->second);
+      continue;
+    }
+    const rs::Mesh& m = *base;
     std::vector<float> v;
     v.reserve(m.t.size() * 18);
     for (const rs::Tri& t : m.t) {
@@ -309,9 +320,28 @@ void Viewport::rebuild() {
         pushV(v, static_cast<float>(p->x), static_cast<float>(p->y), static_cast<float>(p->z), static_cast<float>(n.x),
               static_cast<float>(n.y), static_cast<float>(n.z));
     }
-    models_.push_back(upload(v));
+    BaseGpu g;
+    g.owner = base;
+    g.gpu = upload(v);
+    next[base.get()] = std::move(g);
   }
+  baseGpu_ = std::move(next);
 }
+
+namespace {
+
+// p' = R * (S * p) + position, with R = Rz * Ry * Rx (see rs::Mesh::placed).
+QMatrix4x4 itemMatrix(const ModelItem& it) {
+  QMatrix4x4 m;
+  m.translate(static_cast<float>(it.pl.position.x), static_cast<float>(it.pl.position.y), static_cast<float>(it.pl.position.z));
+  m.rotate(static_cast<float>(it.pl.rotationDeg.z), 0, 0, 1);
+  m.rotate(static_cast<float>(it.pl.rotationDeg.y), 0, 1, 0);
+  m.rotate(static_cast<float>(it.pl.rotationDeg.x), 1, 0, 0);
+  m.scale(static_cast<float>(it.pl.scale.x), static_cast<float>(it.pl.scale.y), static_cast<float>(it.pl.scale.z));
+  return m;
+}
+
+}  // namespace
 
 QVector3D Viewport::eyePos() const {
   const float cy = std::cos(pitch_ * kDeg), sy = std::sin(pitch_ * kDeg);
@@ -362,8 +392,12 @@ void Viewport::paintGL() {
   vao_.bind();
   const QMatrix4x4 mvp = projMatrix() * viewMatrix();
   prog_.setUniformValue("mvp", mvp);
-  prog_.setUniformValue("model", QMatrix4x4());
   prog_.setUniformValue("lightDir", QVector3D(-0.4f, -0.6f, 0.8f));
+  auto setModel = [this](const QMatrix4x4& m) {
+    prog_.setUniformValue("model", m);
+    prog_.setUniformValue("nmat", m.normalMatrix());
+  };
+  setModel(QMatrix4x4());
 
   draw(platform_, GL_TRIANGLES, QVector4D(0.205f, 0.205f, 0.215f, 1.f), true);
   draw(grid_, GL_LINES, QVector4D(0.31f, 0.31f, 0.325f, 1.f), true);
@@ -375,20 +409,22 @@ void Viewport::paintGL() {
   if (nearTop) draw(volume_, GL_LINES, QVector4D(0.30f, 0.35f, 0.43f, 0.45f), true);
 
   if (xray_) glDepthMask(GL_FALSE);
-  for (size_t i = 0; i < models_.size() && static_cast<int>(i) < scene_->count(); ++i) {
-    const ModelItem& it = scene_->at(static_cast<int>(i));
+  for (int i = 0; i < scene_->count(); ++i) {
+    const ModelItem& it = scene_->at(i);
     if (!it.visible) continue;
+    const auto gpu = baseGpu_.find(it.base.get());
+    if (gpu == baseGpu_.end()) continue;
     const bool outside = it.box.mn.x < -printer_.sizeX / 2 || it.box.mx.x > printer_.sizeX / 2 ||
                          it.box.mn.y < -printer_.sizeY / 2 || it.box.mx.y > printer_.sizeY / 2 ||
                          it.box.mx.z > printer_.sizeZ;
     QVector4D col = it.selected ? QVector4D(0.05f, 0.48f, 0.82f, 1.f) : QVector4D(0.74f, 0.76f, 0.79f, 1.f);
     if (outside) col = QVector4D(0.90f, 0.35f, 0.35f, 1.f);
     if (xray_) col.setW(0.35f);
-    prog_.setUniformValue("model", drag_.active && drag_.moved && it.selected ? preview_ : QMatrix4x4());
-    draw(models_[i], GL_TRIANGLES, col, false);
+    setModel(previewOn() && it.selected ? preview_ * itemMatrix(it) : itemMatrix(it));
+    draw(gpu->second.gpu, GL_TRIANGLES, col, false);
   }
   if (xray_) glDepthMask(GL_TRUE);
-  prog_.setUniformValue("model", QMatrix4x4());
+  setModel(QMatrix4x4());
 
   drawGizmo();
   vao_.release();
@@ -408,7 +444,9 @@ Viewport::Ray Viewport::rayAt(const QPoint& p) const {
   return {a, (b - a).normalized()};
 }
 
-int Viewport::pick(const QPoint& p) const {
+int Viewport::pick(const QPoint& p) const { return pickHit(p, nullptr); }
+
+int Viewport::pickHit(const QPoint& p, QVector3D* hit) const {
   const Ray r = rayAt(p);
   int best = -1;
   double bestT = 1e300;
@@ -435,6 +473,7 @@ int Viewport::pick(const QPoint& p) const {
       }
     }
   }
+  if (best >= 0 && hit) *hit = r.origin + r.dir * static_cast<float>(bestT);
   return best;
 }
 
@@ -447,12 +486,16 @@ bool Viewport::gizmoAnchor(QVector3D& a) const {
   const rs::Vec3 c = b.center();
   a = V3(static_cast<float>(c.x), static_cast<float>(c.y), static_cast<float>(c.z));
   if (drag_.active && drag_.tool == Tool::Move) a += drag_.delta;
+  if (mdrag_.active) a += mdrag_.delta;  // the gizmo follows a dragged model
   return true;
 }
 
+// The gizmo keeps a constant size on screen, whatever the zoom or the size of the model.
 float Viewport::gizmoLen(const QVector3D& anchor) const {
+  constexpr float kGizmoPixels = 64.f;
   const float d = ortho_ ? dist_ : (eyePos() - anchor).length();
-  return std::max(4.f, d * 0.085f);
+  const float worldPerPixel = 2.f * d * std::tan(kFov * 0.5f * kDeg) / static_cast<float>(std::max(1, height()));
+  return std::max(0.5f, kGizmoPixels * worldPerPixel);
 }
 
 QPointF Viewport::project(const QMatrix4x4& vp, const QVector3D& w) const {
@@ -701,10 +744,80 @@ void Viewport::mousePressEvent(QMouseEvent* e) {
   setFocus();
   lastPos_ = pressPos_ = e->pos();
   moved_ = false;
-  if (e->button() == Qt::LeftButton) {
-    const int h = hitTest(e->pos());
-    if (h >= 0) beginDrag(h, e->pos());
+  if (e->button() != Qt::LeftButton) return;
+  const int h = hitTest(e->pos());
+  if (h >= 0) {
+    beginDrag(h, e->pos());
+    return;
   }
+  QVector3D hit;
+  const int i = pickHit(e->pos(), &hit);
+  const bool additive = e->modifiers() & (Qt::ControlModifier | Qt::ShiftModifier);
+  if (i >= 0) {
+    // Pressing a model selects it at once, and holding the button drags the selected models over the platform.
+    if (additive) scene_->toggleSelect(i);
+    else if (!scene_->at(i).selected) scene_->select(i);
+    emit picked(i);
+    if (scene_->at(i).selected) {
+      mdrag_ = ModelDrag();
+      mdrag_.pending = true;
+      mdrag_.hit0 = hit;
+      mdrag_.planeZ = hit.z();
+    }
+    return;
+  }
+  banding_ = true;  // empty space: selection rectangle; a plain click clears the selection on release
+}
+
+void Viewport::updateModelDrag(const QPoint& pos, Qt::KeyboardModifiers mods) {
+  const Ray r = rayAt(pos);
+  V3 hit;
+  if (!planeHit(r.origin, r.dir, V3(0, 0, static_cast<float>(mdrag_.planeZ)), V3(0, 0, 1), hit)) return;
+  V3 delta = hit - mdrag_.hit0;
+  delta.setZ(0);
+  if (mods & Qt::ControlModifier) delta = V3(std::round(delta.x()), std::round(delta.y()), 0);
+  mdrag_.active = true;
+  mdrag_.delta = delta;
+  preview_ = QMatrix4x4();
+  preview_.translate(delta);
+  emit gizmoInfo(QString::fromUtf8("Перемещение   X %1   Y %2 мм   (Ctrl — шаг 1 мм)")
+                     .arg(signedMm(delta.x()), signedMm(delta.y())));
+  update();
+}
+
+void Viewport::endModelDrag(bool commit) {
+  const ModelDrag d = mdrag_;
+  mdrag_ = ModelDrag();
+  preview_ = QMatrix4x4();
+  emit gizmoInfo(QString());
+  if (commit && d.active && (d.delta.x() != 0 || d.delta.y() != 0))
+    scene_->translateSelected({d.delta.x(), d.delta.y(), 0});
+  update();
+}
+
+void Viewport::finishBand(Qt::KeyboardModifiers mods) {
+  const QRect rect = QRect(pressPos_, lastPos_).normalized();
+  const QMatrix4x4 vp = projMatrix() * viewMatrix();
+  std::vector<int> rows;
+  if (mods & (Qt::ControlModifier | Qt::ShiftModifier)) rows = scene_->selection();
+  for (int i = 0; i < scene_->count(); ++i) {
+    const ModelItem& it = scene_->at(i);
+    if (!it.visible || !it.box.valid()) continue;
+    // screen-space bounds of the model's box (QRectF::united ignores empty rectangles, so min / max by hand)
+    double x0 = 1e18, y0 = 1e18, x1 = -1e18, y1 = -1e18;
+    for (int c = 0; c < 8; ++c) {
+      const QPointF p = project(vp, V3(static_cast<float>(c & 1 ? it.box.mx.x : it.box.mn.x),
+                                       static_cast<float>(c & 2 ? it.box.mx.y : it.box.mn.y),
+                                       static_cast<float>(c & 4 ? it.box.mx.z : it.box.mn.z)));
+      x0 = std::min(x0, p.x());
+      y0 = std::min(y0, p.y());
+      x1 = std::max(x1, p.x());
+      y1 = std::max(y1, p.y());
+    }
+    const bool hit = x0 <= rect.right() && x1 >= rect.left() && y0 <= rect.bottom() && y1 >= rect.top();
+    if (hit && std::find(rows.begin(), rows.end(), i) == rows.end()) rows.push_back(i);
+  }
+  scene_->setSelection(rows);
 }
 
 void Viewport::mouseMoveEvent(QMouseEvent* e) {
@@ -713,6 +826,16 @@ void Viewport::mouseMoveEvent(QMouseEvent* e) {
   if ((e->pos() - pressPos_).manhattanLength() > 4) moved_ = true;
   if (drag_.active && (e->buttons() & Qt::LeftButton)) {
     if ((e->pos() - pressPos_).manhattanLength() > 2) updateDrag(e->pos(), e->modifiers());
+    return;
+  }
+  if ((e->buttons() & Qt::LeftButton) && mdrag_.pending) {
+    if (moved_) updateModelDrag(e->pos(), e->modifiers());
+    return;
+  }
+  if ((e->buttons() & Qt::LeftButton) && banding_ && moved_) {
+    if (!band_) band_ = new QRubberBand(QRubberBand::Rectangle, this);
+    band_->setGeometry(QRect(pressPos_, e->pos()).normalized());
+    band_->show();
     return;
   }
   if (e->buttons() & Qt::RightButton) {
@@ -737,15 +860,26 @@ void Viewport::mouseMoveEvent(QMouseEvent* e) {
 }
 
 void Viewport::mouseReleaseEvent(QMouseEvent* e) {
-  if (e->button() == Qt::LeftButton && drag_.active) {
+  if (e->button() != Qt::LeftButton) return;
+  if (drag_.active) {
     endDrag(true);
     return;
   }
-  if (e->button() == Qt::LeftButton && !moved_) {
-    const int i = pick(e->pos());
-    if (e->modifiers() & (Qt::ControlModifier | Qt::ShiftModifier)) scene_->toggleSelect(i);
-    else scene_->select(i);
-    emit picked(i);
+  if (mdrag_.pending || mdrag_.active) {
+    const bool commit = mdrag_.active;
+    mdrag_.pending = false;
+    endModelDrag(commit);
+    return;
+  }
+  if (banding_) {
+    banding_ = false;
+    if (band_) band_->hide();
+    if (moved_) {
+      finishBand(e->modifiers());
+    } else if (!(e->modifiers() & (Qt::ControlModifier | Qt::ShiftModifier))) {
+      scene_->select(-1);
+      emit picked(-1);
+    }
   }
 }
 
@@ -758,6 +892,11 @@ void Viewport::wheelEvent(QWheelEvent* e) {
 void Viewport::keyPressEvent(QKeyEvent* e) {
   if (e->key() == Qt::Key_Escape && drag_.active) {
     endDrag(false);
+    return;
+  }
+  if (e->key() == Qt::Key_Escape && (mdrag_.pending || mdrag_.active)) {
+    mdrag_.pending = false;
+    endModelDrag(false);
     return;
   }
   QOpenGLWidget::keyPressEvent(e);
