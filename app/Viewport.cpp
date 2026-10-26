@@ -2,6 +2,10 @@
 
 #include <QKeyEvent>
 #include <QMouseEvent>
+#include <QPainter>
+#include <QPainterPath>
+#include <QPolygonF>
+#include <QTransform>
 #include <QWheelEvent>
 #include <algorithm>
 #include <cmath>
@@ -160,12 +164,37 @@ QString signedMm(double v) {
   return sign + QString::number(std::fabs(v), 'f', 1);
 }
 
+// The strip of the table in front of the platform that carries the "Перед" label, and the length of the origin axes.
+float frameLip(const rs::PrinterProfile& p) { return std::clamp(static_cast<float>(p.sizeY) * 0.09f, 8.f, 16.f); }
+float originLen(const rs::PrinterProfile& p) {
+  return std::clamp(static_cast<float>(std::min(p.sizeX, p.sizeY)) * 0.12f, 15.f, 40.f);
+}
+
+// Transparent layer over the 3D view: the text is painted with QPainter on top of the finished picture.
+class LabelLayer : public QWidget {
+ public:
+  explicit LabelLayer(Viewport* v) : QWidget(v), view_(v) {
+    setAttribute(Qt::WA_TransparentForMouseEvents);
+    setAttribute(Qt::WA_NoSystemBackground);
+  }
+
+ protected:
+  void paintEvent(QPaintEvent*) override {
+    QPainter p(this);
+    view_->paintLabels(p);
+  }
+
+ private:
+  Viewport* view_;
+};
+
 }  // namespace
 
 Viewport::Viewport(Scene* scene, QWidget* parent) : QOpenGLWidget(parent), scene_(scene) {
   setMinimumSize(320, 240);
   setFocusPolicy(Qt::StrongFocus);
   setMouseTracking(true);
+  labels_ = new LabelLayer(this);
   connect(scene_, &Scene::changed, this, [this] {
     dirty_ = true;
     update();
@@ -182,6 +211,9 @@ Viewport::~Viewport() {
   platform_ = Gpu();
   grid_ = Gpu();
   border_ = Gpu();
+  for (Gpu& g : originAxis_) g = Gpu();
+  frame_ = Gpu();
+  frameBorder_ = Gpu();
   volume_ = Gpu();
   cap_ = Gpu();
   baseGpu_.clear();
@@ -252,7 +284,9 @@ void Viewport::initializeGL() {
   dirty_ = true;
 }
 
-void Viewport::resizeGL(int, int) {}
+void Viewport::resizeGL(int, int) {
+  if (labels_) labels_->setGeometry(rect());
+}
 
 Viewport::Gpu Viewport::upload(const std::vector<float>& data) {
   Gpu g;
@@ -300,6 +334,28 @@ void Viewport::rebuild() {
     }
   }
   border_ = upload(d);
+
+  for (int a = 0; a < 3; ++a) {
+    d.clear();
+    const float L = originLen(printer_);
+    const V3 o(-W / 2, -H / 2, 0.3f), e = axisVec(a);
+    addTube(d, o, o + e * (L * 0.82f), L * 0.028f, 8);
+    addCone(d, o + e * (L * 0.78f), o + e * L, L * 0.08f, 12);
+    originAxis_[a] = upload(d);
+  }
+
+  {
+    const float lip = frameLip(printer_);
+    d.clear();
+    pushV(d, -W / 2, -H / 2, 0.02f); pushV(d, W / 2, -H / 2, 0.02f); pushV(d, W / 2, -H / 2 - lip, 0.02f);
+    pushV(d, -W / 2, -H / 2, 0.02f); pushV(d, W / 2, -H / 2 - lip, 0.02f); pushV(d, -W / 2, -H / 2 - lip, 0.02f);
+    frame_ = upload(d);
+    d.clear();
+    pushV(d, -W / 2, -H / 2, 0.06f); pushV(d, -W / 2, -H / 2 - lip, 0.06f);
+    pushV(d, -W / 2, -H / 2 - lip, 0.06f); pushV(d, W / 2, -H / 2 - lip, 0.06f);
+    pushV(d, W / 2, -H / 2 - lip, 0.06f); pushV(d, W / 2, -H / 2, 0.06f);
+    frameBorder_ = upload(d);
+  }
 
   d.clear();
   const float xs[2] = {-W / 2, W / 2}, ys[2] = {-H / 2, H / 2};
@@ -447,6 +503,9 @@ void Viewport::paintGL() {
   draw(platform_, GL_TRIANGLES, QVector4D(0.205f, 0.205f, 0.215f, 1.f), true);
   draw(grid_, GL_LINES, QVector4D(0.31f, 0.31f, 0.325f, 1.f), true);
   draw(border_, GL_LINES, QVector4D(0.78f, 0.80f, 0.82f, 1.f), true);
+  draw(frame_, GL_TRIANGLES, QVector4D(0.27f, 0.27f, 0.285f, 1.f), true);
+  draw(frameBorder_, GL_LINES, QVector4D(0.62f, 0.64f, 0.67f, 1.f), true);
+  for (int a = 0; a < 3; ++a) draw(originAxis_[a], GL_TRIANGLES, axisColor(a, false), true);
   // The full-height build volume is only shown when a model reaches near the height limit.
   bool nearTop = false;
   for (int i = 0; i < scene_->count(); ++i)
@@ -514,6 +573,63 @@ void Viewport::paintGL() {
   drawGizmo();
   vao_.release();
   prog_.release();
+  if (labels_) labels_->update();
+}
+
+void Viewport::paintLabels(QPainter& p) const {
+  p.setRenderHint(QPainter::Antialiasing);
+  p.setRenderHint(QPainter::TextAntialiasing);
+  const QMatrix4x4 vp = projMatrix() * viewMatrix();
+
+  // "Перед" lies on the front strip of the table, so it is seen in perspective like the table itself and is
+  // hidden when the table is looked at from below.
+  QFont font("Segoe UI");
+  font.setPixelSize(100);
+  font.setWeight(QFont::DemiBold);
+  QPainterPath path;
+  path.addText(0, 0, font, QString::fromUtf8("Перед"));
+  const QRectF br = path.boundingRect();
+  const double lip = frameLip(printer_);
+  const double s = lip * 0.5 / br.height();
+  const double x0 = -br.width() * s / 2, yTop = -printer_.sizeY / 2 - lip * 0.25;
+  auto onFloor = [&](double px, double py) {
+    return project(vp, V3(static_cast<float>(x0 + (px - br.left()) * s), static_cast<float>(yTop - (py - br.top()) * s), 0.f));
+  };
+  QPolygonF from, to;
+  from << br.topLeft() << br.topRight() << br.bottomRight() << br.bottomLeft();
+  to << onFloor(br.left(), br.top()) << onFloor(br.right(), br.top()) << onFloor(br.right(), br.bottom())
+     << onFloor(br.left(), br.bottom());
+  double area = 0;
+  bool seen = true;
+  for (int i = 0; i < 4; ++i) {
+    const QPointF &a = to[i], &b = to[(i + 1) % 4];
+    area += a.x() * b.y() - b.x() * a.y();
+    seen = seen && std::fabs(a.x()) < 1e5 && std::fabs(a.y()) < 1e5;
+  }
+  QTransform t;
+  if (seen && area > 0 && QTransform::quadToQuad(from, to, t)) {
+    p.setTransform(t);
+    p.setPen(Qt::NoPen);
+    p.setBrush(QColor(150, 156, 164));
+    p.drawPath(path);
+    p.resetTransform();
+  }
+
+  // the letters of the origin axes, beyond the arrow tips
+  QFont small("Segoe UI");
+  small.setPixelSize(11);
+  small.setBold(true);
+  p.setFont(small);
+  static const char* names[3] = {"X", "Y", "Z"};
+  for (int a = 0; a < 3; ++a) {
+    const QPointF pt =
+        project(vp, V3(-static_cast<float>(printer_.sizeX) / 2, -static_cast<float>(printer_.sizeY) / 2, 0.3f) +
+                        axisVec(a) * (originLen(printer_) * 1.2f));
+    if (std::fabs(pt.x()) > 1e5) continue;
+    const QVector4D c = axisColor(a, false);
+    p.setPen(QColor::fromRgbF(c.x(), c.y(), c.z()));
+    p.drawText(QRectF(pt.x() - 10, pt.y() - 8, 20, 16), Qt::AlignCenter, QString::fromLatin1(names[a]));
+  }
 }
 
 QVector3D unprojPoint(const QMatrix4x4& inv, float x, float y, float z) {

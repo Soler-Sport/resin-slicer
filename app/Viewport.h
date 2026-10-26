@@ -14,6 +14,8 @@
 
 #include "Scene.h"
 
+class QPainter;
+
 class Viewport : public QOpenGLWidget, protected QOpenGLFunctions {
   Q_OBJECT
  public:
@@ -42,6 +44,9 @@ class Viewport : public QOpenGLWidget, protected QOpenGLFunctions {
   void setClipHeight(double zMm);
   float yawDeg() const { return yaw_; }
   float pitchDeg() const { return pitch_; }
+  // Text of the 3D scene, drawn by the layer over the view: "Перед" on the front strip of the table and the
+  // letters of the origin axes.
+  void paintLabels(QPainter& p) const;
 
  signals:
   void cameraChanged(float yawDeg, float pitchDeg);
@@ -129,6 +134,9 @@ class Viewport : public QOpenGLWidget, protected QOpenGLFunctions {
 
   QOpenGLShaderProgram prog_;
   QOpenGLVertexArrayObject vao_;
+  Gpu originAxis_[3];  // X, Y and Z arrows in the front left corner of the platform
+  Gpu frame_, frameBorder_;  // the front strip of the table that carries the "Перед" label
+  QWidget* labels_ = nullptr;  // transparent layer over the view that draws the text
   Gpu platform_, grid_, border_, volume_, cap_;  // cap_: a big flat quad that fills the section at the layer slider
   struct BaseGpu {
     std::weak_ptr<rs::Mesh> owner;  // detects a freed mesh whose address was reused
