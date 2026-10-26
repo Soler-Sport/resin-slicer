@@ -54,6 +54,11 @@ QToolButton* iconButton(Ico ic, const QString& tip) {
   return b;
 }
 
+// "▾  ELEGOO  ·  3": the arrow shows whether the manufacturer's printers are listed (▾) or folded away (▸).
+QString headingText(const QString& vendor, int count, bool folded) {
+  return QString("%1  %2   ·   %3").arg(folded ? QString::fromUtf8("▸") : QString::fromUtf8("▾"), vendor.toUpper()).arg(count);
+}
+
 QWidget* scrollable(QWidget* inner) {
   auto* sa = new QScrollArea;
   sa->setWidgetResizable(true);
@@ -140,6 +145,16 @@ AddPrinterDialog::AddPrinterDialog(AppState& state, QWidget* parent) : QDialog(p
     if (cur && cur->data(Qt::UserRole).toString() != "+custom") tree_->clearSelection();
     updateNext();
   });
+  connect(tree_, &QTreeWidget::itemClicked, this, [this](QTreeWidgetItem* it) {
+    const QVariant v = it->data(0, Qt::UserRole + 1);
+    if (!v.isValid()) return;  // not a heading
+    const QString vendor = v.toString();
+    const bool fold = !collapsed_.contains(vendor);
+    if (fold) collapsed_.insert(vendor);
+    else collapsed_.remove(vendor);
+    it->setExpanded(!fold);
+    it->setText(0, headingText(vendor, it->childCount(), fold));
+  });
   connect(tree_, &QTreeWidget::itemDoubleClicked, this, [this](QTreeWidgetItem* it) {
     if (it->data(0, Qt::UserRole).isValid()) next_->click();
   });
@@ -210,25 +225,23 @@ void AddPrinterDialog::refreshTree() {
   QFont bold = tree_->font();
   bold.setBold(true);
   for (auto& [vendor, list] : byVendor) {
-    auto* top = new QTreeWidgetItem(tree_, QStringList(vendor.toUpper()));
+    const bool folded = collapsed_.contains(vendor) && filter.isEmpty();
+    auto* top = new QTreeWidgetItem(tree_, QStringList(headingText(vendor, static_cast<int>(list.size()), folded)));
     top->setFont(0, bold);
     top->setForeground(0, QColor("#8fb8e8"));
-    top->setFlags(Qt::ItemIsEnabled);  // a heading, not a choice
+    top->setData(0, Qt::UserRole + 1, vendor);  // marks a heading; a click folds or unfolds its list
+    top->setFlags(Qt::ItemIsEnabled);           // a heading, not a choice
     std::sort(list.begin(), list.end(), [](const rs::CatalogEntry* a, const rs::CatalogEntry* b) { return a->printer.name < b->printer.name; });
     for (const rs::CatalogEntry* e : list) {
       const QString id = QString::fromStdString(e->printer.id);
-      auto* child = new QTreeWidgetItem(top, QStringList(QString("%1   —   %2 × %3 px · %4 · %5 × %6 × %7 мм%8")
-                                                             .arg(QString::fromStdString(e->printer.name))
-                                                             .arg(e->printer.xres)
-                                                             .arg(e->printer.yres)
-                                                             .arg(e->printer.format == rs::FileFormat::Ctb5 ? "CTB" : "Goo")
-                                                             .arg(e->printer.sizeX, 0, 'f', 1)
-                                                             .arg(e->printer.sizeY, 0, 'f', 1)
-                                                             .arg(e->printer.sizeZ, 0, 'f', 0)
-                                                             .arg(state_.myPrinters.contains(id) ? u8("   ✔ добавлен") : QString())));
+      auto* child = new QTreeWidgetItem(top, QStringList(QString::fromStdString(e->printer.name)));
       child->setData(0, Qt::UserRole, id);
+      if (state_.myPrinters.contains(id)) {  // already in the list: dimmer
+        child->setForeground(0, QColor("#8a8f98"));
+        child->setToolTip(0, u8("Уже в вашем списке"));
+      }
     }
-    top->setExpanded(true);
+    top->setExpanded(!folded);
   }
 }
 

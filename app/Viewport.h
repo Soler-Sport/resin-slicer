@@ -88,6 +88,7 @@ class Viewport : public QOpenGLWidget, protected QOpenGLFunctions {
   void rebuild();
   Gpu upload(const std::vector<float>& data);
   void draw(const Gpu& g, GLenum mode, const QVector4D& color, bool flat);
+  QMatrix4x4 drawMatrix(const ModelItem& it) const;  // the placement to draw a model with, including a running drag
   QMatrix4x4 viewMatrix() const;
   QMatrix4x4 projMatrix() const;
   QVector3D eyePos() const;
@@ -128,7 +129,7 @@ class Viewport : public QOpenGLWidget, protected QOpenGLFunctions {
 
   QOpenGLShaderProgram prog_;
   QOpenGLVertexArrayObject vao_;
-  Gpu platform_, grid_, border_, volume_;
+  Gpu platform_, grid_, border_, volume_, cap_;  // cap_: a big flat quad that fills the section at the layer slider
   struct BaseGpu {
     std::weak_ptr<rs::Mesh> owner;  // detects a freed mesh whose address was reused
     Gpu gpu;

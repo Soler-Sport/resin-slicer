@@ -70,10 +70,11 @@ class MainWindow : public QMainWindow {
   void dragEnterEvent(QDragEnterEvent* e) override;
   void dropEvent(QDropEvent* e) override;
   bool eventFilter(QObject* o, QEvent* e) override;
-  void changeEvent(QEvent* e) override;
+  void resizeEvent(QResizeEvent* e) override;
+  void moveEvent(QMoveEvent* e) override;
 #ifdef _WIN32
   // The window is frameless: the system still gets told where the caption and the resize borders are,
-  // which keeps snapping, double-click to maximise and edge resizing working.
+  // which keeps edge resizing and dragging by the top bar working.
   bool nativeEvent(const QByteArray& type, void* message, qintptr* result) override;
   void showEvent(QShowEvent* e) override;
 
@@ -85,6 +86,17 @@ class MainWindow : public QMainWindow {
   bool styled_ = false;
  protected:
 #endif
+
+ public:
+  // "Maximise" of a frameless window: the window is stretched over the usable area of its monitor (taskbar
+  // excluded) and put back to its earlier rectangle; the system's own maximised state is never used.
+  void toggleMaximize();
+
+ private:
+  void updateMaxButton();
+  bool filled_ = false;
+  QRect restore_;
+ protected:
 
  private slots:
   void openFiles();
@@ -187,6 +199,7 @@ class MainWindow : public QMainWindow {
   QFrame* floatPanel_ = nullptr;
   QLabel* floatTitle_ = nullptr;
   QWidget* viewTools_ = nullptr;
+  bool overlayPending_ = false;
   QWidget* layerPanel_ = nullptr;  // vertical layer slider on the right edge of the 3D view
   QSlider* layerSlider_ = nullptr;
   QLabel *layerNum_ = nullptr, *layerMm_ = nullptr;

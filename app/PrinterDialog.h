@@ -21,6 +21,8 @@
 // "Add printer": on the left the printers already added (click one to switch to it), on the right the supported
 // printers read from the catalog files, grouped by manufacturer, with a search field. "Next" adds the picked
 // printer to the user's list and makes it the active one; the "+" card makes a custom printer from a picked one.
+#include <QSet>
+
 class AddPrinterDialog : public QDialog {
   Q_OBJECT
  public:
@@ -39,6 +41,7 @@ class AddPrinterDialog : public QDialog {
   QListWidget* cards_;
   QTreeWidget* tree_;
   QPushButton* next_;
+  QSet<QString> collapsed_;  // manufacturers whose list is folded
   std::string chosen_;
   bool created_ = false;
 };

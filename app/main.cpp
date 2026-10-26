@@ -3,8 +3,10 @@
 //   resin_slicer --screenshot out.png [--page slice] [--slice out.goo] [model ...]   (used for smoke tests)
 #include <QApplication>
 #include <QCommandLineParser>
+#include <QDir>
 #include <QFile>
 #include <QImage>
+#include <QStandardPaths>
 #include <QMouseEvent>
 #include <QSettings>
 #include <QSurfaceFormat>
@@ -24,13 +26,26 @@ int main(int argc, char** argv) {
   fmt.setVersion(3, 3);
   fmt.setProfile(QSurfaceFormat::CoreProfile);
   fmt.setDepthBufferSize(24);
+  fmt.setStencilBufferSize(8);  // the layer slider fills the section through the stencil buffer
   fmt.setSamples(4);
   QSurfaceFormat::setDefaultFormat(fmt);
 
   QApplication app(argc, argv);
   app.setApplicationName("Resin Slicer");
   app.setApplicationVersion(RS_VERSION);
-  app.setStyleSheet(kStyleSheet);
+  {
+    // A style sheet can only show an image from a file: the tick of the checked boxes is written to the cache folder.
+    const QString dir = QStandardPaths::writableLocation(QStandardPaths::CacheLocation);
+    QDir().mkpath(dir);
+    const QString tick = dir + "/check.svg";
+    QFile f(tick);
+    if (f.open(QIODevice::WriteOnly | QIODevice::Truncate))
+      f.write("<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='white' stroke-width='3.4' "
+              "stroke-linecap='round' stroke-linejoin='round'><polyline points='5 12.5 10 17.5 19 7'/></svg>");
+    f.close();
+    const QString url = QString("url(\"%1\")").arg(QDir::fromNativeSeparators(tick));
+    app.setStyleSheet(QString(kStyleSheet) + "QCheckBox::indicator:checked, QListView::indicator:checked { image: " + url + "; }");
+  }
 
   QCommandLineParser parser;
   parser.addPositionalArgument("models", "Models to open", "[model...]");
@@ -127,7 +142,10 @@ int main(int argc, char** argv) {
     return 0;
   }
 #endif
-  if (parser.isSet(page) && parser.value(page) == "slice") w.showSlicePage();
+  if (parser.isSet(page)) {
+    const QString pg = parser.value(page);
+    if (pg == "slice") w.showSlicePage();
+  }
 
   if (parser.isSet(sliceOut)) {
     w.showSlicePage();

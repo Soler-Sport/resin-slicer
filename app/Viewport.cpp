@@ -183,6 +183,7 @@ Viewport::~Viewport() {
   grid_ = Gpu();
   border_ = Gpu();
   volume_ = Gpu();
+  cap_ = Gpu();
   baseGpu_.clear();
   doneCurrent();
 }
@@ -274,6 +275,14 @@ void Viewport::rebuild() {
   platform_ = upload(d);
 
   d.clear();
+  {
+    const float R = 4000.f;
+    pushV(d, -R, -R, 0); pushV(d, R, -R, 0); pushV(d, R, R, 0);
+    pushV(d, -R, -R, 0); pushV(d, R, R, 0); pushV(d, -R, R, 0);
+  }
+  cap_ = upload(d);
+
+  d.clear();
   for (float x = -std::floor(W / 20) * 10; x <= W / 2 + 0.01f; x += 10) {
     pushV(d, x, -H / 2, 0.05f); pushV(d, x, H / 2, 0.05f);
   }
@@ -340,17 +349,36 @@ void Viewport::rebuild() {
 namespace {
 
 // p' = R * (S * p) + position, with R = Rz * Ry * Rx (see rs::Mesh::placed).
-QMatrix4x4 itemMatrix(const ModelItem& it) {
+QMatrix4x4 placementMatrix(const rs::Placement& pl) {
   QMatrix4x4 m;
-  m.translate(static_cast<float>(it.pl.position.x), static_cast<float>(it.pl.position.y), static_cast<float>(it.pl.position.z));
-  m.rotate(static_cast<float>(it.pl.rotationDeg.z), 0, 0, 1);
-  m.rotate(static_cast<float>(it.pl.rotationDeg.y), 0, 1, 0);
-  m.rotate(static_cast<float>(it.pl.rotationDeg.x), 1, 0, 0);
-  m.scale(static_cast<float>(it.pl.scale.x), static_cast<float>(it.pl.scale.y), static_cast<float>(it.pl.scale.z));
+  m.translate(static_cast<float>(pl.position.x), static_cast<float>(pl.position.y), static_cast<float>(pl.position.z));
+  m.rotate(static_cast<float>(pl.rotationDeg.z), 0, 0, 1);
+  m.rotate(static_cast<float>(pl.rotationDeg.y), 0, 1, 0);
+  m.rotate(static_cast<float>(pl.rotationDeg.x), 1, 0, 0);
+  m.scale(static_cast<float>(pl.scale.x), static_cast<float>(pl.scale.y), static_cast<float>(pl.scale.z));
   return m;
 }
 
+QMatrix4x4 itemMatrix(const ModelItem& it) { return placementMatrix(it.pl); }
+
 }  // namespace
+
+// What a selected model looks like while a gizmo drag is running. A scale is shown exactly as it will be applied
+// (along the model's own axes, the position following the pivot); stretching the finished picture along the world
+// axes would shear a model that is turned.
+QMatrix4x4 Viewport::drawMatrix(const ModelItem& it) const {
+  if (!previewOn() || !it.selected) return itemMatrix(it);
+  if (drag_.active && drag_.tool == Tool::Scale) {
+    rs::Placement pl = it.pl;
+    const QVector3D f = drag_.factors, p = drag_.pivot;
+    pl.scale = {pl.scale.x * f.x(), pl.scale.y * f.y(), pl.scale.z * f.z()};
+    pl.position.x = p.x() + f.x() * (pl.position.x - p.x());
+    pl.position.y = p.y() + f.y() * (pl.position.y - p.y());
+    pl.position.z = p.z() + f.z() * (pl.position.z - p.z());
+    return placementMatrix(pl);
+  }
+  return preview_ * itemMatrix(it);
+}
 
 void Viewport::setClipHeight(double zMm) {
   const float z = zMm < 0 ? 1e9f : static_cast<float>(zMm);
@@ -438,12 +466,50 @@ void Viewport::paintGL() {
     QVector4D col = it.selected ? QVector4D(0.05f, 0.48f, 0.82f, 1.f) : QVector4D(0.74f, 0.76f, 0.79f, 1.f);
     if (outside) col = QVector4D(0.90f, 0.35f, 0.35f, 1.f);
     if (xray_) col.setW(0.35f);
-    setModel(previewOn() && it.selected ? preview_ * itemMatrix(it) : itemMatrix(it));
+    setModel(drawMatrix(it));
     draw(gpu->second.gpu, GL_TRIANGLES, col, false);
   }
   if (xray_) glDepthMask(GL_TRUE);
   setModel(QMatrix4x4());
   prog_.setUniformValue("clipZ", 1e9f);
+
+  // Section: the models are open at the cut. Count, per pixel, the faces left behind the cut (back faces add,
+  // front faces subtract); a non-zero count means the ray runs inside the solid, so the cut plane is painted there.
+  if (!xray_ && clipZ_ < 1e8f && cap_.vbo) {
+    glClear(GL_STENCIL_BUFFER_BIT);
+    glEnable(GL_STENCIL_TEST);
+    glEnable(GL_CULL_FACE);
+    glDisable(GL_DEPTH_TEST);
+    glDepthMask(GL_FALSE);
+    glColorMask(GL_FALSE, GL_FALSE, GL_FALSE, GL_FALSE);
+    glStencilFunc(GL_ALWAYS, 0, 0xFF);
+    prog_.setUniformValue("clipZ", clipZ_);
+    for (int pass = 0; pass < 2; ++pass) {
+      glCullFace(pass == 0 ? GL_FRONT : GL_BACK);
+      glStencilOp(GL_KEEP, GL_KEEP, pass == 0 ? GL_INCR_WRAP : GL_DECR_WRAP);
+      for (int i = 0; i < scene_->count(); ++i) {
+        const ModelItem& it = scene_->at(i);
+        if (!it.visible) continue;
+        const auto gpu = baseGpu_.find(it.base.get());
+        if (gpu == baseGpu_.end()) continue;
+        setModel(drawMatrix(it));
+        draw(gpu->second.gpu, GL_TRIANGLES, QVector4D(1, 1, 1, 1), true);
+      }
+    }
+    glDisable(GL_CULL_FACE);
+    glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+    glDepthMask(GL_TRUE);
+    glEnable(GL_DEPTH_TEST);
+    glStencilFunc(GL_NOTEQUAL, 0, 0xFF);
+    glStencilOp(GL_KEEP, GL_KEEP, GL_KEEP);
+    prog_.setUniformValue("clipZ", 1e9f);
+    QMatrix4x4 plane;
+    plane.translate(0.f, 0.f, clipZ_ - 0.002f);
+    setModel(plane);
+    draw(cap_, GL_TRIANGLES, QVector4D(0.93f, 0.62f, 0.27f, 1.f), true);
+    glDisable(GL_STENCIL_TEST);
+    setModel(QMatrix4x4());
+  }
 
   drawGizmo();
   vao_.release();

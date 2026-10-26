@@ -8,6 +8,7 @@
 #include <QDir>
 #include <QDragEnterEvent>
 #include <QElapsedTimer>
+#include <QScreen>
 #include <QWindow>
 #ifdef _WIN32
 #define NOMINMAX
@@ -235,11 +236,9 @@ QWidget* MainWindow::buildTopBar() {
   modes_ = new QTabBar;
   modes_->setObjectName("modes");
   modes_->setDrawBase(false);
-  for (const char* t : {"Подготовка", "Опоры", "Починка", "Анализ", "Нарезка"}) modes_->addTab(u8(t));
-  for (int i : {1, 2, 3}) {
-    modes_->setTabEnabled(i, false);
-    modes_->setTabToolTip(i, u8("В планах: следующие версии"));
-  }
+  for (const char* t : {"Подготовка", "Опоры", "Нарезка"}) modes_->addTab(u8(t));
+  modes_->setTabEnabled(1, false);  // supports are not made yet
+  modes_->setTabToolTip(1, u8("В планах: следующие версии"));
   h->addWidget(modes_);
   h->addStretch(1);
   setProjectName({});
@@ -260,7 +259,7 @@ QWidget* MainWindow::buildTopBar() {
   auto* closeB = winBtn(Ico::Close, "Закрыть", "winClose");
   h->setContentsMargins(12, 0, 0, 0);
   connect(minB, &QToolButton::clicked, this, &QWidget::showMinimized);
-  connect(maxBtn_, &QToolButton::clicked, this, [this] { isMaximized() ? showNormal() : showMaximized(); });
+  connect(maxBtn_, &QToolButton::clicked, this, &MainWindow::toggleMaximize);
   connect(closeB, &QToolButton::clicked, this, &QWidget::close);
   bar->installEventFilter(this);
   return bar;
@@ -440,7 +439,7 @@ QWidget* MainWindow::buildRightPanel() {
   sr->setContentsMargins(12, 4, 12, 14);
   sr->addWidget(sliceBtn_);
   v->addLayout(sr);
-  connect(sliceBtn_, &QPushButton::clicked, this, [this] { modes_->setCurrentIndex(4); });
+  connect(sliceBtn_, &QPushButton::clicked, this, [this] { modes_->setCurrentIndex(2); });
   return panel;
 }
 
@@ -818,7 +817,7 @@ void MainWindow::buildUi() {
 
   // wiring
   connect(modes_, &QTabBar::currentChanged, this, [this](int i) {
-    if (i == 4) showSlicePage();
+    if (i == 2) showSlicePage();
     else if (i == 0) stack_->setCurrentIndex(0);
   });
   connect(stack_, &QStackedWidget::currentChanged, this, [this](int) { updatePrepareActions(); });
@@ -900,6 +899,8 @@ void MainWindow::layoutOverlays() {
   viewTools_->move(cube_->x() - viewTools_->width() - 10, 14);
   const int ly = cube_->y() + cube_->height() + 10;
   layerPanel_->setGeometry(W - layerPanel_->width() - 14, ly, layerPanel_->width(), std::max(80, H - ly - 14));
+  infoPanel_->layout()->invalidate();  // the longest value decides the width: re-measure before sizing
+  infoPanel_->layout()->activate();
   infoPanel_->adjustSize();
   infoPanel_->move(14, H - infoPanel_->height() - 12);
   hudBanner_->adjustSize();
@@ -916,12 +917,40 @@ void MainWindow::layoutEmptyHint() {
   emptyHint_->setVisible(scene_.count() == 0);
 }
 
-void MainWindow::changeEvent(QEvent* e) {
-  QMainWindow::changeEvent(e);
-  if (e->type() == QEvent::WindowStateChange && maxBtn_) {
-    const bool max = isMaximized();
-    maxBtn_->setIcon(makeIcon(max ? Ico::Restore : Ico::Maximize, 16));
-    maxBtn_->setToolTip(u8(max ? "Восстановить" : "Развернуть"));
+void MainWindow::updateMaxButton() {
+  if (!maxBtn_) return;
+  maxBtn_->setIcon(makeIcon(filled_ ? Ico::Restore : Ico::Maximize, 16));
+  maxBtn_->setToolTip(u8(filled_ ? "Восстановить" : "Развернуть"));
+}
+
+void MainWindow::toggleMaximize() {
+  if (isMaximized() || isFullScreen()) showNormal();
+  if (filled_) {
+    filled_ = false;
+    setGeometry(restore_);
+  } else {
+    restore_ = geometry();
+    setGeometry(screen()->availableGeometry());
+    filled_ = true;
+  }
+  updateMaxButton();
+}
+
+// Resizing or moving the window by hand ends the "maximised" state.
+void MainWindow::resizeEvent(QResizeEvent* e) {
+  QMainWindow::resizeEvent(e);
+  const QSize d = geometry().size() - screen()->availableGeometry().size();
+  if (filled_ && std::abs(d.width()) + std::abs(d.height()) > 2) {
+    filled_ = false;
+    updateMaxButton();
+  }
+}
+
+void MainWindow::moveEvent(QMoveEvent* e) {
+  QMainWindow::moveEvent(e);
+  if (filled_ && (geometry().topLeft() - screen()->availableGeometry().topLeft()).manhattanLength() > 2) {
+    filled_ = false;
+    updateMaxButton();
   }
 }
 
@@ -930,22 +959,18 @@ bool MainWindow::nativeEvent(const QByteArray& type, void* message, qintptr* res
   if (type != "windows_generic_MSG") return false;
   const MSG* msg = static_cast<const MSG*>(message);
   if (msg->message == WM_NCCALCSIZE && msg->wParam) {  // no non-client area: the whole window is ours
-    auto* p = reinterpret_cast<NCCALCSIZE_PARAMS*>(msg->lParam);
-    if (IsZoomed(msg->hwnd)) {  // a maximised window overhangs the screen by its sizing border
-      const UINT dpi = GetDpiForWindow(msg->hwnd);
-      const int pad = GetSystemMetricsForDpi(SM_CXPADDEDBORDER, dpi);
-      p->rgrc[0].left += GetSystemMetricsForDpi(SM_CXSIZEFRAME, dpi) + pad;
-      p->rgrc[0].right -= GetSystemMetricsForDpi(SM_CXSIZEFRAME, dpi) + pad;
-      p->rgrc[0].top += GetSystemMetricsForDpi(SM_CYSIZEFRAME, dpi) + pad;
-      p->rgrc[0].bottom -= GetSystemMetricsForDpi(SM_CYSIZEFRAME, dpi) + pad;
-    }
+    *result = 0;
+    return true;
+  }
+  if (msg->message == WM_NCLBUTTONDBLCLK && msg->wParam == HTCAPTION) {  // double click on the bar
+    toggleMaximize();
     *result = 0;
     return true;
   }
   if (msg->message != WM_NCHITTEST) return false;
   const qreal dpr = devicePixelRatioF();
   const QPoint p = mapFromGlobal(QPoint(qRound(GET_X_LPARAM(msg->lParam) / dpr), qRound(GET_Y_LPARAM(msg->lParam) / dpr)));
-  if (!isMaximized() && !isFullScreen()) {
+  if (!filled_) {
     const int b = 6;
     const bool l = p.x() < b, r = p.x() >= width() - b, t = p.y() < b, d = p.y() >= height() - b;
     const long hit = t && l ? HTTOPLEFT : t && r ? HTTOPRIGHT : d && l ? HTBOTTOMLEFT : d && r ? HTBOTTOMRIGHT
@@ -955,7 +980,7 @@ bool MainWindow::nativeEvent(const QByteArray& type, void* message, qintptr* res
       return true;
     }
   }
-  if (topBar_) {
+  if (topBar_ && !filled_) {
     const QPoint q = topBar_->mapFrom(this, p);
     if (topBar_->rect().contains(q)) {
       QWidget* w = topBar_->childAt(q);
@@ -974,7 +999,7 @@ void MainWindow::showEvent(QShowEvent* e) {
   if (styled_) return;
   styled_ = true;
   const HWND h = reinterpret_cast<HWND>(winId());
-  SetWindowLongPtrW(h, GWL_STYLE, GetWindowLongPtrW(h, GWL_STYLE) | WS_THICKFRAME | WS_MINIMIZEBOX | WS_MAXIMIZEBOX);
+  SetWindowLongPtrW(h, GWL_STYLE, (GetWindowLongPtrW(h, GWL_STYLE) | WS_THICKFRAME | WS_MINIMIZEBOX) & ~static_cast<LONG_PTR>(WS_MAXIMIZEBOX));
   SetWindowPos(h, nullptr, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
 }
 
@@ -992,28 +1017,37 @@ QString MainWindow::windowSelfCheck() {
   out << QString("hit: left edge=%1 (expect %2), bottom-right=%3 (%4), top edge=%5 (%6), top bar empty=%7 (%8), toolbar=%9")
              .arg(hit(L + 2, (T + B) / 2)).arg(HTLEFT).arg(hit(R - 2, B - 2)).arg(HTBOTTOMRIGHT).arg(hit((L + R) / 2, T + 2))
              .arg(HTTOP).arg(hit(L + 330, T + 18)).arg(HTCAPTION).arg(hit(L + 100, T + 80));
-  showMaximized();
+  toggleMaximize();
   QCoreApplication::processEvents();
   GetWindowRect(h, &wr);
   GetClientRect(h, &cr);
-  const QRect avail = screen()->availableGeometry();
-  const qreal dpr = devicePixelRatioF();
-  out << QString("maximised: client %1x%2, work area %3x%4 (dpr %5)").arg(cr.right).arg(cr.bottom)
-             .arg(qRound(avail.width() * dpr)).arg(qRound(avail.height() * dpr)).arg(dpr);
-  showNormal();
+  MONITORINFO mi{sizeof(mi)};
+  GetMonitorInfoW(MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST), &mi);
+  POINT tl{0, 0};
+  ClientToScreen(h, &tl);
+  out << QString("maximised: window (%1,%2)-(%3,%4), client at (%5,%6) size %7x%8, work area (%9,%10)-(%11,%12), dpi %13")
+             .arg(wr.left).arg(wr.top).arg(wr.right).arg(wr.bottom).arg(tl.x).arg(tl.y).arg(cr.right).arg(cr.bottom)
+             .arg(mi.rcWork.left).arg(mi.rcWork.top).arg(mi.rcWork.right).arg(mi.rcWork.bottom).arg(GetDpiForWindow(h));
+  const bool inside = wr.left >= mi.rcWork.left && wr.top >= mi.rcWork.top && wr.right <= mi.rcWork.right && wr.bottom <= mi.rcWork.bottom;
+  out << QString("window exactly on the work area: %1, never outside it: %2, button shows restore: %3")
+             .arg(wr.left == mi.rcWork.left && wr.top == mi.rcWork.top && wr.right == mi.rcWork.right && wr.bottom == mi.rcWork.bottom)
+             .arg(inside).arg(filled_);
+  toggleMaximize();
+  GetWindowRect(h, &wr);
+  out << QString("restored: %1x%2, back to the old size: %3").arg(wr.right - wr.left).arg(wr.bottom - wr.top).arg(!filled_);
   return out.join('\n');
 }
 #endif
 
 bool MainWindow::eventFilter(QObject* o, QEvent* e) {
-#ifndef _WIN32
-  if (o == topBar_ && e->type() == QEvent::MouseButtonPress && static_cast<QMouseEvent*>(e)->button() == Qt::LeftButton &&
-      !topBar_->childAt(static_cast<QMouseEvent*>(e)->position().toPoint())) {
-    if (windowHandle()) windowHandle()->startSystemMove();
+  if (o == topBar_ && e->type() == QEvent::MouseButtonDblClick && !topBar_->childAt(static_cast<QMouseEvent*>(e)->position().toPoint())) {
+    toggleMaximize();
     return true;
   }
-  if (o == topBar_ && e->type() == QEvent::MouseButtonDblClick && !topBar_->childAt(static_cast<QMouseEvent*>(e)->position().toPoint())) {
-    isMaximized() ? showNormal() : showMaximized();
+#ifndef _WIN32
+  if (o == topBar_ && e->type() == QEvent::MouseButtonPress && static_cast<QMouseEvent*>(e)->button() == Qt::LeftButton &&
+      !filled_ && !topBar_->childAt(static_cast<QMouseEvent*>(e)->position().toPoint())) {
+    if (windowHandle()) windowHandle()->startSystemMove();
     return true;
   }
 #endif
@@ -1093,7 +1127,7 @@ void MainWindow::buildCommands() {
   }, false);
   addCmd(mFile, gFile, "file.slice", u8("Нарезка"), "Ctrl+Shift+S",
          [this] {
-           if (stack_->currentIndex() == 0) modes_->setCurrentIndex(4);
+           if (stack_->currentWidget() != slicePage_) modes_->setCurrentIndex(2);
            else if (!slicePage_->running()) slicePage_->startSlice();
          },
          false);
@@ -1885,6 +1919,13 @@ void MainWindow::refreshStatus() {
   ovTime_->setText(layers ? u8("%1 ч %2 мин").arg(m / 60).arg(m % 60) : u8("0 ч 0 мин"));
   ovProject_->setText(projectName_.isEmpty() ? u8("без названия") : projectName_);
   layoutOverlays();
+  if (!overlayPending_) {  // once the labels have their final fonts and sizes: measure the panel again
+    overlayPending_ = true;
+    QTimer::singleShot(0, this, [this] {
+      overlayPending_ = false;
+      layoutOverlays();
+    });
+  }
 
   sbSel_->setText(u8("Выбрано моделей: %1").arg(scene_.selectedCount()));
   sbVerts_->setText(u8("Вершин: %1").arg(verts));
@@ -2067,7 +2108,7 @@ void MainWindow::showSlicePage() {
   stack_->setCurrentIndex(1);
   slicePage_->setFocusPolicy(Qt::StrongFocus);  // so Up / Down / PageUp / PageDown reach the layer slider
   slicePage_->setFocus();
-  if (modes_->currentIndex() != 4) modes_->setCurrentIndex(4);
+  if (modes_->currentIndex() != 2) modes_->setCurrentIndex(2);
 }
 
 void MainWindow::dragEnterEvent(QDragEnterEvent* e) {

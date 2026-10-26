@@ -97,6 +97,9 @@ QSlider::handle:vertical { background: #f3f5f8; border: 3px solid #1a8cff; width
 QCheckBox { spacing: 8px; }
 QCheckBox::indicator { width: 15px; height: 15px; border: 1px solid #4a4a4a; border-radius: 3px; background: #181818; }
 QCheckBox::indicator:checked { background: #1a8cff; border-color: #1a8cff; }
+QListView::indicator { width: 16px; height: 16px; border: 1px solid #55555b; border-radius: 3px; background: #181818; }
+QListView::indicator:checked { background: #1a8cff; border-color: #1a8cff; }
+QToolButton#iconBtn::menu-indicator, QToolButton#rowBtn::menu-indicator { image: none; }
 QGroupBox { border: 1px solid #333333; border-radius: 6px; margin-top: 6px; padding: 8px; }
 QSplitter::handle { background: #2a2a2a; width: 1px; }
 QStatusBar { background: #181818; border-top: 1px solid #2a2a2a; color: #8a8f98; }
