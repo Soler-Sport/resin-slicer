@@ -37,6 +37,9 @@ class Viewport : public QOpenGLWidget, protected QOpenGLFunctions {
   bool ortho() const { return ortho_; }
   // Axis scale handles scale all three axes together.
   void setUniformScale(bool on) { uniformScale_ = on; }
+  // Hides everything above this height (mm) so the inside of the models can be looked at layer by layer;
+  // a negative value shows the models whole.
+  void setClipHeight(double zMm);
   float yawDeg() const { return yaw_; }
   float pitchDeg() const { return pitch_; }
 
@@ -137,6 +140,7 @@ class Viewport : public QOpenGLWidget, protected QOpenGLFunctions {
   QPoint lastPos_, pressPos_;
   bool moved_ = false;
   bool xray_ = false, ortho_ = false, uniformScale_ = true;
+  float clipZ_ = 1e9f;
 
   Tool tool_ = Tool::None;
   int hover_ = -1;

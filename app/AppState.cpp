@@ -73,7 +73,8 @@ QJsonObject printToJson(const rs::PrintProfile& p) {
       {"bottomLiftHeight2", p.bottomLiftHeight2}, {"bottomLiftSpeed2", p.bottomLiftSpeed2},
       {"retractSpeed", p.retractSpeed}, {"retractSpeed2", p.retractSpeed2},
       {"bottomRetractSpeed", p.bottomRetractSpeed}, {"bottomRetractSpeed2", p.bottomRetractSpeed2},
-      {"pwm", p.pwm}, {"bottomPwm", p.bottomPwm}, {"antiAlias", p.antiAlias}};
+      {"pwm", p.pwm}, {"bottomPwm", p.bottomPwm}, {"antiAlias", p.antiAlias},
+      {"grayLevels", p.grayLevels}};
 }
 
 void printFromJson(const QJsonObject& o, rs::PrintProfile& p) {
@@ -109,6 +110,7 @@ void printFromJson(const QJsonObject& o, rs::PrintProfile& p) {
   p.pwm = static_cast<int>(num("pwm", p.pwm));
   p.bottomPwm = static_cast<int>(num("bottomPwm", p.bottomPwm));
   p.antiAlias = static_cast<int>(num("antiAlias", p.antiAlias));
+  p.grayLevels = static_cast<int>(num("grayLevels", p.grayLevels));
 }
 
 QJsonObject resinToJson(const rs::ResinProfile& r) {
@@ -133,7 +135,7 @@ QJsonObject entryToJson(const rs::CatalogEntry& e) {
                     {"transitionLayers", d.transitionLayers}, {"transitionExclusiveEnd", d.transitionExclusiveEnd},
                     {"exposure", d.exposure}, {"bottomExposure", d.bottomExposure},
                     {"lightOff", pair(d.lightOffDelay, d.bottomLightOffDelay)}, {"antiAlias", d.antiAlias},
-                    {"lift", pair(d.liftHeight, d.liftSpeed)}, {"lift2", pair(d.liftHeight2, d.liftSpeed2)},
+                    {"grayLevels", d.grayLevels}, {"lift", pair(d.liftHeight, d.liftSpeed)}, {"lift2", pair(d.liftHeight2, d.liftSpeed2)},
                     {"retractSpeed", pair(d.retractSpeed, d.retractSpeed2)},
                     {"waits", QJsonArray{d.waitAfterCure, d.waitAfterLift, d.waitBeforeCure}}, {"pwm", d.pwm}};
   QJsonObject ctb{{"preview", QJsonArray{p.ctb.previewWidth, p.ctb.previewHeight}},

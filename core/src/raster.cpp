@@ -138,6 +138,8 @@ void scanExact(const std::vector<Edge>& edges, const RasterSpec& s, RowSink& sin
     if (pendingEmpty) sink.emptyRows(pendingEmpty);
     pendingEmpty = 0;
   };
+  // N gray levels = N-1 steps above black; a format that has fewer levels than that keeps all of its own.
+  const int steps = s.grayLevels >= 2 && s.grayLevels - 1 < s.maxLevel ? s.grayLevels - 1 : 0;
 
   auto draw = [&](const Edge& e, int b0, int b1) {
     const double ya = std::max(e.y0, static_cast<double>(b0)), yb = std::min(e.y1, static_cast<double>(b1));
@@ -212,7 +214,8 @@ void scanExact(const std::vector<Edge>& edges, const RasterSpec& s, RowSink& sin
       for (int x = x0; x <= x1; ++x) {
         run += a[x];
         const double cov = std::min(std::fabs(run), 1.0);
-        const int lv = static_cast<int>(cov * s.maxLevel + 0.5);
+        int lv = static_cast<int>(cov * s.maxLevel + 0.5);
+        if (steps > 0) lv = (static_cast<int>(cov * steps + 0.5) * s.maxLevel + steps / 2) / steps;
         levels[static_cast<size_t>(x)] = static_cast<uint8_t>(lv);
         if (lv) {
           if (first < 0) first = x;

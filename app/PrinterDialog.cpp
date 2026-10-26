@@ -1,5 +1,7 @@
 #include "PrinterDialog.h"
 
+#include "GrayLevels.h"
+
 #include <QApplication>
 #include <QDialogButtonBox>
 #include <QDir>
@@ -66,38 +68,50 @@ QWidget* scrollable(QWidget* inner) {
 
 AddPrinterDialog::AddPrinterDialog(AppState& state, QWidget* parent) : QDialog(parent), state_(state) {
   setWindowTitle(u8("Добавить принтер"));
-  resize(980, 640);
+  resize(1240, 780);
+  setMinimumSize(900, 560);
   auto* root = new QVBoxLayout(this);
+  root->setContentsMargins(20, 18, 20, 18);
+  root->setSpacing(14);
   auto* body = new QHBoxLayout;
+  body->setSpacing(20);
   root->addLayout(body, 1);
 
   // left: the printers already added; the last card makes a custom printer
   auto* left = new QVBoxLayout;
-  auto* leftTitle = new QLabel(u8("Уже добавленные принтеры"));
-  leftTitle->setObjectName("section");
+  left->setSpacing(10);
+  auto* leftTitle = new QLabel(u8("Ваши принтеры"));
+  leftTitle->setObjectName("bigTitle");
   cards_ = new QListWidget;
+  cards_->setObjectName("bigList");
   cards_->setViewMode(QListView::IconMode);
-  cards_->setIconSize(QSize(64, 64));
-  cards_->setGridSize(QSize(140, 128));
+  cards_->setIconSize(QSize(72, 72));
+  cards_->setGridSize(QSize(200, 160));
   cards_->setResizeMode(QListView::Adjust);
   cards_->setMovement(QListView::Static);
   cards_->setWordWrap(true);
-  cards_->setSpacing(4);
-  cards_->setFixedWidth(320);
+  cards_->setSpacing(2);
+  cards_->setFixedWidth(460);
   left->addWidget(leftTitle);
   left->addWidget(cards_, 1);
   body->addLayout(left);
 
   // right: supported printers by manufacturer
   auto* right = new QVBoxLayout;
+  right->setSpacing(10);
+  auto* rightTitle = new QLabel(u8("Поддерживаемые принтеры"));
+  rightTitle->setObjectName("bigTitle");
   search_ = new QLineEdit;
-  search_->setPlaceholderText(u8("Поиск среди поддерживаемых принтеров"));
+  search_->setObjectName("bigSearch");
+  search_->setPlaceholderText(u8("Поиск"));
   search_->setClearButtonEnabled(true);
   tree_ = new QTreeWidget;
+  tree_->setObjectName("bigTree");
   tree_->setHeaderHidden(true);
-  tree_->setIndentation(20);
+  tree_->setRootIsDecorated(false);  // manufacturers are plain headings, always open
+  tree_->setIndentation(14);
   tree_->setUniformRowHeights(true);
-  tree_->setExpandsOnDoubleClick(true);
+  right->addWidget(rightTitle);
   right->addWidget(search_);
   right->addWidget(tree_, 1);
   body->addLayout(right, 1);
@@ -105,9 +119,9 @@ AddPrinterDialog::AddPrinterDialog(AppState& state, QWidget* parent) : QDialog(p
   auto* b = new QHBoxLayout;
   next_ = new QPushButton(u8("Далее"));
   next_->setObjectName("primary");
-  next_->setMinimumWidth(120);
+  next_->setMinimumSize(150, 42);
   auto* cancel = new QPushButton(u8("Отмена"));
-  cancel->setMinimumWidth(120);
+  cancel->setMinimumSize(150, 42);
   b->addStretch();
   b->addWidget(next_);
   b->addWidget(cancel);
@@ -159,16 +173,16 @@ void AddPrinterDialog::buildCards() {
   for (const QString& id : state_.myPrinters) {
     const rs::CatalogEntry* e = state_.catalog.find(id.toStdString());
     if (!e) continue;
-    auto* it = new QListWidgetItem(makeIcon(Ico::Printer, 56), QString::fromStdString(e->printer.name));
+    auto* it = new QListWidgetItem(makeIcon(Ico::Printer, 72), QString::fromStdString(e->printer.name));
     it->setData(Qt::UserRole, id);
     it->setTextAlignment(Qt::AlignHCenter | Qt::AlignTop);
-    it->setSizeHint(QSize(136, 120));
+    it->setSizeHint(QSize(190, 148));
     cards_->addItem(it);
   }
-  auto* plus = new QListWidgetItem(makeIcon(Ico::Plus, 56), u8("Свой принтер"));
+  auto* plus = new QListWidgetItem(makeIcon(Ico::Plus, 72), u8("Свой принтер"));
   plus->setData(Qt::UserRole, "+custom");
   plus->setTextAlignment(Qt::AlignHCenter | Qt::AlignTop);
-  plus->setSizeHint(QSize(136, 120));
+  plus->setSizeHint(QSize(190, 148));
   plus->setToolTip(u8("Создать свой принтер на основе выбранного"));
   cards_->addItem(plus);
 }
@@ -196,8 +210,10 @@ void AddPrinterDialog::refreshTree() {
   QFont bold = tree_->font();
   bold.setBold(true);
   for (auto& [vendor, list] : byVendor) {
-    auto* top = new QTreeWidgetItem(tree_, QStringList(vendor));
+    auto* top = new QTreeWidgetItem(tree_, QStringList(vendor.toUpper()));
     top->setFont(0, bold);
+    top->setForeground(0, QColor("#8fb8e8"));
+    top->setFlags(Qt::ItemIsEnabled);  // a heading, not a choice
     std::sort(list.begin(), list.end(), [](const rs::CatalogEntry* a, const rs::CatalogEntry* b) { return a->printer.name < b->printer.name; });
     for (const rs::CatalogEntry* e : list) {
       const QString id = QString::fromStdString(e->printer.id);
@@ -212,7 +228,7 @@ void AddPrinterDialog::refreshTree() {
                                                              .arg(state_.myPrinters.contains(id) ? u8("   ✔ добавлен") : QString())));
       child->setData(0, Qt::UserRole, id);
     }
-    top->setExpanded(!filter.isEmpty() || byVendor.size() <= 3);
+    top->setExpanded(true);
   }
 }
 
@@ -276,7 +292,6 @@ PrinterDialog::PrinterDialog(AppState& state, QWidget* parent, int startTab) : Q
   auto* lay = new QVBoxLayout(this);
   lay->addLayout(top);
   lay->addWidget(tabs, 1);
-  lay->addWidget(note);
   lay->addWidget(box);
 
   connect(printerBox_, qOverload<int>(&QComboBox::currentIndexChanged), this, [this](int i) {
@@ -372,8 +387,7 @@ QWidget* PrinterDialog::buildPrintTab() {
   transitionExclusive_ = new QCheckBox(u8("Переход до k/(N+1): последний переходный слой не достигает обычной экспозиции"));
   delayIsWait_ = new QCheckBox(u8("Задержка выключения света — время ожидания (а не пауза перед подъёмом)"));
   aa_ = new QComboBox;
-  aa_->addItem(u8("выкл"), 1);
-  aa_->addItem(u8("точное покрытие"), 2);
+  graylevels::fill(aa_);
 
   auto* layers = new QGroupBox(u8("Слои"));
   auto* lf = new QFormLayout(layers);
@@ -492,17 +506,11 @@ QWidget* PrinterDialog::buildSendTab() {
   scaleResult_ = new QLabel;
   scaleResult_->setObjectName("muted");
   scaleResult_->setWordWrap(true);
-  auto* note = new QLabel(u8("Нарезанный файл передаётся в slm_chitu_send, а он отправляет его в ScaleX LAN Manager. "
-                             "Адрес ниже слайсер передаёт вместе с каждым файлом, slm_chitu_send запоминает его у себя. "
-                             "Пустой адрес оставляет то, что уже настроено в slm_chitu_send."));
-  note->setObjectName("muted");
-  note->setWordWrap(true);
   auto* dirRow = new QHBoxLayout;
   dirRow->addWidget(installDir_);
   dirRow->addWidget(browseDir);
   auto* w = new QWidget;
   auto* sf = new QFormLayout(w);
-  sf->addRow(note);
   sf->addRow(u8("Адрес ScaleX LAN Manager"), scaleHost_);
   sf->addRow(u8("Порт"), scalePort_);
   sf->addRow(testBtn);
@@ -565,7 +573,7 @@ void PrinterDialog::push() {
   transition_->setValue(q.transitionLayers);
   transitionExclusive_->setChecked(q.transitionExclusiveEnd);
   delayIsWait_->setChecked(q.delayIsWaitTime);
-  aa_->setCurrentIndex(q.antiAlias > 1 ? 1 : 0);
+  graylevels::show(aa_, q);
   for (PrintRow& row : rows_) {
     row.nw->setValue(q.*row.normal);
     row.bw->setValue(q.*row.bottom);
@@ -637,7 +645,7 @@ void PrinterDialog::pull() {
   q.transitionLayers = transition_->value();
   q.transitionExclusiveEnd = transitionExclusive_->isChecked();
   q.delayIsWaitTime = delayIsWait_->isChecked();
-  q.antiAlias = aa_->currentData().toInt();
+  graylevels::store(aa_, q);
   for (const PrintRow& row : rows_) {
     q.*row.normal = row.nw->value();
     q.*row.bottom = row.bw->value();
@@ -647,8 +655,7 @@ void PrinterDialog::pull() {
 }
 
 void PrinterDialog::updatePixelSize() {
-  pixelInfo_->setText(u8("Размер пикселя: %1 × %2 мм. Проверьте ориентацию на асимметричной модели: "
-                         "флаги зеркала лишь записываются в файл, принтер применяет их сам.")
+  pixelInfo_->setText(u8("Размер пикселя: %1 × %2 мм")
                           .arg(sizeX_->value() / std::max(1, xres_->value()), 0, 'f', 4)
                           .arg(sizeY_->value() / std::max(1, yres_->value()), 0, 'f', 4));
 }

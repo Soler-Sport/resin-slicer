@@ -17,11 +17,23 @@ class LayerView : public QWidget {
     update();
   }
   QSize sizeHint() const override { return {760, 320}; }
+  void resetView();
 
  protected:
   void paintEvent(QPaintEvent*) override;
+  void wheelEvent(QWheelEvent* e) override;
+  void mousePressEvent(QMouseEvent* e) override;
+  void mouseMoveEvent(QMouseEvent* e) override;
+  void mouseReleaseEvent(QMouseEvent* e) override;
+  void mouseDoubleClickEvent(QMouseEvent* e) override;
 
  private:
+  QRectF fitRect() const;  // where the whole image sits at zoom 1
+  QRectF shownRect() const;
   QImage img_;
   QString caption_;
+  double zoom_ = 1.0;
+  QPointF pan_;  // shift of the image centre from the widget centre, in pixels
+  QPoint dragFrom_;
+  bool dragging_ = false;
 };

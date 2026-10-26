@@ -15,6 +15,7 @@ struct RasterSpec {
   int partitions = 1;          // vertical strips, width must be divisible by it
   int maxLevel = 7;            // highest gray level (2^bits - 1)
   int aa = 1;                  // 1 = binary (pixel-centre sampling), >1 = exact area coverage
+  int grayLevels = 0;          // with aa > 1: 0 = every level of the format, N >= 2 = coverage rounded to N levels
   double pxPerMmX = 1, pxPerMmY = 1;
   bool flipX = false, flipY = false;
   double shiftX = 0, shiftY = 0;  // added to every pixel coordinate (vendor origin convention)

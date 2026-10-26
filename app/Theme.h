@@ -46,6 +46,9 @@ QToolButton#iconBtn:hover { background: #2c2c2c; }
 QToolButton#iconBtn:checked { background: #1a8cff; }
 QToolButton#rowBtn { background: transparent; border: 0; border-radius: 4px; padding: 3px; }
 QToolButton#rowBtn:hover { background: rgba(255, 255, 255, 46); }
+QToolButton#winBtn, QToolButton#winClose { background: transparent; border: 0; border-radius: 0; padding: 0; }
+QToolButton#winBtn:hover { background: #2c2c2c; }
+QToolButton#winClose:hover { background: #c42b1c; }
 QToolButton#viewBtn { background: rgba(24, 24, 24, 190); border: 1px solid #3a3a3a; border-radius: 4px; padding: 3px; }
 QToolButton#viewBtn:hover { background: rgba(50, 50, 50, 220); }
 QToolButton#viewBtn:checked { background: #1a8cff; border-color: #1a8cff; }
@@ -57,6 +60,16 @@ QListWidget { background: transparent; border: 0; outline: 0; }
 QListWidget::item { padding: 5px 10px; border: 0; }
 QListWidget::item:hover { background: #2a2a2a; }
 QListWidget::item:selected { background: #1a8cff; color: #ffffff; }
+QListWidget#bigList, QTreeWidget#bigTree { background: #2c2c2e; border: 1px solid #4d4d52; border-radius: 8px; padding: 6px;
+                                           outline: 0; font-size: 14px; color: #eceef1; }
+QListWidget#bigList::item { background: #3a3a3e; border: 1px solid #55555b; border-radius: 8px; margin: 6px; padding: 10px; color: #eceef1; }
+QListWidget#bigList::item:hover { background: #46464b; border-color: #7a7a82; }
+QListWidget#bigList::item:selected { background: #1a8cff; border-color: #7cc0ff; color: #ffffff; }
+QTreeWidget#bigTree::item { padding: 9px 8px; border-radius: 5px; color: #eceef1; }
+QTreeWidget#bigTree::item:hover { background: #3c3c40; }
+QTreeWidget#bigTree::item:selected { background: #1a8cff; color: #ffffff; }
+QLabel#bigTitle { font-size: 15px; font-weight: 600; color: #ffffff; }
+QLineEdit#bigSearch { font-size: 14px; min-height: 28px; background: #2c2c2e; border: 1px solid #55555b; }
 QTabBar#modes { background: transparent; }
 QTabBar#modes::tab { padding: 8px 26px; color: #b4b8be; border: 0; border-top: 2px solid transparent; }
 QTabBar#modes::tab:selected { color: #ffffff; background: #2c2c2c; border-top: 2px solid #1a8cff; }

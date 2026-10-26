@@ -12,6 +12,7 @@
 #include <QMainWindow>
 #include <QMenu>
 #include <QProgressBar>
+#include <QSlider>
 #include <QStackedWidget>
 #include <QTabBar>
 #include <QTimer>
@@ -51,6 +52,8 @@ class MainWindow : public QMainWindow {
   AppState& state() { return state_; }
   // For scripted checks: makes the row of profile `i` behave as if the cursor entered it (its buttons appear).
   void hoverProfileRow(int i);
+  // For scripted checks: moves the layer slider of the 3D view.
+  void setPreviewLayer(int layer) { layerSlider_->setValue(layer); }
   // 0 move, 1 rotate, 2 scale: activates the tool and shows its parameters.
   void setTransformTab(int i) { setTool(static_cast<Viewport::Tool>(i + 1)); }
   // Runs a command by its id (the same action a shortcut or menu item triggers); false if unknown or disabled.
@@ -67,6 +70,21 @@ class MainWindow : public QMainWindow {
   void dragEnterEvent(QDragEnterEvent* e) override;
   void dropEvent(QDropEvent* e) override;
   bool eventFilter(QObject* o, QEvent* e) override;
+  void changeEvent(QEvent* e) override;
+#ifdef _WIN32
+  // The window is frameless: the system still gets told where the caption and the resize borders are,
+  // which keeps snapping, double-click to maximise and edge resizing working.
+  bool nativeEvent(const QByteArray& type, void* message, qintptr* result) override;
+  void showEvent(QShowEvent* e) override;
+
+ public:
+  // Scripted check of the frameless window behaviour (styles, hit tests, maximising); text report.
+  QString windowSelfCheck();
+
+ private:
+  bool styled_ = false;
+ protected:
+#endif
 
  private slots:
   void openFiles();
@@ -169,6 +187,10 @@ class MainWindow : public QMainWindow {
   QFrame* floatPanel_ = nullptr;
   QLabel* floatTitle_ = nullptr;
   QWidget* viewTools_ = nullptr;
+  QWidget* layerPanel_ = nullptr;  // vertical layer slider on the right edge of the 3D view
+  QSlider* layerSlider_ = nullptr;
+  QLabel *layerNum_ = nullptr, *layerMm_ = nullptr;
+  void updateLayerSlider(int layers);
   QToolButton *orthoBtn_ = nullptr, *xrayBtn_ = nullptr;
   QWidget* infoPanel_ = nullptr;
   QLabel *ovProject_ = nullptr, *ovResin_ = nullptr, *ovLayerH_ = nullptr, *ovLayers_ = nullptr, *ovExposure_ = nullptr,
@@ -178,11 +200,12 @@ class MainWindow : public QMainWindow {
   QTimer* toastTimer_ = nullptr;
 
   // right column
-  QLabel *fileTitle_ = nullptr, *emptyHint_ = nullptr, *cfgCard_ = nullptr;
+  QLabel *fileTitle_ = nullptr, *emptyHint_ = nullptr;
   QPushButton* sliceBtn_ = nullptr;
 
   // top bar and status bar
-  QLabel* projectLabel_ = nullptr;
+  QWidget* topBar_ = nullptr;
+  QToolButton* maxBtn_ = nullptr;
   QLabel *sbSel_ = nullptr, *sbFit_ = nullptr, *sbVerts_ = nullptr, *sbTris_ = nullptr, *sbVolume_ = nullptr;
   QLabel* sbProgressText_ = nullptr;
   QProgressBar* sbProgress_ = nullptr;

@@ -21,16 +21,25 @@ uniform mat4 mvp;
 uniform mat4 model;
 uniform mat3 nmat;
 out vec3 vN;
-void main() { vN = nmat * nrm; gl_Position = mvp * model * vec4(pos, 1.0); }
+out float vZ;
+void main() {
+  vec4 w = model * vec4(pos, 1.0);
+  vN = nmat * nrm;
+  vZ = w.z;
+  gl_Position = mvp * w;
+}
 )";
 
 const char* kFrag = R"(#version 330 core
 in vec3 vN;
+in float vZ;
 uniform vec4 color;
 uniform int flatColor;
 uniform vec3 lightDir;
+uniform float clipZ;
 out vec4 frag;
 void main() {
+  if (vZ > clipZ) discard;
   if (flatColor == 1) { frag = color; return; }
   float l = abs(dot(normalize(vN), normalize(lightDir)));
   frag = vec4(color.rgb * (0.28 + 0.72 * l), color.a);
@@ -343,6 +352,13 @@ QMatrix4x4 itemMatrix(const ModelItem& it) {
 
 }  // namespace
 
+void Viewport::setClipHeight(double zMm) {
+  const float z = zMm < 0 ? 1e9f : static_cast<float>(zMm);
+  if (z == clipZ_) return;
+  clipZ_ = z;
+  update();
+}
+
 QVector3D Viewport::eyePos() const {
   const float cy = std::cos(pitch_ * kDeg), sy = std::sin(pitch_ * kDeg);
   return target_ + dist_ * QVector3D(cy * std::cos(yaw_ * kDeg), cy * std::sin(yaw_ * kDeg), sy);
@@ -398,6 +414,7 @@ void Viewport::paintGL() {
     prog_.setUniformValue("nmat", m.normalMatrix());
   };
   setModel(QMatrix4x4());
+  prog_.setUniformValue("clipZ", 1e9f);
 
   draw(platform_, GL_TRIANGLES, QVector4D(0.205f, 0.205f, 0.215f, 1.f), true);
   draw(grid_, GL_LINES, QVector4D(0.31f, 0.31f, 0.325f, 1.f), true);
@@ -409,6 +426,7 @@ void Viewport::paintGL() {
   if (nearTop) draw(volume_, GL_LINES, QVector4D(0.30f, 0.35f, 0.43f, 0.45f), true);
 
   if (xray_) glDepthMask(GL_FALSE);
+  prog_.setUniformValue("clipZ", clipZ_);
   for (int i = 0; i < scene_->count(); ++i) {
     const ModelItem& it = scene_->at(i);
     if (!it.visible) continue;
@@ -425,6 +443,7 @@ void Viewport::paintGL() {
   }
   if (xray_) glDepthMask(GL_TRUE);
   setModel(QMatrix4x4());
+  prog_.setUniformValue("clipZ", 1e9f);
 
   drawGizmo();
   vao_.release();

@@ -80,6 +80,7 @@ struct PrintProfile {
   double bottomRetractSpeed = 280, bottomRetractSpeed2 = 60;
   int pwm = 255, bottomPwm = 255;
   int antiAlias = 1;  // 1 = binary mask, >1 = exact area coverage (gray levels)
+  int grayLevels = 0;  // with anti-aliasing: 0 = every level the format has, N >= 2 = N levels (2, 4, 8, 16)
   // Exposure ramp over the transition layers: k/T (reaches the normal value on the last transition
   // layer) or k/(T+1) (one more step, as the Saturn slicer does).
   bool transitionExclusiveEnd = false;

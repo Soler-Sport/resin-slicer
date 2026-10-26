@@ -25,6 +25,7 @@ void readPrint(const Json& j, PrintProfile& p) {
     p.bottomLightOffDelay = lo->a[1].n;
   }
   p.antiAlias = static_cast<int>(j.num("antiAlias", p.antiAlias));
+  p.grayLevels = static_cast<int>(j.num("grayLevels", p.grayLevels));
   auto pair = [&](const char* key, double& a, double& b) {
     const Json* v = j.find(key);
     if (v && v->type == Json::Arr && v->a.size() >= 2) {

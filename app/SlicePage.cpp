@@ -18,6 +18,7 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 
+#include "GrayLevels.h"
 #include "PrinterDialog.h"
 #include "rs/raster.h"
 
@@ -84,8 +85,7 @@ void SlicePage::buildUi() {
   lift2_ = dspin(0, 100, 0.5, 2);
   lift2Speed_ = dspin(0, 1000, 10, 2);
   aa_ = new QComboBox;
-  aa_->addItem(QString::fromUtf8("выкл"), 1);
-  aa_->addItem(QString::fromUtf8("точное покрытие"), 2);
+  graylevels::fill(aa_);
 
   lv->addWidget(caption(QString::fromUtf8("Профиль печати")));
   profileBox_ = new QComboBox;
@@ -112,11 +112,6 @@ void SlicePage::buildUi() {
   auto* f4 = new QFormLayout;
   f4->addRow(QString::fromUtf8("Сглаживание"), aa_);
   lv->addLayout(f4);
-  auto* note = new QLabel(QString::fromUtf8("Для Saturn 4 Ultra (CTB) сглаживание совпадает с родным слайсером пиксель в пиксель. "
-                                            "Для Goo режим «выкл» проверен побайтно, сглаживание на принтере не проверялось."));
-  note->setObjectName("muted");
-  note->setWordWrap(true);
-  lv->addWidget(note);
   lv->addStretch();
   auto* printerBtn = new QPushButton(QString::fromUtf8("Все параметры принтера и печати…"));
   connect(printerBtn, &QPushButton::clicked, this, [this] {
@@ -186,7 +181,8 @@ void SlicePage::buildUi() {
   fmtLabel_->setObjectName("muted");
   fmtLabel_->setWordWrap(true);
   rv->addWidget(fmtLabel_);
-  rv->addWidget(caption(QString::fromUtf8("Предупреждения")));
+  warnCap_ = caption(QString::fromUtf8("Предупреждения"));
+  rv->addWidget(warnCap_);
   warn_ = new QLabel;
   warn_->setObjectName("warn");
   warn_->setWordWrap(true);
@@ -207,8 +203,6 @@ void SlicePage::buildUi() {
   cancelBtn_->setEnabled(false);
   sendBtn_ = new QPushButton(QString::fromUtf8("Отправить в ScaleX…"));
   sendBtn_->setEnabled(false);
-  sendBtn_->setToolTip(QString::fromUtf8("Открывает окно выбора принтеров в slm_chitu_send. Если актуального файла ещё нет, "
-                                         "сначала нарезает и сохраняет его"));
   rv->addWidget(goBtn_);
   rv->addWidget(cancelBtn_);
   rv->addWidget(sendBtn_);
@@ -340,7 +334,7 @@ void SlicePage::pullProfile() {
   p.liftSpeed = p.bottomLiftSpeed = lift1Speed_->value();
   p.liftHeight2 = p.bottomLiftHeight2 = lift2_->value();
   p.liftSpeed2 = p.bottomLiftSpeed2 = lift2Speed_->value();
-  p.antiAlias = aa_->currentData().toInt();
+  graylevels::store(aa_, p);
   state_->save();
   stale_ = true;
   emit profileChanged();
@@ -360,7 +354,7 @@ void SlicePage::refresh() {
   lift1Speed_->setValue(p.liftSpeed);
   lift2_->setValue(p.liftHeight2);
   lift2Speed_->setValue(p.liftSpeed2);
-  aa_->setCurrentIndex(p.antiAlias > 1 ? 1 : 0);
+  graylevels::show(aa_, p);
   const bool ctb = state_->printer.format == rs::FileFormat::Ctb5;
   fmtLabel_->setText(ctb ? QString::fromUtf8("Формат CTB v5 · подпись и CRC · превью 367×404 px")
                          : QString::fromUtf8("Формат Goo v5.1 · MD5-контроль · превью 116 и 290 px"));
@@ -401,8 +395,9 @@ void SlicePage::updateNumbers() {
   if (b.valid() && (b.mn.x < -pr.sizeX / 2 || b.mx.x > pr.sizeX / 2 || b.mn.y < -pr.sizeY / 2 || b.mx.y > pr.sizeY / 2))
     w << QString::fromUtf8("Часть модели выходит за область печати и будет обрезана.");
   if (b.valid() && b.mx.z > pr.sizeZ) w << QString::fromUtf8("Модель выше рабочей высоты принтера.");
-  w << QString::fromUtf8("Опоры пока не генерируются: нависания могут не пропечататься.");
   warn_->setText(w.join('\n'));
+  warn_->setVisible(!w.isEmpty());
+  warnCap_->setVisible(!w.isEmpty());
   updateButtons();  // the send button is available as soon as there is something to slice
 }
 
@@ -435,13 +430,14 @@ void SlicePage::renderLayer(int layer1) {
   std::vector<rs::Contour> cs;
   slicer_->slice(idx, cs);
   rs::RasterSpec spec;
-  spec.width = 1000;
+  spec.width = std::max(1000, std::min(3000, pr.xres));  // enough pixels to look at an enlarged layer
   spec.pxPerMmX = spec.width / pr.sizeX;
   spec.pxPerMmY = spec.pxPerMmX;
   spec.height = static_cast<int>(std::lround(pr.sizeY * spec.pxPerMmY));
   spec.partitions = 1;
   spec.maxLevel = 255;
-  spec.aa = 1;
+  spec.aa = state_->print.antiAlias;  // the gray edges the printer will get
+  spec.grayLevels = state_->print.grayLevels;
   spec.flipX = pr.flipImageX;
   spec.flipY = pr.flipImageY;
   std::vector<uint8_t> bmp;

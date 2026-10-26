@@ -2,6 +2,7 @@
 #pragma once
 
 #include <QPolygonF>
+#include <QTransform>
 #include <QWidget>
 #include <vector>
 
@@ -28,6 +29,7 @@ class ViewCube : public QWidget {
     int preset = 0;
     QPolygonF poly;
     double depth = 0;
+    QTransform text;  // maps a 100 x 100 square centred on the origin (y down) onto the face, so a label lies on it
   };
   std::vector<Face> visibleFaces() const;
   int faceAt(const QPointF& p) const;

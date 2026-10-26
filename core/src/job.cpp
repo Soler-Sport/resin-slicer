@@ -89,6 +89,7 @@ bool sliceToFile(const SliceJobInput& in, const std::string& outPath, JobControl
   spec.partitions = pr.partitions;
   spec.maxLevel = (1 << pr.pixelBitWidth) - 1;
   spec.aa = in.print.antiAlias;
+  spec.grayLevels = in.print.grayLevels;
   spec.pxPerMmX = pr.xres / pr.sizeX;
   spec.pxPerMmY = pr.yres / pr.sizeY;
   spec.flipX = pr.flipImageX;

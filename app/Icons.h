@@ -11,7 +11,8 @@
 
 enum class Ico {
   Select, Move, Rotate, Scale, Mirror, Bolt, Menu, Undo, Redo, Open, Folder, Export, Copy, Cube, Layout, Drop,
-  Printer, Gear, Trash, Layers, List, Plus, Home, Fit, Xray, Persp, Ortho, Import, Reset, Edit
+  Printer, Gear, Trash, Layers, List, Plus, Home, Fit, Xray, Persp, Ortho, Import, Reset, Edit,
+  Minimize, Maximize, Restore, Close
 };
 
 namespace icons_detail {
@@ -78,6 +79,14 @@ inline const char* body(Ico k) {
       return R"(<polyline points="1 4 1 10 7 10"/><path d="M3.51 15a9 9 0 1 0 2.13-9.36L1 10"/>)";
     case Ico::Edit:
       return R"(<path d="M12 20h9"/><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"/>)";
+    case Ico::Minimize:
+      return R"(<line x1="5" y1="12" x2="19" y2="12"/>)";
+    case Ico::Maximize:
+      return R"(<rect x="5" y="5" width="14" height="14" rx="1"/>)";
+    case Ico::Restore:
+      return R"(<rect x="4" y="9" width="11" height="11" rx="1"/><path d="M9 9V5a1 1 0 0 1 1-1h9a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1h-4"/>)";
+    case Ico::Close:
+      return R"(<line x1="6" y1="6" x2="18" y2="18"/><line x1="18" y1="6" x2="6" y2="18"/>)";
   }
   return "";
 }

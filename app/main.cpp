@@ -3,6 +3,7 @@
 //   resin_slicer --screenshot out.png [--page slice] [--slice out.goo] [model ...]   (used for smoke tests)
 #include <QApplication>
 #include <QCommandLineParser>
+#include <QFile>
 #include <QImage>
 #include <QMouseEvent>
 #include <QSettings>
@@ -49,6 +50,10 @@ int main(int argc, char** argv) {
   parser.addOption(dialogOpt);
   QCommandLineOption hoverOpt("hover-profile", "Show the operation buttons of print profile <n> (0 based), as under the cursor", "n");
   parser.addOption(hoverOpt);
+  QCommandLineOption checkWinOpt("check-window", "Windows: write a report on the frameless window behaviour to this file and exit", "file");
+  parser.addOption(checkWinOpt);
+  QCommandLineOption layerOpt("layer", "Move the layer slider of the 3D view to layer <n>", "n");
+  parser.addOption(layerOpt);
   QCommandLineOption primOpt("primitive", "Add a primitive: kind,x,y,z (kind 0 box, 1 cylinder, 2 cone, 3 pyramid, 4 sphere, 5 torus)", "spec");
   parser.addOption(primOpt);
   QCommandLineOption cmdOpt("cmd", "Run commands by id (comma separated, e.g. edit.selectAll,tf.hide)", "ids");
@@ -103,7 +108,7 @@ int main(int argc, char** argv) {
   }
 
   MainWindow w;
-  if (parser.isSet(shot) || parser.isSet(sliceOut) || parser.isSet(cmdOpt)) {
+  if (parser.isSet(shot) || parser.isSet(sliceOut) || parser.isSet(cmdOpt) || parser.isSet(checkWinOpt)) {
     // Smoke runs must not steal the keyboard or mouse: show the window without activating it, off screen.
     w.setAttribute(Qt::WA_ShowWithoutActivating);
     w.move(-20000, -20000);
@@ -115,6 +120,13 @@ int main(int argc, char** argv) {
     w.waitForLoading();  // scripted options below act on the loaded models
   }
 
+#ifdef _WIN32
+  if (parser.isSet(checkWinOpt)) {
+    QFile f(parser.value(checkWinOpt));
+    if (f.open(QIODevice::WriteOnly | QIODevice::Text)) f.write(w.windowSelfCheck().toUtf8());
+    return 0;
+  }
+#endif
   if (parser.isSet(page) && parser.value(page) == "slice") w.showSlicePage();
 
   if (parser.isSet(sliceOut)) {
@@ -130,6 +142,7 @@ int main(int argc, char** argv) {
       w.addPrimitiveSized(static_cast<rs::PrimitiveKind>(c[0].toInt()), c[1].toDouble(), c[2].toDouble(), c[3].toDouble());
   }
   if (parser.isSet(hoverOpt)) w.hoverProfileRow(parser.value(hoverOpt).toInt());
+  if (parser.isSet(layerOpt)) w.setPreviewLayer(parser.value(layerOpt).toInt());
   if (parser.isSet(selectOpt)) w.scene().select(parser.value(selectOpt).toInt());
   if (parser.isSet(toolOpt)) w.setTransformTab(parser.value(toolOpt).toInt());
   if (parser.isSet(cmdOpt))

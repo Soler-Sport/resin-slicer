@@ -280,6 +280,18 @@ TEST(slice_box_contours_and_raster) {
   CHECK(bmp[7 * 20 + 10] == 64);            // top rim: half covered, 63.5 rounds up
   CHECK(bmp[7 * 20 + 7] == 32);             // corner: a quarter, 31.75 rounds up
   CHECK(bmp[5 * 20 + 10] == 0);             // outside
+  // Four gray levels: coverage rounds to 0, 1/3, 2/3 or full of the 127 the format has.
+  spec.grayLevels = 4;
+  rasterizeToBitmap({sq}, spec, bmp);
+  CHECK(bmp[10 * 20 + 10] == 127);
+  CHECK(bmp[7 * 20 + 10] == 85);            // half -> 2/3
+  CHECK(bmp[7 * 20 + 7] == 42);             // quarter -> 1/3
+  CHECK(bmp[5 * 20 + 10] == 0);
+  spec.grayLevels = 16;                     // finer than a 3-bit format can hold: its own 8 levels stay
+  spec.maxLevel = 7;
+  rasterizeToBitmap({sq}, spec, bmp);
+  CHECK(bmp[7 * 20 + 10] == 4);
+  spec.grayLevels = 0;
   spec.maxLevel = 7;
   rasterizeToBitmap({sq}, spec, bmp);       // back to the 3-bit image the encoder test compares against
 

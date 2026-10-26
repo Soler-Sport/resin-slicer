@@ -158,13 +158,6 @@ QDoubleSpinBox* spin(double lo, double hi, double step, int dec, const QString& 
   return s;
 }
 
-QLabel* note(const QString& text) {
-  auto* l = new QLabel(text);
-  l->setObjectName("muted");
-  l->setWordWrap(true);
-  return l;
-}
-
 }  // namespace
 
 QLineEdit* QuickActionsDialog::dirRow(QFormLayout* form, const QString& label) {
@@ -214,10 +207,7 @@ QWidget* QuickActionsDialog::page(const QString& id) {
     fillMargin_ = spin(0, 500, 0.5, 2, u8(" мм"));
     form->addRow(u8("Зазор между копиями"), fillGap_);
     form->addRow(u8("Отступ от краёв платы"), fillMargin_);
-    v->addWidget(note(u8("Выбранные модели копируются по сетке на всю плиту, набор ставится по центру. Если модель "
-                         "не помещается даже дважды, шаг ничего не делает.")));
   } else if (id == "layout") {
-    v->addWidget(note(u8("Раскладывает все видимые модели на плите с зазором из параметров раскладки.")));
   } else if (id == "export") {
     exportAsk_ = new QCheckBox(u8("Спрашивать путь (откроется окно сохранения)"));
     form->addRow(exportAsk_);
@@ -248,9 +238,6 @@ QuickActionsDialog::QuickActionsDialog(QuickSettings settings, QWidget* parent) 
   auto* del = new QPushButton(QString::fromUtf8("Удалить"));
   for (auto* b : {add, ren, del}) top->addWidget(b);
   root->addLayout(top);
-  root->addWidget(note(QString::fromUtf8(
-      "Шаги выполняются сверху вниз для выбранных моделей (если ничего не выбрано, для всех). Порядок меняется "
-      "перетаскиванием или кнопками, флажок включает шаг. Ctrl+D запускает текущий профиль без окон.")));
 
   auto* body = new QHBoxLayout;
   auto* left = new QVBoxLayout;
@@ -265,12 +252,6 @@ QuickActionsDialog::QuickActionsDialog(QuickSettings settings, QWidget* parent) 
   mv->addWidget(up);
   mv->addWidget(down);
   left->addLayout(mv);
-  auto* later = new QLabel(QString::fromUtf8(
-      "Пока нет в программе: ремонт сетки, выдалбливание, заполнение внутренним каркасом, опоры, авто-ориентация, "
-      "экспорт проекта."));
-  later->setObjectName("muted");
-  later->setWordWrap(true);
-  left->addWidget(later);
   body->addLayout(left);
 
   pages_ = new QStackedWidget;

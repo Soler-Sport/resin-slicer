@@ -8,6 +8,12 @@
 #include <QDir>
 #include <QDragEnterEvent>
 #include <QElapsedTimer>
+#include <QWindow>
+#ifdef _WIN32
+#define NOMINMAX
+#include <windows.h>
+#include <windowsx.h>
+#endif
 #include <QFile>
 #include <QFileDialog>
 #include <QFileInfo>
@@ -136,6 +142,7 @@ MainWindow::MainWindow() {
   QString quickError;
   quick_.load(&quickError);
   setWindowTitle("Resin Slicer");
+  setWindowFlag(Qt::FramelessWindowHint);
   resize(1440, 900);
   setAcceptDrops(true);
   buildUi();
@@ -206,6 +213,7 @@ QWidget* MainWindow::buildTopBar() {
   auto* bar = new QWidget;
   bar->setObjectName("topbar");
   bar->setFixedHeight(36);
+  topBar_ = bar;
   auto* h = new QHBoxLayout(bar);
   h->setContentsMargins(12, 0, 12, 0);
   h->setSpacing(6);
@@ -234,10 +242,27 @@ QWidget* MainWindow::buildTopBar() {
   }
   h->addWidget(modes_);
   h->addStretch(1);
-  projectLabel_ = new QLabel;
-  projectLabel_->setObjectName("muted");
-  h->addWidget(projectLabel_);
   setProjectName({});
+
+  // the window has no system title bar: its own buttons live at the right end of this bar
+  auto winBtn = [&](Ico ic, const char* tip, const char* name) {
+    auto* b = new QToolButton;
+    b->setObjectName(name);
+    b->setIcon(makeIcon(ic, 16));
+    b->setIconSize(QSize(16, 16));
+    b->setFixedSize(40, 36);
+    b->setToolTip(u8(tip));
+    h->addWidget(b);
+    return b;
+  };
+  auto* minB = winBtn(Ico::Minimize, "Свернуть", "winBtn");
+  maxBtn_ = winBtn(Ico::Maximize, "Развернуть", "winBtn");
+  auto* closeB = winBtn(Ico::Close, "Закрыть", "winClose");
+  h->setContentsMargins(12, 0, 0, 0);
+  connect(minB, &QToolButton::clicked, this, &QWidget::showMinimized);
+  connect(maxBtn_, &QToolButton::clicked, this, [this] { isMaximized() ? showNormal() : showMaximized(); });
+  connect(closeB, &QToolButton::clicked, this, &QWidget::close);
+  bar->installEventFilter(this);
   return bar;
 }
 
@@ -302,7 +327,6 @@ QWidget* MainWindow::buildToolbar() {
   vsep();
   h->addWidget(toolbarButton(u8("Копия"), Ico::Copy, "edit.copyDialog"));
   auto* prim = toolbarButton(u8("Примитив"), Ico::Cube, {});
-  prim->setToolTip(u8("Добавить примитив: параллелепипед, цилиндр, конус, пирамида, сфера, тор"));
   auto* pm = new QMenu(prim);
   pm->setObjectName("primitiveMenu");
   pm->setTitle(u8("Добавить примитив"));
@@ -356,7 +380,7 @@ QWidget* MainWindow::buildRightPanel() {
   list_ = new QListWidget;
   list_->setSelectionMode(QAbstractItemView::ExtendedSelection);
   list_->viewport()->installEventFilter(this);
-  emptyHint_ = new QLabel(u8("Двойной щелчок — импорт модели\nили перетащите файлы и папки в окно"), list_->viewport());
+  emptyHint_ = new QLabel(u8("Перетащите модели сюда"), list_->viewport());
   emptyHint_->setObjectName("muted");
   emptyHint_->setAlignment(Qt::AlignCenter);
   emptyHint_->setWordWrap(true);
@@ -390,11 +414,6 @@ QWidget* MainWindow::buildRightPanel() {
   profileList_ = new QListWidget;
   profileList_->setContextMenuPolicy(Qt::CustomContextMenu);
   v->addWidget(profileList_, 2);
-  cfgCard_ = new QLabel;
-  cfgCard_->setObjectName("muted");
-  cfgCard_->setWordWrap(true);
-  cfgCard_->setContentsMargins(14, 6, 14, 10);
-  v->addWidget(cfgCard_);
   connect(newB, &QToolButton::clicked, this, &MainWindow::profileNew);
   connect(impB, &QToolButton::clicked, this, &MainWindow::profileImport);
   connect(profileList_, &QListWidget::currentRowChanged, this, [this](int row) {
@@ -607,6 +626,32 @@ void MainWindow::buildOverlays() {
   connect(view_, &Viewport::cameraChanged, cube_, &ViewCube::setCamera);
   cube_->setCamera(view_->yawDeg(), view_->pitchDeg());
 
+  // layer slider: drag down to see the model as it will be at that layer
+  layerPanel_ = new QWidget(view_);
+  layerPanel_->setFixedWidth(46);
+  auto* lp = new QVBoxLayout(layerPanel_);
+  lp->setContentsMargins(0, 0, 0, 0);
+  lp->setSpacing(4);
+  layerNum_ = new QLabel;
+  layerNum_->setObjectName("hudValue");
+  layerNum_->setAlignment(Qt::AlignHCenter);
+  layerMm_ = new QLabel;
+  layerMm_->setObjectName("hud");
+  layerMm_->setAlignment(Qt::AlignHCenter);
+  layerSlider_ = new QSlider(Qt::Vertical);
+  layerSlider_->setRange(1, 1);
+  lp->addWidget(layerNum_);
+  lp->addWidget(layerMm_);
+  lp->addWidget(layerSlider_, 1, Qt::AlignHCenter);
+  layerPanel_->hide();
+  connect(layerSlider_, &QSlider::valueChanged, this, [this](int v) {
+    const double h = state_.print.layerHeight;
+    const bool whole = v >= layerSlider_->maximum();
+    layerNum_->setText(QString::number(v));
+    layerMm_->setText(u8("%1 мм").arg(v * h, 0, 'f', 2));
+    view_->setClipHeight(whole ? -1.0 : v * h + 1e-4);
+  });
+
   viewTools_ = new QWidget(view_);
   auto* vt = new QHBoxLayout(viewTools_);
   vt->setContentsMargins(0, 0, 0, 0);
@@ -668,7 +713,7 @@ void MainWindow::buildOverlays() {
   connect(toastTimer_, &QTimer::timeout, toast_, &QWidget::hide);
 
   view_->installEventFilter(this);
-  for (QWidget* w : {static_cast<QWidget*>(floatPanel_), static_cast<QWidget*>(cube_), viewTools_, infoPanel_,
+  for (QWidget* w : {static_cast<QWidget*>(floatPanel_), static_cast<QWidget*>(cube_), viewTools_, layerPanel_, infoPanel_,
                      static_cast<QWidget*>(hudBanner_), static_cast<QWidget*>(toast_)})
     w->raise();
 }
@@ -815,7 +860,6 @@ void MainWindow::buildUi() {
 
 void MainWindow::setProjectName(const QString& name) {
   projectName_ = name;
-  projectLabel_->setText(u8("Проект: ") + (name.isEmpty() ? u8("без названия") : name));
   if (ovProject_) ovProject_->setText(name.isEmpty() ? u8("без названия") : name);
 }
 
@@ -854,6 +898,8 @@ void MainWindow::layoutOverlays() {
   cube_->move(W - cube_->width() - 10, 10);
   viewTools_->adjustSize();
   viewTools_->move(cube_->x() - viewTools_->width() - 10, 14);
+  const int ly = cube_->y() + cube_->height() + 10;
+  layerPanel_->setGeometry(W - layerPanel_->width() - 14, ly, layerPanel_->width(), std::max(80, H - ly - 14));
   infoPanel_->adjustSize();
   infoPanel_->move(14, H - infoPanel_->height() - 12);
   hudBanner_->adjustSize();
@@ -870,7 +916,107 @@ void MainWindow::layoutEmptyHint() {
   emptyHint_->setVisible(scene_.count() == 0);
 }
 
+void MainWindow::changeEvent(QEvent* e) {
+  QMainWindow::changeEvent(e);
+  if (e->type() == QEvent::WindowStateChange && maxBtn_) {
+    const bool max = isMaximized();
+    maxBtn_->setIcon(makeIcon(max ? Ico::Restore : Ico::Maximize, 16));
+    maxBtn_->setToolTip(u8(max ? "Восстановить" : "Развернуть"));
+  }
+}
+
+#ifdef _WIN32
+bool MainWindow::nativeEvent(const QByteArray& type, void* message, qintptr* result) {
+  if (type != "windows_generic_MSG") return false;
+  const MSG* msg = static_cast<const MSG*>(message);
+  if (msg->message == WM_NCCALCSIZE && msg->wParam) {  // no non-client area: the whole window is ours
+    auto* p = reinterpret_cast<NCCALCSIZE_PARAMS*>(msg->lParam);
+    if (IsZoomed(msg->hwnd)) {  // a maximised window overhangs the screen by its sizing border
+      const UINT dpi = GetDpiForWindow(msg->hwnd);
+      const int pad = GetSystemMetricsForDpi(SM_CXPADDEDBORDER, dpi);
+      p->rgrc[0].left += GetSystemMetricsForDpi(SM_CXSIZEFRAME, dpi) + pad;
+      p->rgrc[0].right -= GetSystemMetricsForDpi(SM_CXSIZEFRAME, dpi) + pad;
+      p->rgrc[0].top += GetSystemMetricsForDpi(SM_CYSIZEFRAME, dpi) + pad;
+      p->rgrc[0].bottom -= GetSystemMetricsForDpi(SM_CYSIZEFRAME, dpi) + pad;
+    }
+    *result = 0;
+    return true;
+  }
+  if (msg->message != WM_NCHITTEST) return false;
+  const qreal dpr = devicePixelRatioF();
+  const QPoint p = mapFromGlobal(QPoint(qRound(GET_X_LPARAM(msg->lParam) / dpr), qRound(GET_Y_LPARAM(msg->lParam) / dpr)));
+  if (!isMaximized() && !isFullScreen()) {
+    const int b = 6;
+    const bool l = p.x() < b, r = p.x() >= width() - b, t = p.y() < b, d = p.y() >= height() - b;
+    const long hit = t && l ? HTTOPLEFT : t && r ? HTTOPRIGHT : d && l ? HTBOTTOMLEFT : d && r ? HTBOTTOMRIGHT
+                     : l ? HTLEFT : r ? HTRIGHT : t ? HTTOP : d ? HTBOTTOM : 0;
+    if (hit) {
+      *result = hit;
+      return true;
+    }
+  }
+  if (topBar_) {
+    const QPoint q = topBar_->mapFrom(this, p);
+    if (topBar_->rect().contains(q)) {
+      QWidget* w = topBar_->childAt(q);
+      if (!w || qobject_cast<QLabel*>(w)) {  // empty parts of the bar and the title drag the window
+        *result = HTCAPTION;
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+// A frameless Qt window has no sizing border style; without it Windows ignores resize hit-test results.
+void MainWindow::showEvent(QShowEvent* e) {
+  QMainWindow::showEvent(e);
+  if (styled_) return;
+  styled_ = true;
+  const HWND h = reinterpret_cast<HWND>(winId());
+  SetWindowLongPtrW(h, GWL_STYLE, GetWindowLongPtrW(h, GWL_STYLE) | WS_THICKFRAME | WS_MINIMIZEBOX | WS_MAXIMIZEBOX);
+  SetWindowPos(h, nullptr, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
+}
+
+QString MainWindow::windowSelfCheck() {
+  const HWND h = reinterpret_cast<HWND>(winId());
+  QStringList out;
+  const LONG_PTR st = GetWindowLongPtrW(h, GWL_STYLE);
+  out << QString("thickframe=%1 caption=%2 maxbox=%3").arg((st & WS_THICKFRAME) != 0).arg((st & WS_CAPTION) == WS_CAPTION).arg((st & WS_MAXIMIZEBOX) != 0);
+  RECT wr, cr;
+  GetWindowRect(h, &wr);
+  GetClientRect(h, &cr);
+  out << QString("window %1x%2, client %3x%4").arg(wr.right - wr.left).arg(wr.bottom - wr.top).arg(cr.right).arg(cr.bottom);
+  auto hit = [&](int x, int y) { return static_cast<long>(SendMessageW(h, WM_NCHITTEST, 0, MAKELPARAM(x, y))); };
+  const int L = wr.left, T = wr.top, R = wr.right, B = wr.bottom;
+  out << QString("hit: left edge=%1 (expect %2), bottom-right=%3 (%4), top edge=%5 (%6), top bar empty=%7 (%8), toolbar=%9")
+             .arg(hit(L + 2, (T + B) / 2)).arg(HTLEFT).arg(hit(R - 2, B - 2)).arg(HTBOTTOMRIGHT).arg(hit((L + R) / 2, T + 2))
+             .arg(HTTOP).arg(hit(L + 330, T + 18)).arg(HTCAPTION).arg(hit(L + 100, T + 80));
+  showMaximized();
+  QCoreApplication::processEvents();
+  GetWindowRect(h, &wr);
+  GetClientRect(h, &cr);
+  const QRect avail = screen()->availableGeometry();
+  const qreal dpr = devicePixelRatioF();
+  out << QString("maximised: client %1x%2, work area %3x%4 (dpr %5)").arg(cr.right).arg(cr.bottom)
+             .arg(qRound(avail.width() * dpr)).arg(qRound(avail.height() * dpr)).arg(dpr);
+  showNormal();
+  return out.join('\n');
+}
+#endif
+
 bool MainWindow::eventFilter(QObject* o, QEvent* e) {
+#ifndef _WIN32
+  if (o == topBar_ && e->type() == QEvent::MouseButtonPress && static_cast<QMouseEvent*>(e)->button() == Qt::LeftButton &&
+      !topBar_->childAt(static_cast<QMouseEvent*>(e)->position().toPoint())) {
+    if (windowHandle()) windowHandle()->startSystemMove();
+    return true;
+  }
+  if (o == topBar_ && e->type() == QEvent::MouseButtonDblClick && !topBar_->childAt(static_cast<QMouseEvent*>(e)->position().toPoint())) {
+    isMaximized() ? showNormal() : showMaximized();
+    return true;
+  }
+#endif
   if (o == view_ && e->type() == QEvent::Resize) layoutOverlays();
   if (e->type() == QEvent::Enter || e->type() == QEvent::Leave) {  // operations of a hovered profile row
     const QVariant ops = o->property("ops");
@@ -945,7 +1091,7 @@ void MainWindow::buildCommands() {
     PrinterDialog dlg(state_, this);
     if (dlg.exec() == QDialog::Accepted) printerChanged();
   }, false);
-  addCmd(mFile, gFile, "file.slice", u8("Нарезка (на странице нарезки — запуск и сохранение)"), "Ctrl+Shift+S",
+  addCmd(mFile, gFile, "file.slice", u8("Нарезка"), "Ctrl+Shift+S",
          [this] {
            if (stack_->currentIndex() == 0) modes_->setCurrentIndex(4);
            else if (!slicePage_->running()) slicePage_->startSlice();
@@ -1094,10 +1240,8 @@ void MainWindow::showAbout() {
   const QString text =
       u8("<h3>Resin Slicer</h3>"
          "<p>Версия пакета: <b>%1</b> (сборка %2, %3)</p>"
-         "<p>Слайсер для фотополимерных принтеров: STL, OBJ, 3MF, PLY → Goo v5.1 и CTB v5.</p>"
          "<p>Qt %4 · формат вывода: %5<br>Принтеров в каталоге: %6</p>"
-         "<p style='color:#8a8f98'>Код написан по функциональной спецификации и образцам файлов, без кода и "
-         "ресурсов эталона. Иконки: наборы Feather и Lucide (MIT / ISC).</p>")
+         "<p style='color:#8a8f98'>Иконки: Feather и Lucide (MIT / ISC)</p>")
           .arg(QString(RS_VERSION), QString(RS_GIT_REV), QString::fromLatin1(__DATE__), QString::fromLatin1(qVersion()),
                QString::fromLatin1(state_.printer.format == rs::FileFormat::Ctb5 ? "CTB v5" : "Goo v5.1"))
           .arg(state_.catalog.entries().size());
@@ -1172,10 +1316,6 @@ void MainWindow::copyDialog() {
   auto* ff = new QFormLayout(fill);
   ff->addRow(u8("Зазор между копиями"), fgap);
   ff->addRow(u8("Отступ от краёв платы"), fmargin);
-  auto* fillNote = new QLabel(u8("Выбранные модели копируются по сетке на всю плиту, набор ставится по центру."));
-  fillNote->setObjectName("muted");
-  fillNote->setWordWrap(true);
-  ff->addRow(fillNote);
   stack->addWidget(fill);
   v->addWidget(stack);
 
@@ -1707,6 +1847,19 @@ void MainWindow::applyFields() {
   scene_.touch(i);
 }
 
+// Keeps the slider at the top (whole model) when it was there, otherwise at the same layer if it still exists.
+void MainWindow::updateLayerSlider(int layers) {
+  const bool atTop = layerSlider_->value() >= layerSlider_->maximum();
+  {
+    const QSignalBlocker block(layerSlider_);
+    layerSlider_->setRange(1, std::max(1, layers));
+    layerSlider_->setValue(atTop ? layerSlider_->maximum() : std::min(layerSlider_->value(), layerSlider_->maximum()));
+  }
+  layerPanel_->setVisible(layers > 1);
+  // refresh the labels and the clip height for the new range
+  emit layerSlider_->valueChanged(layerSlider_->value());
+}
+
 void MainWindow::refreshStatus() {
   const rs::PrintProfile& p = state_.print;
   const rs::Box b = scene_.combinedBox();
@@ -1724,6 +1877,7 @@ void MainWindow::refreshStatus() {
       }
   }
   const int m = static_cast<int>(secs / 60.0 + 0.5);
+  updateLayerSlider(layers);
   ovResin_->setText(QString::fromStdString(state_.resin.name));
   ovLayerH_->setText(u8("%1 мм").arg(p.layerHeight, 0, 'f', 2));
   ovLayers_->setText(QString::number(layers));
@@ -1745,12 +1899,6 @@ void MainWindow::refreshStatus() {
               b.mx.z > pr.sizeZ;
   sbFit_->setText(outside ? u8("   <span style='color:#e26a6a'>Модель выходит за пределы платформы</span>")
                           : u8("   Платформа %1 × %2 мм").arg(pr.sizeX, 0, 'f', 1).arg(pr.sizeY, 0, 'f', 2));
-  cfgCard_->setText(u8("Принтер: %1\nСмола: %2\nСлой %3 мм · экспозиция %4 с, низ %5 с\nСглаживание: %6")
-                        .arg(QString::fromStdString(pr.name), QString::fromStdString(state_.resin.name))
-                        .arg(p.layerHeight, 0, 'f', 3)
-                        .arg(p.exposure, 0, 'f', 1)
-                        .arg(p.bottomExposure, 0, 'f', 0)
-                        .arg(p.antiAlias > 1 ? QString("%1x").arg(p.antiAlias) : u8("выкл")));
   sliceBtn_->setEnabled(scene_.count() > 0);
 }
 

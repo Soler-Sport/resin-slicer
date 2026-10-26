@@ -1,28 +1,97 @@
 #include "LayerView.h"
 
+#include <QMouseEvent>
 #include <QPainter>
+#include <QWheelEvent>
+#include <algorithm>
+#include <cmath>
 
-LayerView::LayerView(QWidget* parent) : QWidget(parent) { setMinimumSize(320, 160); }
+LayerView::LayerView(QWidget* parent) : QWidget(parent) {
+  setMinimumSize(320, 160);
+  setCursor(Qt::OpenHandCursor);
+}
+
+void LayerView::resetView() {
+  zoom_ = 1.0;
+  pan_ = {};
+  update();
+}
+
+QRectF LayerView::fitRect() const {
+  const QSizeF s = QSizeF(img_.size()).scaled(QSizeF(size() - QSize(8, 8)), Qt::KeepAspectRatio);
+  return QRectF(QPointF((width() - s.width()) / 2, (height() - s.height()) / 2), s);
+}
+
+QRectF LayerView::shownRect() const {
+  const QRectF fit = fitRect();
+  const QSizeF s = fit.size() * zoom_;
+  return QRectF(QPointF(width() / 2.0 - s.width() / 2 + pan_.x(), height() / 2.0 - s.height() / 2 + pan_.y()), s);
+}
 
 void LayerView::paintEvent(QPaintEvent*) {
   QPainter p(this);
   p.fillRect(rect(), QColor("#0d1014"));
   if (img_.isNull()) {
     p.setPen(QColor("#5d6675"));
-    p.drawText(rect(), Qt::AlignCenter, QString::fromUtf8("Добавьте модель на платформу, чтобы увидеть слои"));
+    p.drawText(rect(), Qt::AlignCenter, QString::fromUtf8("Нет моделей"));
     return;
   }
-  QSize s = img_.size().scaled(size() - QSize(8, 8), Qt::KeepAspectRatio);
-  QRect r(QPoint((width() - s.width()) / 2, (height() - s.height()) / 2), s);
-  p.setRenderHint(QPainter::SmoothPixmapTransform, true);
+  const QRectF r = shownRect();
+  p.setClipRect(rect());
+  // smooth while the picture is reduced or only slightly enlarged, hard pixels once zoomed in to inspect them
+  p.setRenderHint(QPainter::SmoothPixmapTransform, r.width() < img_.width() * 2.0);
   p.drawImage(r, img_);
   p.setPen(QColor("#2b323d"));
   p.drawRect(r.adjusted(-1, -1, 0, 0));
   // split between the two image sections the file stores
   p.setPen(QPen(QColor("#20252e"), 1, Qt::DashLine));
-  p.drawLine(r.center().x(), r.top(), r.center().x(), r.bottom());
+  p.drawLine(QPointF(r.center().x(), r.top()), QPointF(r.center().x(), r.bottom()));
+  p.setClipping(false);
   if (!caption_.isEmpty()) {
     p.setPen(QColor("#8791a1"));
-    p.drawText(r.adjusted(8, 0, -8, -6), Qt::AlignLeft | Qt::AlignBottom, caption_);
+    p.drawText(rect().adjusted(12, 0, -12, -8), Qt::AlignLeft | Qt::AlignBottom, caption_);
+  }
+  if (zoom_ > 1.001) {
+    p.setPen(QColor("#8791a1"));
+    p.drawText(rect().adjusted(12, 8, -12, 0), Qt::AlignRight | Qt::AlignTop,
+               QString("%1%").arg(qRound(zoom_ * 100)));
   }
 }
+
+void LayerView::wheelEvent(QWheelEvent* e) {
+  if (img_.isNull()) return;
+  const double factor = std::pow(1.0015, e->angleDelta().y());
+  const double nz = std::clamp(zoom_ * factor, 1.0, 64.0);
+  if (nz == zoom_) return;
+  // keep the point under the cursor where it is
+  const QPointF c(width() / 2.0 + pan_.x(), height() / 2.0 + pan_.y());
+  const QPointF d = e->position() - c;
+  const double k = nz / zoom_;
+  pan_ = pan_ + d - d * k;
+  zoom_ = nz;
+  if (zoom_ <= 1.0) pan_ = {};
+  update();
+  e->accept();
+}
+
+void LayerView::mousePressEvent(QMouseEvent* e) {
+  if (e->button() == Qt::LeftButton && zoom_ > 1.0) {
+    dragging_ = true;
+    dragFrom_ = e->pos();
+    setCursor(Qt::ClosedHandCursor);
+  }
+}
+
+void LayerView::mouseMoveEvent(QMouseEvent* e) {
+  if (!dragging_) return;
+  pan_ += QPointF(e->pos() - dragFrom_);
+  dragFrom_ = e->pos();
+  update();
+}
+
+void LayerView::mouseReleaseEvent(QMouseEvent*) {
+  dragging_ = false;
+  setCursor(Qt::OpenHandCursor);
+}
+
+void LayerView::mouseDoubleClickEvent(QMouseEvent*) { resetView(); }

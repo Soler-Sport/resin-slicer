@@ -183,6 +183,7 @@ int cmdSlice(int argc, char** argv) {
     else if (a == "--bottom-layers") job.print.bottomLayers = std::atoi(val());
     else if (a == "--transition") job.print.transitionLayers = std::atoi(val());
     else if (a == "--aa") job.print.antiAlias = std::atoi(val());
+    else if (a == "--gray") job.print.grayLevels = std::atoi(val());
     else if (a == "--scale") scale = std::atof(val());
     else if (a == "--gap") gap = std::atof(val());
     else if (a == "--threads") ctl.threads = std::atoi(val());

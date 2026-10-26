@@ -82,7 +82,7 @@ class SlicePage : public QWidget {
   QComboBox* aa_;
   LayerView* view_;
   QSlider* slider_;
-  QLabel *fmtLabel_, *layerInfo_, *areaInfo_, *timeCard_, *resinCard_, *volumeCard_, *layersCard_, *warn_, *progressLabel_;
+  QLabel *fmtLabel_, *layerInfo_, *areaInfo_, *timeCard_, *resinCard_, *volumeCard_, *layersCard_, *warn_, *warnCap_, *progressLabel_;
   QLineEdit* fileEdit_;
   QProgressBar* progress_;
   QPushButton *goBtn_, *cancelBtn_, *sendBtn_;

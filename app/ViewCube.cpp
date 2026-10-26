@@ -2,6 +2,7 @@
 
 #include <QMouseEvent>
 #include <QPainter>
+#include <QPainterPath>
 #include <algorithm>
 #include <cmath>
 
@@ -62,6 +63,17 @@ std::vector<ViewCube::Face> ViewCube::visibleFaces() const {
       // Viewport presets: top/bottom = +Z/-Z, front/back = -Y/+Y, left/right = -X/+X.
       f.preset = a == 2 ? (sgn > 0 ? 1 : 6) : a == 1 ? (sgn < 0 ? 2 : 4) : (sgn < 0 ? 3 : 5);
       f.depth = sgn * e[a];
+      {
+        // Label plane: up is world +Z on the side faces (+Y on the top, -Y on the bottom), right = up x outward normal.
+        double nv[3] = {0, 0, 0};
+        nv[a] = sgn;
+        const V n{nv[0], nv[1], nv[2]};
+        const V w = a == 2 ? V{0, static_cast<double>(sgn), 0} : V{0, 0, 1};
+        const V u = cross(w, n);
+        auto scr = [&](const V& d) { return QPointF(dot(d, right) * kScale, -dot(d, up) * kScale); };
+        const QPointF pu = scr(u), pw = scr(w), pc = scr(n);
+        f.text = QTransform(pu.x() / 50, pu.y() / 50, -pw.x() / 50, -pw.y() / 50, cx + pc.x(), cy + pc.y());
+      }
       const int b = (a + 1) % 3, c = (a + 2) % 3;
       const double corners[4][2] = {{-1, -1}, {1, -1}, {1, 1}, {-1, 1}};
       for (const auto& q : corners) {
@@ -91,9 +103,8 @@ void ViewCube::paintEvent(QPaintEvent*) {
   std::vector<Face> faces = visibleFaces();
   std::sort(faces.begin(), faces.end(), [](const Face& a, const Face& b) { return a.depth < b.depth; });
   QFont f = font();
-  f.setPixelSize(8);
+  f.setPixelSize(26);  // in the face's own 100 x 100 units
   f.setBold(true);
-  p.setFont(f);
   for (const Face& face : faces) {
     p.setPen(QPen(QColor("#1d1f22"), 1.2));
     p.setBrush(face.preset == hover_ ? QColor("#1a8cff") : QColor("#4b4f55"));
@@ -104,12 +115,19 @@ void ViewCube::paintEvent(QPaintEvent*) {
       const QPointF a = face.poly[i], b = face.poly[(i + 1) % face.poly.size()];
       area += a.x() * b.y() - b.x() * a.y();
     }
-    if (std::fabs(area) / 2 < 380) continue;
-    const QString text = QString::fromUtf8(label(face.preset));
-    const QRectF box = face.poly.boundingRect();
-    if (p.fontMetrics().horizontalAdvance(text) > box.width() - 4) continue;  // a narrow face cannot hold the label
-    p.setPen(QColor("#f0f2f4"));
-    p.drawText(box, Qt::AlignCenter, text);
+    if (std::fabs(area) / 2 < 150) continue;  // nearly edge-on: nothing readable
+    QPainterPath path;
+    path.addText(0, 0, f, QString::fromUtf8(label(face.preset)));
+    const QRectF tb = path.boundingRect();
+    const double fit = std::min(1.0, 78.0 / std::max(1.0, tb.width()));  // the label stays inside the face
+    p.save();
+    p.setTransform(face.text, true);
+    p.scale(fit, fit);
+    p.translate(-tb.center());
+    p.setPen(Qt::NoPen);
+    p.setBrush(QColor("#f4f6f8"));
+    p.drawPath(path);
+    p.restore();
   }
 }
 
