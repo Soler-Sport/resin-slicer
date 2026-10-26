@@ -1,0 +1,41 @@
+# Resin Slicer pipeline.
+#   test:linux     the portable core (slicer, Goo/CTB writers, catalog) and its tests, no Qt needed; docker runner
+#   build:windows  the whole program with Qt 6.8.3 and MSVC, every test, and the ready-to-run folder as an artifact;
+#                  needs a Windows runner with the tag `windows`, Visual Studio 2022 Build Tools, CMake, Ninja and
+#                  Qt in C:\Qt\6.8.3\msvc2022_64 (see build_msvc.bat)
+
+stages:
+  - test
+  - build
+
+workflow:
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+    - if: $CI_COMMIT_BRANCH && $CI_OPEN_MERGE_REQUESTS
+      when: never
+    - if: $CI_COMMIT_BRANCH
+    - if: $CI_COMMIT_TAG
+
+test:linux:
+  stage: test
+  image: ubuntu:24.04
+  before_script:
+    # a shell runner may have the tools already; the docker image gets them here
+    - command -v cmake >/dev/null && command -v ninja >/dev/null && command -v g++ >/dev/null || (apt-get update -qq && apt-get install -y -qq --no-install-recommends cmake ninja-build g++ ca-certificates)
+  script:
+    - cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DRS_BUILD_APP=OFF
+    - cmake --build build
+    - ctest --test-dir build --output-on-failure
+
+build:windows:
+  stage: build
+  tags: [windows]
+  script:
+    - cmd /c build_msvc.bat
+  artifacts:
+    name: resin-slicer-windows-$CI_COMMIT_SHORT_SHA
+    paths:
+      - build/bin/
+    exclude:
+      - build/bin/*_tests.exe
+    expire_in: 30 days
