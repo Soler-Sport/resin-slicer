@@ -8,6 +8,7 @@
 #include <QLineEdit>
 #include <QProgressBar>
 #include <QPushButton>
+#include <QScrollArea>
 #include <QSlider>
 #include <QSpinBox>
 #include <QWidget>
@@ -29,7 +30,11 @@ class SlicePage : public QWidget {
 
   // Rebuilds the preview from the current scene and profile.
   void refresh();
-  void setOutputPath(const QString& p) { fileEdit_->setText(p); }
+  // Where the next job saves; without it the job asks first.
+  void setOutputPath(const QString& p) {
+    outPath_ = p;
+    stale_ = true;
+  }
   bool running() const { return running_; }
   // Used by the command-line smoke test to run a job without user interaction.
   void startSlice();
@@ -56,13 +61,13 @@ class SlicePage : public QWidget {
 
  private slots:
   void renderLayer(int layerOneBased);
-  void browse();
   void cancelSlice();
   void onDone(bool ok, double secs, int layers, double grams, const QStringList& warnings, const QString& err);
 
  private:
   void buildUi();
   QString outputFile() const;
+  bool chooseOutput();  // the save dialog; false when cancelled
   bool canSend() const;
   // The send button: slices and saves first when there is no up-to-date file yet, then hands the file over.
   void sendToScaleX();
@@ -82,9 +87,10 @@ class SlicePage : public QWidget {
   QComboBox* aa_;
   LayerView* view_;
   QSlider* slider_;
-  QLabel *fmtLabel_, *layerInfo_, *areaInfo_, *timeCard_, *resinCard_, *volumeCard_, *layersCard_, *warn_, *warnCap_, *progressLabel_;
+  QLabel *layerInfo_, *areaInfo_, *timeCard_, *resinCard_, *volumeCard_, *layersCard_, *warn_, *warnCap_, *progressLabel_;
   QLabel *modelsCap_, *models_;  // names and number of the models being sliced
-  QLineEdit* fileEdit_;
+  QScrollArea* modelsBox_;
+  QString outPath_;  // the slice file of the last or the next job
   QProgressBar* progress_;
   QPushButton *goBtn_, *cancelBtn_, *sendBtn_;
   QComboBox* profileBox_;

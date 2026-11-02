@@ -9,7 +9,7 @@
 #include <QKeyEvent>
 #include <QMap>
 #include <QMessageBox>
-#include <QRegularExpression>
+#include <QScrollArea>
 #include <QVBoxLayout>
 #include <algorithm>
 #include <chrono>
@@ -52,33 +52,14 @@ QString duration(double secs) {
   return m >= 60 ? QString::fromUtf8("%1 ч %2 мин").arg(m / 60).arg(m % 60) : QString::fromUtf8("%1 мин").arg(m);
 }
 
-// The models on the plate as slm_chitu_send shows a composition: equal names grouped as "name ×N", biggest
-// group first. Past three names the groups are taken by article (the leading code, WW-35001_W_L.stl ->
-// WW-35001) and the full list goes to the tooltip.
-struct ModelSummary {
-  QString text, tooltip;
-};
-
-ModelSummary summarizeModels(const QStringList& names) {
-  auto grouped = [](const QStringList& keys) {
-    QMap<QString, int> counts;
-    for (const QString& k : keys) ++counts[k];
-    QList<QPair<QString, int>> g;
-    for (auto it = counts.cbegin(); it != counts.cend(); ++it) g.append({it.key(), it.value()});
-    std::stable_sort(g.begin(), g.end(), [](const auto& a, const auto& b) { return a.second > b.second; });
-    QStringList parts;
-    for (const auto& p : g) parts << (p.second == 1 ? p.first : QString::fromUtf8("%1 ×%2").arg(p.first).arg(p.second));
-    return QPair<int, QString>(static_cast<int>(g.size()), parts.join(", "));
-  };
-  const auto byName = grouped(names);
-  if (byName.first <= 3) return {byName.second, {}};
-  static const QRegularExpression article("^[A-Za-z]{1,4}-?\\d{3,}");
-  QStringList keys;
-  for (const QString& n : names) {
-    const QRegularExpressionMatch m = article.match(n);
-    keys << (m.hasMatch() ? m.captured(0) : n);
-  }
-  return {grouped(keys).second, byName.second};
+// The models on the plate, one line per file name with the number of copies ("WM-35041W_LA ×1"), by name.
+QString listModels(const QStringList& names) {
+  QMap<QString, int> counts;
+  for (const QString& n : names) ++counts[n];
+  QStringList lines;
+  for (auto it = counts.cbegin(); it != counts.cend(); ++it)
+    lines << QString::fromUtf8("%1 ×%2").arg(it.key()).arg(it.value());
+  return lines.join('\n');
 }
 
 }  // namespace
@@ -199,29 +180,25 @@ void SlicePage::buildUi() {
   grid->addWidget(volumeCard_, 1, 0);
   grid->addWidget(layersCard_, 1, 1);
   rv->addLayout(grid);
-  rv->addWidget(caption(QString::fromUtf8("Файл")));
-  auto* fr = new QHBoxLayout;
-  fileEdit_ = new QLineEdit;
-  fileEdit_->setPlaceholderText("model.goo");
-  auto* browseBtn = new QPushButton("…");
-  browseBtn->setFixedWidth(36);
-  fr->addWidget(fileEdit_);
-  fr->addWidget(browseBtn);
-  rv->addLayout(fr);
-  fmtLabel_ = new QLabel;
-  fmtLabel_->setObjectName("muted");
-  fmtLabel_->setWordWrap(true);
-  rv->addWidget(fmtLabel_);
   modelsCap_ = caption(QString::fromUtf8("Модели"));
   rv->addWidget(modelsCap_);
-  models_ = new QLabel;
-  models_->setWordWrap(true);
-  rv->addWidget(models_);
   warnCap_ = caption(QString::fromUtf8("Предупреждения"));
-  rv->addWidget(warnCap_);
   warn_ = new QLabel;
   warn_->setObjectName("warn");
   warn_->setWordWrap(true);
+  // a full plate lists dozens of files: the list scrolls in the free space above the buttons
+  models_ = new QLabel;
+  models_->setWordWrap(true);
+  models_->setAlignment(Qt::AlignLeft | Qt::AlignTop);
+  models_->setTextInteractionFlags(Qt::TextSelectableByMouse);
+  modelsBox_ = new QScrollArea;
+  modelsBox_->setWidget(models_);
+  modelsBox_->setWidgetResizable(true);
+  modelsBox_->setFrameShape(QFrame::NoFrame);
+  modelsBox_->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+  modelsBox_->setStyleSheet("QScrollArea, QScrollArea > QWidget > QWidget { background: transparent; }");
+  rv->addWidget(modelsBox_, 1);
+  rv->addWidget(warnCap_);
   rv->addWidget(warn_);
   rv->addStretch();
   progressLabel_ = new QLabel;
@@ -253,13 +230,10 @@ void SlicePage::buildUi() {
   for (auto* s : {bottomLayers_, transition_}) connect(s, qOverload<int>(&QSpinBox::valueChanged), this, touched);
   connect(aa_, qOverload<int>(&QComboBox::currentIndexChanged), this, touched);
   connect(slider_, &QSlider::valueChanged, this, &SlicePage::renderLayer);
-  connect(browseBtn, &QPushButton::clicked, this, &SlicePage::browse);
-  connect(goBtn_, &QPushButton::clicked, this, [this] { startSlice(); });
-  connect(cancelBtn_, &QPushButton::clicked, this, &SlicePage::cancelSlice);
-  connect(fileEdit_, &QLineEdit::textChanged, this, [this] {
-    stale_ = true;
-    updateButtons();
+  connect(goBtn_, &QPushButton::clicked, this, [this] {
+    if (!running_ && layerCount_ > 0 && chooseOutput()) startSlice();
   });
+  connect(cancelBtn_, &QPushButton::clicked, this, &SlicePage::cancelSlice);
   connect(sendBtn_, &QPushButton::clicked, this, &SlicePage::sendToScaleX);
   connect(profileBox_, qOverload<int>(&QComboBox::currentIndexChanged), this, [this](int i) {
     if (updating_ || i < 0 || i == state_->profileIndex) return;
@@ -305,14 +279,14 @@ QString SlicePage::autoOutputPath() const {
   return QDir(dir).filePath(name + ext);
 }
 
-// The send button works without a manual save: with no current file it slices and saves first (to the path in
-// the file field, or next to the last used folder), then hands the result to slm_chitu_send.
+// The send button works without a manual save: with no current file it slices and saves first (to the last
+// saved file, or into the last used folder), then hands the result to slm_chitu_send.
 void SlicePage::sendToScaleX() {
   if (running_) return;
   const QString file = outputFile();
   if (file.isEmpty() || !QFileInfo::exists(file) || stale_) {
     if (layerCount_ == 0) return;
-    if (fileEdit_->text().isEmpty()) fileEdit_->setText(autoOutputPath());
+    if (outPath_.isEmpty()) outPath_ = autoOutputPath();
     pendingSend_ = true;
     startSlice();
     if (!running_) pendingSend_ = false;
@@ -349,7 +323,7 @@ void SlicePage::writeSidecar(const QString& slicePath) const {
 }
 
 QString SlicePage::outputFile() const {
-  QString out = fileEdit_->text();
+  QString out = outPath_;
   const QString ext = QString::fromLatin1(state_->printer.fileExtension());
   if (!out.isEmpty() && !out.endsWith(ext, Qt::CaseInsensitive)) out += ext;
   return out;
@@ -391,10 +365,6 @@ void SlicePage::refresh() {
   lift2_->setValue(p.liftHeight2);
   lift2Speed_->setValue(p.liftSpeed2);
   graylevels::show(aa_, p);
-  const bool ctb = state_->printer.format == rs::FileFormat::Ctb5;
-  fmtLabel_->setText(ctb ? QString::fromUtf8("Формат CTB v5 · подпись и CRC · превью 367×404 px")
-                         : QString::fromUtf8("Формат Goo v5.1 · MD5-контроль · превью 116 и 290 px"));
-  fileEdit_->setPlaceholderText(QString("model") + state_->printer.fileExtension());
   updating_ = false;
 
   mesh_ = scene_->combinedWorld();
@@ -428,12 +398,10 @@ void SlicePage::updateNumbers() {
   QStringList names;
   for (int i = 0; i < scene_->count(); ++i)
     if (scene_->at(i).visible) names << scene_->at(i).name;
-  const ModelSummary ms = summarizeModels(names);
   modelsCap_->setText(QString::fromUtf8("МОДЕЛИ · %1").arg(names.size()));
-  models_->setText(ms.text);
-  models_->setToolTip(ms.tooltip);
+  models_->setText(listModels(names));
   modelsCap_->setVisible(!names.isEmpty());
-  models_->setVisible(!names.isEmpty());
+  modelsBox_->setVisible(!names.isEmpty());
   QStringList w;
   const rs::Box b = scene_->combinedBox();
   const rs::PrinterProfile& pr = state_->printer;
@@ -502,20 +470,21 @@ void SlicePage::renderLayer(int layer1) {
                          .arg(rs::layerParams(state_->print, idx).exposure, 0, 'f', 2));
 }
 
-void SlicePage::browse() {
-  QString start = fileEdit_->text();
+bool SlicePage::chooseOutput() {
   const QString ext = QString::fromLatin1(state_->printer.fileExtension());
-  const QString model = "model" + ext;
-  if (start.isEmpty()) start = state_->lastDir.isEmpty() ? model : state_->lastDir + "/" + model;
+  // the models' name in the last used folder; a format change keeps the name but takes the new extension
+  QString start = autoOutputPath();
+  if (!outPath_.isEmpty()) start = QFileInfo(outPath_).absolutePath() + "/" + QFileInfo(start).fileName();
   const QString p = QFileDialog::getSaveFileName(this, QString::fromUtf8("Сохранить слайс"), start,
                                                  QString("%1 (*%2)").arg(ext == ".ctb" ? "CTB" : "Goo", ext));
-  if (!p.isEmpty()) fileEdit_->setText(p);
+  if (p.isEmpty()) return false;
+  setOutputPath(p);
+  return true;
 }
 
 void SlicePage::startSlice() {
   if (running_ || layerCount_ == 0) return;
-  if (fileEdit_->text().isEmpty()) browse();
-  if (fileEdit_->text().isEmpty()) return;
+  if (outPath_.isEmpty() && !chooseOutput()) return;
   const QString out = outputFile();
 
   sliceModels_.clear();
@@ -582,7 +551,7 @@ void SlicePage::onDone(bool ok, double secs, int layers, double grams, const QSt
               .arg(grams, 0, 'f', 1)
               .arg(clockText(secs), QDir::toNativeSeparators(outputFile()));
     if (!warnings.isEmpty()) msg += "\n" + warnings.join('\n');
-    state_->lastDir = QFileInfo(fileEdit_->text()).absolutePath();
+    state_->lastDir = QFileInfo(outPath_).absolutePath();
     state_->save();
     writeSidecar(outputFile());
     stale_ = false;
