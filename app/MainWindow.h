@@ -123,6 +123,9 @@ class MainWindow : public QMainWindow {
   QWidget* buildToolbar();
   QWidget* buildRightPanel();
   QWidget* buildPrinterBar();
+  // The build plates of the project: a tab per plate with its model count, "+" adds one.
+  QWidget* buildPlateBar();
+  void refreshPlateTabs();
   void buildOverlays();
   void buildCommands();
   QWidget* buildTransformPages();
@@ -143,6 +146,7 @@ class MainWindow : public QMainWindow {
   void updatePrepareActions();
   void printerChanged();
   void newProject();
+  void centerSelection();
   void pasteModels();
   void copyDialog();
   void addPrimitive(rs::PrimitiveKind kind);
@@ -186,6 +190,7 @@ class MainWindow : public QMainWindow {
   QListWidget* profileList_ = nullptr;
   QTabBar* modes_ = nullptr;
   QTabBar* printers_ = nullptr;
+  QTabBar* plates_ = nullptr;
   QStackedWidget* stack_ = nullptr;
   QStackedWidget* transformPages_ = nullptr;
   SlicePage* slicePage_ = nullptr;

@@ -4,6 +4,7 @@
 #include <QElapsedTimer>
 #include <QObject>
 #include <QString>
+#include <QStringList>
 #include <memory>
 #include <string>
 #include <vector>
@@ -88,9 +89,27 @@ class Scene : public QObject {
   void beginBatch();
   void endBatch();
 
+  // --- build plates. A project holds several plates; everything above works on the current one, the others
+  // wait with their models as they were. One undo history covers all plates: undoing a change made on
+  // another plate switches back to it.
+  int plateCount() const { return static_cast<int>(plates_.size()); }
+  int currentPlate() const { return plate_; }
+  QString plateName(int p) const;
+  int plateModelCount(int p) const;  // all models of the plate, hidden ones included
+  void setCurrentPlate(int p);       // not an undo step
+  int addPlate();                    // a new empty plate, which becomes the current one
+  void removePlate(int p);           // the last plate is emptied instead
+  void clearAll();                   // a new project: one empty plate (one undo step)
+  // Moves the selected models to plate p, keeping their place on the plate.
+  void moveSelectedToPlate(int p);
+  // The visible models of plate p in world coordinates, and their names (the file names with `fileNames`).
+  rs::Mesh plateWorld(int p) const;
+  QStringList plateModelNames(int p, bool fileNames = false) const;
+
  signals:
   void changed();
   void selectionChanged();
+  void platesChanged();  // a plate was added, removed or switched, or models moved between plates
 
  private:
   struct ItemState {
@@ -100,10 +119,18 @@ class Scene : public QObject {
     double lift = 0;
     bool visible = true, selected = false;
   };
+  struct Plate {
+    QString name;
+    std::vector<ItemState> items;  // not used for the current plate, whose models live in items_
+  };
   struct Snapshot {
-    std::vector<ItemState> items;
+    std::vector<Plate> plates;  // the current plate's models included
+    int plate = 0;
     int primary = -1;
   };
+  std::vector<ItemState> plateItems(int p) const;  // the models of plate p, current or not
+  void stashCurrent();                            // items_ -> plates_[plate_]
+  void loadPlate(int p);                          // plates_[p] -> items_
 
   static ItemState stateOf(const ModelItem& m);
   static ModelItem itemOf(const ItemState& s);
@@ -114,6 +141,8 @@ class Scene : public QObject {
   void notify(bool content, bool selection);
 
   std::vector<ModelItem> items_;
+  std::vector<Plate> plates_{Plate{QString::fromUtf8("Стол 1"), {}}};
+  int plate_ = 0;
   int sel_ = -1;
   std::vector<ItemState> clipboard_;
   int pasteCount_ = 0;

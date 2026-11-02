@@ -250,6 +250,69 @@ TEST(hide_show_mirror_drop) {
   CHECK(s.at(1).lift == 0 && std::fabs(s.at(1).box.mn.z) < 1e-9);
 }
 
+TEST(plates_keep_their_own_models) {
+  Scene s;
+  CHECK(s.plateCount() == 1 && s.currentPlate() == 0 && s.plateName(0) == QString::fromUtf8("Стол 1"));
+  addBox(s);
+  addBox(s);
+  s.translateSelected({30, 0, 0});
+
+  CHECK(s.addPlate() == 1);
+  CHECK(s.plateCount() == 2 && s.currentPlate() == 1 && s.count() == 0 && s.plateName(1) == QString::fromUtf8("Стол 2"));
+  CHECK(s.plateModelCount(0) == 2 && s.plateModelCount(1) == 0);
+  addBox(s, 10);
+  CHECK(s.plateModelNames(1).size() == 1);
+
+  s.setCurrentPlate(0);  // the models come back exactly where they were
+  CHECK(s.count() == 2 && std::fabs(s.at(1).box.center().x - 30) < 1e-9);
+  CHECK(std::fabs(s.plateWorld(1).volume() - 1000) < 1e-6);  // another plate is sliced from its own models
+  CHECK(std::fabs(s.plateWorld(0).volume() - 2 * 8000) < 1e-6);
+
+  s.setSelection({1});
+  s.moveSelectedToPlate(1);  // keeps the place on the plate
+  CHECK(s.count() == 1 && s.plateModelCount(1) == 2 && s.currentPlate() == 0);
+  s.setCurrentPlate(1);
+  CHECK(s.count() == 2 && std::fabs(s.at(1).box.center().x - 30) < 1e-9 && !s.at(1).selected);
+
+  // one history for all plates: undoing a change made on another plate switches back to it
+  s.setCurrentPlate(0);
+  s.addPlate();
+  CHECK(s.plateCount() == 3);
+  s.undo();  // the third plate
+  CHECK(s.plateCount() == 2 && s.currentPlate() == 0);
+  s.undo();  // the move
+  CHECK(s.currentPlate() == 0 && s.count() == 2 && s.plateModelCount(1) == 1);
+  s.redo();
+  CHECK(s.count() == 1 && s.plateModelCount(1) == 2);
+}
+
+TEST(removing_plates) {
+  Scene s;
+  addBox(s);
+  s.addPlate();
+  addBox(s);
+  addBox(s);
+  s.addPlate();
+  CHECK(s.plateName(2) == QString::fromUtf8("Стол 3"));
+  s.removePlate(1);  // not the current one
+  CHECK(s.plateCount() == 2 && s.currentPlate() == 1 && s.plateName(1) == QString::fromUtf8("Стол 3"));
+  CHECK(s.plateModelCount(0) == 1);
+  CHECK(s.addPlate() == 2 && s.plateName(2) == QString::fromUtf8("Стол 2"));  // the free number is reused
+  s.removePlate(2);  // the current one: the plate to its left becomes current
+  CHECK(s.plateCount() == 2 && s.currentPlate() == 1);
+  s.removePlate(0);
+  CHECK(s.plateCount() == 1 && s.currentPlate() == 0 && s.count() == 0);
+  s.removePlate(0);  // the last plate is only emptied
+  CHECK(s.plateCount() == 1);
+  s.undo();
+  CHECK(s.plateCount() == 2 && s.plateModelCount(0) == 1);
+
+  s.clearAll();  // a new project
+  CHECK(s.plateCount() == 1 && s.count() == 0 && s.plateName(0) == QString::fromUtf8("Стол 1"));
+  s.undo();
+  CHECK(s.plateCount() == 2);
+}
+
 int main() {
   int ran = 0;
   for (const TestCase& t : testRegistry()) {

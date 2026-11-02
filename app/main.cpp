@@ -52,6 +52,8 @@ int main(int argc, char** argv) {
   QCommandLineOption shot("screenshot", "Save a screenshot of the window and exit", "png");
   QCommandLineOption page("page", "Page for --screenshot: prepare (default) or slice", "name", "prepare");
   QCommandLineOption sliceOut("slice", "Run a slicing job to this .goo file, then exit", "goo");
+  QCommandLineOption sliceAllOut("slice-all", "Slice every plate to <name>_1.goo, <name>_2.goo…, then exit", "goo");
+  parser.addOption(sliceAllOut);
   QCommandLineOption printerId("printer-id", "Catalog printer id to select (see rs_cli printers)", "id");
   parser.addOption(printerId);
   QCommandLineOption sendDlg("send-dialog", "Open the send dialog for this .goo (with --screenshot: capture it)", "goo");
@@ -123,7 +125,8 @@ int main(int argc, char** argv) {
   }
 
   MainWindow w;
-  if (parser.isSet(shot) || parser.isSet(sliceOut) || parser.isSet(cmdOpt) || parser.isSet(checkWinOpt)) {
+  if (parser.isSet(shot) || parser.isSet(sliceOut) || parser.isSet(sliceAllOut) || parser.isSet(cmdOpt) ||
+      parser.isSet(checkWinOpt)) {
     // Smoke runs must not steal the keyboard or mouse: show the window without activating it, off screen.
     w.setAttribute(Qt::WA_ShowWithoutActivating);
     w.move(-20000, -20000);
@@ -158,6 +161,17 @@ int main(int argc, char** argv) {
     const QStringList c = spec.split(',');
     if (c.size() == 4 && c[0].toInt() >= 0 && c[0].toInt() < rs::kPrimitiveKindCount)
       w.addPrimitiveSized(static_cast<rs::PrimitiveKind>(c[0].toInt()), c[1].toDouble(), c[2].toDouble(), c[3].toDouble());
+  }
+  if (parser.isSet(sliceAllOut)) {  // --select and --cmd first, to spread the models over the plates
+    if (parser.isSet(selectOpt)) w.scene().select(parser.value(selectOpt).toInt());
+    for (const QString& id : parser.value(cmdOpt).split(',', Qt::SkipEmptyParts)) w.runCommand(id);
+    w.showSlicePage();
+    QObject::connect(w.slicePage(), &SlicePage::finished, &app, [&app, &w](bool ok, const QString&) {
+      if (!ok || !w.slicePage()->slicingAll()) app.exit(ok ? 0 : 1);
+    });
+    const QString out = parser.value(sliceAllOut);
+    QTimer::singleShot(0, [&w, out] { w.slicePage()->sliceAllPlatesTo(out); });
+    return app.exec();
   }
   if (parser.isSet(hoverOpt)) w.hoverProfileRow(parser.value(hoverOpt).toInt());
   if (parser.isSet(layerOpt)) w.setPreviewLayer(parser.value(layerOpt).toInt());

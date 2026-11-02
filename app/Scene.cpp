@@ -26,6 +26,17 @@ rs::Vec3 eulerFromMatrix(const rs::Mat3& r) {
   return {rx * k, ry * k, rz * k};
 }
 
+// Builds the world mesh and bounds of a model from its placement; the lowest point stays at `lift`.
+void placeItem(ModelItem& it) {
+  rs::Placement p = it.pl;
+  p.position = {0, 0, 0};
+  rs::Mesh m = it.base->placed(p);
+  it.pl.position.z = it.lift - m.bounds().mn.z;
+  m.translate({it.pl.position.x, it.pl.position.y, it.pl.position.z});
+  it.world = std::move(m);
+  it.box = it.world.bounds();
+}
+
 }  // namespace
 
 Scene::ItemState Scene::stateOf(const ModelItem& m) {
@@ -54,18 +65,145 @@ ModelItem Scene::itemOf(const ItemState& s) {
 
 Scene::Snapshot Scene::capture() const {
   Snapshot s;
-  for (const ModelItem& m : items_) s.items.push_back(stateOf(m));
+  s.plates = plates_;
+  s.plates[static_cast<size_t>(plate_)].items = plateItems(plate_);
+  s.plate = plate_;
   s.primary = sel_;
   return s;
 }
 
 void Scene::restore(const Snapshot& s) {
-  items_.clear();
-  for (const ItemState& st : s.items) items_.push_back(itemOf(st));
-  for (int i = 0; i < count(); ++i) recompute(i);
+  const bool platesDiffer = s.plates.size() != plates_.size() || s.plate != plate_;
+  plates_ = s.plates;
+  loadPlate(s.plate);
   sel_ = s.primary;
   fixPrimary();
   notify(true, true);
+  if (platesDiffer) emit platesChanged();
+}
+
+// --- plates
+
+std::vector<Scene::ItemState> Scene::plateItems(int p) const {
+  if (p != plate_) return plates_[static_cast<size_t>(p)].items;
+  std::vector<ItemState> r;
+  for (const ModelItem& m : items_) r.push_back(stateOf(m));
+  return r;
+}
+
+void Scene::stashCurrent() { plates_[static_cast<size_t>(plate_)].items = plateItems(plate_); }
+
+void Scene::loadPlate(int p) {
+  plate_ = p;
+  std::vector<ItemState>& stored = plates_[static_cast<size_t>(p)].items;
+  items_.clear();
+  for (const ItemState& st : stored) items_.push_back(itemOf(st));
+  stored.clear();
+  for (int i = 0; i < count(); ++i) recompute(i);
+  sel_ = -1;
+  fixPrimary();
+}
+
+QString Scene::plateName(int p) const {
+  return p >= 0 && p < plateCount() ? plates_[static_cast<size_t>(p)].name : QString();
+}
+
+int Scene::plateModelCount(int p) const {
+  if (p < 0 || p >= plateCount()) return 0;
+  return p == plate_ ? count() : static_cast<int>(plates_[static_cast<size_t>(p)].items.size());
+}
+
+void Scene::setCurrentPlate(int p) {
+  if (p < 0 || p >= plateCount() || p == plate_ || batch_ > 0) return;
+  stashCurrent();
+  loadPlate(p);
+  lastKey_.clear();
+  notify(true, true);
+  emit platesChanged();
+}
+
+int Scene::addPlate() {
+  if (batch_ > 0) return plate_;
+  pushUndo();
+  stashCurrent();
+  // "Стол N" with the first number no plate uses
+  int n = 1;
+  for (bool taken = true; taken; ++n) {
+    taken = false;
+    for (const Plate& pl : plates_) taken |= pl.name == QString::fromUtf8("Стол %1").arg(n);
+    if (!taken) break;
+  }
+  plates_.push_back(Plate{QString::fromUtf8("Стол %1").arg(n), {}});
+  loadPlate(plateCount() - 1);
+  notify(true, true);
+  emit platesChanged();
+  return plate_;
+}
+
+void Scene::removePlate(int p) {
+  if (p < 0 || p >= plateCount() || batch_ > 0) return;
+  if (plateCount() == 1) {
+    clear();
+    return;
+  }
+  pushUndo();
+  if (p == plate_) {
+    plates_.erase(plates_.begin() + p);
+    loadPlate(std::min(p, plateCount() - 1));
+  } else {
+    plates_.erase(plates_.begin() + p);
+    if (p < plate_) --plate_;
+  }
+  notify(true, true);
+  emit platesChanged();
+}
+
+void Scene::clearAll() {
+  if ((plateCount() == 1 && items_.empty()) || batch_ > 0) return;
+  pushUndo();
+  plates_.assign(1, Plate{QString::fromUtf8("Стол 1"), {}});
+  items_.clear();
+  plate_ = 0;
+  sel_ = -1;
+  notify(true, true);
+  emit platesChanged();
+}
+
+void Scene::moveSelectedToPlate(int p) {
+  if (p < 0 || p >= plateCount() || p == plate_ || selectedCount() == 0 || batch_ > 0) return;
+  pushUndo();
+  std::vector<ItemState>& target = plates_[static_cast<size_t>(p)].items;
+  for (const ModelItem& m : items_)
+    if (m.selected) {
+      ItemState s = stateOf(m);
+      s.selected = false;
+      target.push_back(std::move(s));
+    }
+  items_.erase(std::remove_if(items_.begin(), items_.end(), [](const ModelItem& m) { return m.selected; }), items_.end());
+  sel_ = -1;
+  notify(true, true);
+  emit platesChanged();
+}
+
+rs::Mesh Scene::plateWorld(int p) const {
+  if (p == plate_) return combinedWorld();
+  rs::Mesh all;
+  if (p < 0 || p >= plateCount()) return all;
+  for (const ItemState& st : plates_[static_cast<size_t>(p)].items)
+    if (st.visible) {
+      ModelItem m = itemOf(st);
+      placeItem(m);
+      all.append(m.world);
+    }
+  return all;
+}
+
+QStringList Scene::plateModelNames(int p, bool fileNames) const {
+  QStringList r;
+  if (p < 0 || p >= plateCount()) return r;
+  for (const ItemState& st : plateItems(p))
+    if (st.visible) r << (fileNames ? st.fileName : st.name);
+  return r;
 }
 
 void Scene::notify(bool content, bool selection) {
@@ -196,16 +334,7 @@ rs::Box Scene::selectionBox() const {
 
 // --- content
 
-void Scene::recompute(int i) {
-  ModelItem& it = items_[static_cast<size_t>(i)];
-  rs::Placement p = it.pl;
-  p.position = {0, 0, 0};
-  rs::Mesh m = it.base->placed(p);
-  it.pl.position.z = it.lift - m.bounds().mn.z;  // keep the lowest point at `lift`
-  m.translate({it.pl.position.x, it.pl.position.y, it.pl.position.z});
-  it.world = std::move(m);
-  it.box = it.world.bounds();
-}
+void Scene::recompute(int i) { placeItem(items_[static_cast<size_t>(i)]); }
 
 int Scene::add(const QString& name, rs::Mesh mesh, const QString& fileName) {
   pushUndo();

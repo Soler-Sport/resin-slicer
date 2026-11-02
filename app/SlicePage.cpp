@@ -10,6 +10,7 @@
 #include <QMap>
 #include <QMessageBox>
 #include <QScrollArea>
+#include <QTimer>
 #include <QVBoxLayout>
 #include <algorithm>
 #include <chrono>
@@ -167,6 +168,9 @@ void SlicePage::buildUi() {
   auto* rv = new QVBoxLayout(right);
   rv->setContentsMargins(16, 14, 16, 14);
   rv->setSpacing(10);
+  // which plate is previewed and sliced (shown when the project has more than one)
+  plateBox_ = new QComboBox;
+  rv->addWidget(plateBox_);
   rv->addWidget(caption(QString::fromUtf8("Результат")));
   auto* grid = new QGridLayout;
   grid->setSpacing(10);
@@ -216,7 +220,10 @@ void SlicePage::buildUi() {
   cancelBtn_->setEnabled(false);
   sendBtn_ = new QPushButton(QString::fromUtf8("Отправить в ScaleX…"));
   sendBtn_->setEnabled(false);
+  allBtn_ = new QPushButton(QString::fromUtf8("Нарезать все столы"));
+  allBtn_->setToolTip(QString::fromUtf8("Каждый стол в свой файл: имя_1, имя_2…"));
   rv->addWidget(goBtn_);
+  rv->addWidget(allBtn_);
   rv->addWidget(cancelBtn_);
   rv->addWidget(sendBtn_);
   root->addWidget(right);
@@ -234,6 +241,30 @@ void SlicePage::buildUi() {
     if (!running_ && layerCount_ > 0 && chooseOutput()) startSlice();
   });
   connect(cancelBtn_, &QPushButton::clicked, this, &SlicePage::cancelSlice);
+  connect(allBtn_, &QPushButton::clicked, this, &SlicePage::sliceAllPlates);
+  connect(plateBox_, qOverload<int>(&QComboBox::currentIndexChanged), this, [this](int i) {
+    if (!updating_ && i >= 0 && !running_) scene_->setCurrentPlate(i);
+  });
+  connect(scene_, &Scene::platesChanged, this, [this] {
+    fillPlateBox();
+    if (isVisible()) refresh();
+  });
+  // a job of "slice all plates" ends: the next plate, or the summary
+  connect(this, &SlicePage::finished, this, [this](bool ok, const QString&) {
+    if (!allActive_) return;
+    allDone_ << (ok ? QString::fromUtf8("✔ ") + QDir::toNativeSeparators(outputFile())
+                    : QString::fromUtf8("✖ %1: не нарезан").arg(scene_->plateName(scene_->currentPlate())));
+    if (ok) ++allOk_;
+    if (ok && !allQueue_.empty()) {
+      QTimer::singleShot(0, this, &SlicePage::nextPlateJob);
+      return;
+    }
+    allQueue_.clear();
+    allActive_ = false;
+    progressLabel_->setText(QString::fromUtf8("Столов нарезано: %1\n").arg(allOk_) + allDone_.join('\n'));
+    updateButtons();
+  });
+  fillPlateBox();
   connect(sendBtn_, &QPushButton::clicked, this, &SlicePage::sendToScaleX);
   connect(profileBox_, qOverload<int>(&QComboBox::currentIndexChanged), this, [this](int i) {
     if (updating_ || i < 0 || i == state_->profileIndex) return;
@@ -260,10 +291,69 @@ void SlicePage::fillProfileBox() {
 }
 
 void SlicePage::updateButtons() {
-  goBtn_->setEnabled(layerCount_ > 0 && !running_);
+  const bool chain = allActive_;
+  goBtn_->setEnabled(layerCount_ > 0 && !running_ && !chain);
+  allBtn_->setEnabled(!running_ && !chain);
   cancelBtn_->setEnabled(running_);
-  sendBtn_->setEnabled(canSend());
-  profileBox_->setEnabled(!running_);
+  sendBtn_->setEnabled(canSend() && !chain);
+  profileBox_->setEnabled(!running_ && !chain);
+  plateBox_->setEnabled(!running_ && !chain);
+}
+
+void SlicePage::fillPlateBox() {
+  updating_ = true;
+  plateBox_->clear();
+  for (int p = 0; p < scene_->plateCount(); ++p)
+    plateBox_->addItem(QString::fromUtf8("%1 · моделей: %2").arg(scene_->plateName(p)).arg(scene_->plateModelCount(p)));
+  plateBox_->setCurrentIndex(scene_->currentPlate());
+  updating_ = false;
+  const bool many = scene_->plateCount() > 1;
+  plateBox_->setVisible(many);
+  allBtn_->setVisible(many);
+}
+
+// Slices every plate that has models into its own file, one after another: the save dialog names the set and
+// the plates get "_1", "_2"… after that name.
+void SlicePage::sliceAllPlates() {
+  if (running_ || allActive_) return;
+  const QString ext = QString::fromLatin1(state_->printer.fileExtension());
+  const QString dir = state_->lastDir.isEmpty() ? QDir::homePath() : state_->lastDir;
+  QString first = "model";
+  for (int p = 0; p < scene_->plateCount() && first == "model"; ++p) first = scene_->plateModelNames(p).value(0, first);
+  const QString p = QFileDialog::getSaveFileName(this, QString::fromUtf8("Сохранить столы"), QDir(dir).filePath(first + ext),
+                                                 QString("%1 (*%2)").arg(ext == ".ctb" ? "CTB" : "Goo", ext));
+  if (!p.isEmpty()) sliceAllPlatesTo(p);
+}
+
+void SlicePage::sliceAllPlatesTo(const QString& path) {
+  if (running_ || allActive_) return;
+  std::vector<int> plates;
+  for (int p = 0; p < scene_->plateCount(); ++p)
+    if (!scene_->plateModelNames(p).isEmpty()) plates.push_back(p);
+  if (plates.empty()) return;
+  const QString ext = QString::fromLatin1(state_->printer.fileExtension());
+  const QFileInfo fi(path);
+  allBase_ = fi.absolutePath() + "/" + (fi.suffix().compare(ext.mid(1), Qt::CaseInsensitive) == 0 ? fi.completeBaseName() : fi.fileName());
+  allQueue_ = plates;
+  allDone_.clear();
+  allOk_ = 0;
+  allActive_ = true;
+  nextPlateJob();
+}
+
+void SlicePage::nextPlateJob() {
+  if (allQueue_.empty()) return;
+  const int p = allQueue_.front();
+  allQueue_.erase(allQueue_.begin());
+  scene_->setCurrentPlate(p);
+  refresh();
+  setOutputPath(QString("%1_%2%3").arg(allBase_).arg(p + 1).arg(QString::fromLatin1(state_->printer.fileExtension())));
+  startSlice();
+  if (!running_) {  // nothing to slice after all
+    allQueue_.clear();
+    allActive_ = false;
+    updateButtons();
+  }
 }
 
 QString SlicePage::autoOutputPath() const {
@@ -276,6 +366,7 @@ QString SlicePage::autoOutputPath() const {
       name = scene_->at(i).name;
       break;
     }
+  if (scene_->plateCount() > 1) name += QString("_%1").arg(scene_->currentPlate() + 1);  // one file per plate
   return QDir(dir).filePath(name + ext);
 }
 
@@ -352,6 +443,7 @@ void SlicePage::pullProfile() {
 }
 
 void SlicePage::refresh() {
+  fillPlateBox();
   updating_ = true;
   fillProfileBox();
   const rs::PrintProfile& p = state_->print;

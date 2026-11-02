@@ -40,6 +40,9 @@ class SlicePage : public QWidget {
   void startSlice();
   // Used by the quick-actions pipeline.
   void cancelRunning() { cancelSlice(); }
+  // Slices every plate with models into "<path without extension>_N<ext>", one after another.
+  void sliceAllPlatesTo(const QString& path);
+  bool slicingAll() const { return allActive_; }
   void sendNow() { sendToScaleX(); }
   // The scene or the profile changed outside this page: the saved file (if any) is out of date.
   void markStale() {
@@ -78,6 +81,9 @@ class SlicePage : public QWidget {
   void pullProfile();
   void updateNumbers();
   void fillProfileBox();
+  void fillPlateBox();
+  void sliceAllPlates();
+  void nextPlateJob();
 
   Scene* scene_;
   AppState* state_;
@@ -92,8 +98,13 @@ class SlicePage : public QWidget {
   QScrollArea* modelsBox_;
   QString outPath_;  // the slice file of the last or the next job
   QProgressBar* progress_;
-  QPushButton *goBtn_, *cancelBtn_, *sendBtn_;
-  QComboBox* profileBox_;
+  QPushButton *goBtn_, *cancelBtn_, *sendBtn_, *allBtn_;
+  QComboBox *profileBox_, *plateBox_;
+  std::vector<int> allQueue_;  // plates still to slice by "slice all plates"
+  QString allBase_;            // their file name without the "_N" and extension
+  QStringList allDone_;        // one line per plate sliced so far
+  int allOk_ = 0;
+  bool allActive_ = false;     // "slice all plates" is running
   QElapsedTimer sliceTimer_;
   bool pendingSend_ = false;  // send the slice as soon as the running job has saved it
   bool stale_ = true;         // the scene or the profile changed since the file was written

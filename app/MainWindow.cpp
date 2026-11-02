@@ -499,6 +499,58 @@ QWidget* MainWindow::buildPrinterBar() {
   return bar;
 }
 
+QWidget* MainWindow::buildPlateBar() {
+  auto* bar = new QWidget;
+  bar->setObjectName("printerBar");
+  bar->setFixedHeight(36);
+  auto* h = new QHBoxLayout(bar);
+  h->setContentsMargins(8, 0, 8, 0);
+  h->setSpacing(4);
+  plates_ = new QTabBar;
+  plates_->setObjectName("printers");
+  plates_->setDrawBase(false);
+  plates_->setExpanding(false);
+  plates_->setUsesScrollButtons(true);
+  plates_->setContextMenuPolicy(Qt::CustomContextMenu);
+  h->addWidget(plates_, 1);
+  auto* plus = new QToolButton;
+  plus->setObjectName("iconBtn");
+  plus->setIcon(makeIcon(Ico::Plus, 16));
+  plus->setIconSize(QSize(16, 16));
+  plus->setFixedSize(26, 26);
+  plus->setToolTip(u8("Добавить стол"));
+  h->addWidget(plus);
+  connect(plus, &QToolButton::clicked, this, [this] { scene_.addPlate(); });
+  connect(plates_, &QTabBar::currentChanged, this, [this](int i) {
+    if (i >= 0) scene_.setCurrentPlate(i);
+  });
+  connect(plates_, &QWidget::customContextMenuRequested, this, [this](const QPoint& pos) {
+    const int p = plates_->tabAt(pos);
+    if (p < 0) return;
+    QMenu menu(this);
+    QAction* move = menu.addAction(u8("Перенести сюда выбранные модели"), this, [this, p] { scene_.moveSelectedToPlate(p); });
+    move->setEnabled(p != scene_.currentPlate() && scene_.selectedCount() > 0);
+    menu.addAction(scene_.plateCount() > 1 ? u8("Удалить стол") : u8("Очистить стол"), this,
+                   [this, p] { scene_.removePlate(p); });
+    menu.exec(plates_->mapToGlobal(pos));
+  });
+  connect(&scene_, &Scene::platesChanged, this, &MainWindow::refreshPlateTabs);
+  connect(&scene_, &Scene::changed, this, &MainWindow::refreshPlateTabs);  // the model counts
+  refreshPlateTabs();
+  return bar;
+}
+
+void MainWindow::refreshPlateTabs() {
+  const QSignalBlocker block(plates_);
+  while (plates_->count() > scene_.plateCount()) plates_->removeTab(plates_->count() - 1);
+  while (plates_->count() < scene_.plateCount()) plates_->addTab({});
+  for (int p = 0; p < scene_.plateCount(); ++p) {
+    const QString text = u8("%1 · %2").arg(scene_.plateName(p)).arg(scene_.plateModelCount(p));
+    if (plates_->tabText(p) != text) plates_->setTabText(p, text);
+  }
+  plates_->setCurrentIndex(scene_.currentPlate());
+}
+
 void MainWindow::rebuildPrinterTabs() {
   const QSignalBlocker block(printers_);
   while (printers_->count() > 0) printers_->removeTab(0);
@@ -538,13 +590,7 @@ QWidget* MainWindow::buildTransformPages() {
   pf->addRow("Y, " + u8("мм"), posY_);
   pf->addRow(u8("Подъём, мм"), lift_);
   auto* centerBtn = new QPushButton(u8("По центру"));
-  connect(centerBtn, &QPushButton::clicked, this, [this] {
-    const int i = scene_.selected();
-    if (i < 0) return;
-    scene_.pushUndo();
-    scene_.at(i).pl.position.x = scene_.at(i).pl.position.y = 0;
-    scene_.touch(i);
-  });
+  connect(centerBtn, &QPushButton::clicked, this, &MainWindow::centerSelection);
   pf->addRow(centerBtn);
   gap_ = dspin(0, 100, 1, 1);
   gap_->setValue(5);
@@ -776,6 +822,7 @@ void MainWindow::buildUi() {
   cv->addWidget(buildToolbar());
   view_ = new Viewport(&scene_);
   cv->addWidget(view_, 1);
+  cv->addWidget(buildPlateBar());
   cv->addWidget(buildPrinterBar());
   ph->addWidget(center, 1);
   ph->addWidget(buildRightPanel());
@@ -1155,11 +1202,30 @@ void MainWindow::buildCommands() {
     if (need()) scene_.removeSelected();
   });
   addCmd(mEdit, gEdit, "edit.selectAll", u8("Выбрать всё"), "Ctrl+A", [this] { scene_.selectAll(); });
+  mEdit->addSeparator();
+  addCmd(mEdit, gEdit, "plate.add", u8("Добавить стол"), "", [this] { scene_.addPlate(); });
+  addCmd(mEdit, gEdit, "plate.next", u8("Следующий стол"), "Ctrl+PgDown",
+         [this] { scene_.setCurrentPlate((scene_.currentPlate() + 1) % scene_.plateCount()); });
+  addCmd(mEdit, gEdit, "plate.prev", u8("Предыдущий стол"), "Ctrl+PgUp", [this] {
+    scene_.setCurrentPlate((scene_.currentPlate() + scene_.plateCount() - 1) % scene_.plateCount());
+  });
+  addCmd(mEdit, gEdit, "plate.moveNext", u8("Перенести выбранные на следующий стол"), "", [this, need] {
+    if (!need()) return;
+    if (scene_.plateCount() < 2) {  // the only plate: a second one is made for the models
+      scene_.addPlate();
+      scene_.setCurrentPlate(0);
+    }
+    scene_.moveSelectedToPlate((scene_.currentPlate() + 1) % scene_.plateCount());
+  });
+  addCmd(mEdit, gEdit, "plate.remove", u8("Удалить текущий стол"), "", [this] { scene_.removePlate(scene_.currentPlate()); });
 
   // Model
   addCmd(mModel, gModel, "tool.select", u8("Выделение"), "", [this] { setTool(Viewport::Tool::None); });
   addCmd(mModel, gModel, "tf.move", u8("Перемещение"), "Ctrl+M", [this] { setTool(Viewport::Tool::Move); });
-  addCmd(mModel, gModel, "tf.rotate", u8("Поворот"), "Ctrl+R", [this] { setTool(Viewport::Tool::Rotate); });
+  addCmd(mModel, gModel, "tf.center", u8("Выбранные — в центр стола"), "", [this, need] {
+    if (need()) centerSelection();
+  });
+  addCmd(mModel, gModel, "tf.rotate",u8("Поворот"), "Ctrl+R", [this] { setTool(Viewport::Tool::Rotate); });
   addCmd(mModel, gModel, "tf.scale", u8("Масштаб"), "Ctrl+Alt+S", [this] { setTool(Viewport::Tool::Scale); });
   addCmd(mModel, gModel, "tf.mirror", u8("Зеркало (по X)"), "Ctrl+I", [this, need] {
     if (need()) scene_.mirrorSelected();
@@ -1282,8 +1348,16 @@ void MainWindow::showAbout() {
   QMessageBox::about(this, u8("О программе"), text);
 }
 
+// The whole selection moves as one group: the middle of its bounds goes to the middle of the plate.
+void MainWindow::centerSelection() {
+  const rs::Box b = scene_.selectionBox();
+  if (!b.valid()) return;
+  const rs::Vec3 c = b.center();
+  if (std::fabs(c.x) > 1e-9 || std::fabs(c.y) > 1e-9) scene_.translateSelected({-c.x, -c.y, 0});
+}
+
 void MainWindow::newProject() {
-  scene_.clear();
+  scene_.clearAll();
   setProjectName({});
   if (stack_->currentIndex() != 0) modes_->setCurrentIndex(0);
   statusBar()->showMessage(u8("Проект очищен. Ctrl+Z вернёт модели"), 5000);
