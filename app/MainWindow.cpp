@@ -337,6 +337,8 @@ QWidget* MainWindow::buildToolbar() {
   vsep();
   h->addWidget(toolbarButton(u8("Раскладка"), Ico::Layout, "tf.arrange"));
   h->addWidget(toolbarButton(u8("К платформе"), Ico::Drop, "tf.align"));
+  vsep();
+  h->addWidget(toolbarButton(u8("Стол"), Ico::Plate, "plate.add"));
   h->addStretch(1);
   return tb;
 }
@@ -499,56 +501,22 @@ QWidget* MainWindow::buildPrinterBar() {
   return bar;
 }
 
-QWidget* MainWindow::buildPlateBar() {
-  auto* bar = new QWidget;
-  bar->setObjectName("printerBar");
-  bar->setFixedHeight(36);
-  auto* h = new QHBoxLayout(bar);
-  h->setContentsMargins(8, 0, 8, 0);
-  h->setSpacing(4);
-  plates_ = new QTabBar;
-  plates_->setObjectName("printers");
-  plates_->setDrawBase(false);
-  plates_->setExpanding(false);
-  plates_->setUsesScrollButtons(true);
-  plates_->setContextMenuPolicy(Qt::CustomContextMenu);
-  h->addWidget(plates_, 1);
-  auto* plus = new QToolButton;
-  plus->setObjectName("iconBtn");
-  plus->setIcon(makeIcon(Ico::Plus, 16));
-  plus->setIconSize(QSize(16, 16));
-  plus->setFixedSize(26, 26);
-  plus->setToolTip(u8("Добавить стол"));
-  h->addWidget(plus);
-  connect(plus, &QToolButton::clicked, this, [this] { scene_.addPlate(); });
-  connect(plates_, &QTabBar::currentChanged, this, [this](int i) {
-    if (i >= 0) scene_.setCurrentPlate(i);
-  });
-  connect(plates_, &QWidget::customContextMenuRequested, this, [this](const QPoint& pos) {
-    const int p = plates_->tabAt(pos);
-    if (p < 0) return;
-    QMenu menu(this);
-    QAction* move = menu.addAction(u8("Перенести сюда выбранные модели"), this, [this, p] { scene_.moveSelectedToPlate(p); });
-    move->setEnabled(p != scene_.currentPlate() && scene_.selectedCount() > 0);
+// Right click on the 3D view: what can be done with the plate under the cursor.
+void MainWindow::plateMenu(int p, const QPoint& globalPos) {
+  QMenu menu(this);
+  if (p >= 0) {
+    menu.addSection(u8("%1 · моделей: %2").arg(scene_.plateName(p)).arg(scene_.plateModelCount(p)));
+    if (p != scene_.currentPlate()) {
+      menu.addAction(u8("Сделать текущим"), this, [this, p] { scene_.setCurrentPlate(p); });
+      QAction* move = menu.addAction(u8("Перенести сюда выбранные модели"), this, [this, p] { scene_.moveSelectedToPlate(p); });
+      move->setEnabled(scene_.selectedCount() > 0);
+    }
     menu.addAction(scene_.plateCount() > 1 ? u8("Удалить стол") : u8("Очистить стол"), this,
                    [this, p] { scene_.removePlate(p); });
-    menu.exec(plates_->mapToGlobal(pos));
-  });
-  connect(&scene_, &Scene::platesChanged, this, &MainWindow::refreshPlateTabs);
-  connect(&scene_, &Scene::changed, this, &MainWindow::refreshPlateTabs);  // the model counts
-  refreshPlateTabs();
-  return bar;
-}
-
-void MainWindow::refreshPlateTabs() {
-  const QSignalBlocker block(plates_);
-  while (plates_->count() > scene_.plateCount()) plates_->removeTab(plates_->count() - 1);
-  while (plates_->count() < scene_.plateCount()) plates_->addTab({});
-  for (int p = 0; p < scene_.plateCount(); ++p) {
-    const QString text = u8("%1 · %2").arg(scene_.plateName(p)).arg(scene_.plateModelCount(p));
-    if (plates_->tabText(p) != text) plates_->setTabText(p, text);
+    menu.addSeparator();
   }
-  plates_->setCurrentIndex(scene_.currentPlate());
+  menu.addAction(makeIcon(Ico::Plate, 16), u8("Добавить стол"), this, [this] { scene_.addPlate(); });
+  menu.exec(globalPos);
 }
 
 void MainWindow::rebuildPrinterTabs() {
@@ -822,8 +790,8 @@ void MainWindow::buildUi() {
   cv->addWidget(buildToolbar());
   view_ = new Viewport(&scene_);
   cv->addWidget(view_, 1);
-  cv->addWidget(buildPlateBar());
   cv->addWidget(buildPrinterBar());
+  connect(view_, &Viewport::plateMenuRequested, this, &MainWindow::plateMenu);
   ph->addWidget(center, 1);
   ph->addWidget(buildRightPanel());
   stack_->addWidget(prepare);

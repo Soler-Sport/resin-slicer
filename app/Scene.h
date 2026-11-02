@@ -100,8 +100,15 @@ class Scene : public QObject {
   int addPlate();                    // a new empty plate, which becomes the current one
   void removePlate(int p);           // the last plate is emptied instead
   void clearAll();                   // a new project: one empty plate (one undo step)
-  // Moves the selected models to plate p, keeping their place on the plate.
-  void moveSelectedToPlate(int p);
+  // Moves the selected models to plate p, shifted by (dx, dy) in the plate's coordinates (0, 0 keeps the place).
+  void moveSelectedToPlate(int p, double dx = 0, double dy = 0);
+  // How the models of plate p are placed (the current plate's too), for drawing the plates side by side.
+  struct PlacedModel {
+    std::shared_ptr<rs::Mesh> base;
+    rs::Placement pl;  // position.z included
+    bool visible = true;
+  };
+  std::vector<PlacedModel> plateModels(int p) const;
   // The visible models of plate p in world coordinates, and their names (the file names with `fileNames`).
   rs::Mesh plateWorld(int p) const;
   QStringList plateModelNames(int p, bool fileNames = false) const;

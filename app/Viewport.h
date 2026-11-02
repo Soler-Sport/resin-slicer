@@ -25,8 +25,9 @@ class Viewport : public QOpenGLWidget, protected QOpenGLFunctions {
   explicit Viewport(Scene* scene, QWidget* parent = nullptr);
   ~Viewport() override;
 
+  // Sets the platform and frames all plates.
   void setPrinter(const rs::PrinterProfile& p);
-  // 0 isometric, 1 top, 2 front, 3 left, 4 back, 5 right, 6 bottom
+  // 0 isometric, 1 top, 2 front, 3 left, 4 back, 5 right, 6 bottom; aimed at the middle of all plates
   void setPreset(int preset);
   // Centres the camera on the visible models.
   void fitAll();
@@ -51,6 +52,8 @@ class Viewport : public QOpenGLWidget, protected QOpenGLFunctions {
  signals:
   void cameraChanged(float yawDeg, float pitchDeg);
   void picked(int index);
+  // Right click without turning the camera: plate under the cursor (-1 outside all plates).
+  void plateMenuRequested(int plate, const QPoint& globalPos);
   // Live readout while a gizmo handle is dragged; empty when the drag ends.
   void gizmoInfo(const QString& text);
 
@@ -89,6 +92,18 @@ class Viewport : public QOpenGLWidget, protected QOpenGLFunctions {
     double degrees = 0;
     QVector3D factors{1, 1, 1};
   };
+
+  // The plates lie side by side as in OrcaSlicer, in rows of ceil(sqrt(n)). The camera works in the coordinates
+  // of the current plate; plate p is drawn shifted by plateShift(p) = its place minus the current plate's place.
+  QVector3D platePlace(int p) const;
+  QVector3D plateShift(int p) const { return platePlace(p) - platePlace(scene_->currentPlate()); }
+  int plateAt(const QPoint& pos) const;  // the plate under the cursor (on the ground), -1 outside all
+  int plateAtPoint(const QVector3D& ground) const;
+  QVector3D allPlatesCenter() const;      // in the current plate's coordinates
+  float allPlatesDist() const;            // camera distance that frames all plates
+  void platesChanged();                   // keeps the camera still when the current plate changes
+  // Ends a move of the selection by `delta`: dropped on another plate it moves there.
+  void commitMove(const QVector3D& delta);
 
   void rebuild();
   Gpu upload(const std::vector<float>& data);
@@ -146,6 +161,8 @@ class Viewport : public QOpenGLWidget, protected QOpenGLFunctions {
 
   float yaw_ = -55.f, pitch_ = 32.f, dist_ = 900.f;
   QVector3D target_{0, 0, 0};
+  QVector3D lastPlace_;  // the place of the current plate when the view last saw it
+  int lastPlateCount_ = 1;
   QPoint lastPos_, pressPos_;
   bool moved_ = false;
   bool xray_ = false, ortho_ = false, uniformScale_ = true;

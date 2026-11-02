@@ -169,7 +169,14 @@ void Scene::clearAll() {
   emit platesChanged();
 }
 
-void Scene::moveSelectedToPlate(int p) {
+std::vector<Scene::PlacedModel> Scene::plateModels(int p) const {
+  std::vector<PlacedModel> r;
+  if (p < 0 || p >= plateCount()) return r;
+  for (const ItemState& st : plateItems(p)) r.push_back({st.base, st.pl, st.visible});
+  return r;
+}
+
+void Scene::moveSelectedToPlate(int p, double dx, double dy) {
   if (p < 0 || p >= plateCount() || p == plate_ || selectedCount() == 0 || batch_ > 0) return;
   pushUndo();
   std::vector<ItemState>& target = plates_[static_cast<size_t>(p)].items;
@@ -177,6 +184,8 @@ void Scene::moveSelectedToPlate(int p) {
     if (m.selected) {
       ItemState s = stateOf(m);
       s.selected = false;
+      s.pl.position.x += dx;
+      s.pl.position.y += dy;
       target.push_back(std::move(s));
     }
   items_.erase(std::remove_if(items_.begin(), items_.end(), [](const ModelItem& m) { return m.selected; }), items_.end());

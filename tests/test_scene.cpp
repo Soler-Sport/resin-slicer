@@ -284,6 +284,13 @@ TEST(plates_keep_their_own_models) {
   CHECK(s.currentPlate() == 0 && s.count() == 2 && s.plateModelCount(1) == 1);
   s.redo();
   CHECK(s.count() == 1 && s.plateModelCount(1) == 2);
+
+  // dropped on another plate with a shift: the place on the new plate is shifted too
+  s.selectAll();
+  s.moveSelectedToPlate(1, -30, 12);
+  const std::vector<Scene::PlacedModel> on1 = s.plateModels(1);
+  CHECK(on1.size() == 3 && std::fabs(on1[2].pl.position.x + 30) < 1e-9 && std::fabs(on1[2].pl.position.y - 12) < 1e-9);
+  CHECK(s.count() == 0 && s.plateModels(0).empty());
 }
 
 TEST(removing_plates) {

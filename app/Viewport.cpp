@@ -204,6 +204,86 @@ Viewport::Viewport(Scene* scene, QWidget* parent) : QOpenGLWidget(parent), scene
     if (mdrag_.active) endModelDrag(false);
     update();
   });
+  connect(scene_, &Scene::platesChanged, this, &Viewport::platesChanged);
+}
+
+// ------------------------------------------------------------------ plates
+
+QVector3D Viewport::platePlace(int p) const {
+  const int n = std::max(1, scene_->plateCount());
+  const int cols = static_cast<int>(std::ceil(std::sqrt(static_cast<double>(n))));
+  const float stepX = static_cast<float>(printer_.sizeX) * 1.2f + 20.f;
+  const float stepY = static_cast<float>(printer_.sizeY) * 1.2f + frameLip(printer_) + 20.f;
+  return QVector3D(static_cast<float>(p % cols) * stepX, -static_cast<float>(p / cols) * stepY, 0.f);  // rows go to the front
+}
+
+int Viewport::plateAtPoint(const QVector3D& ground) const {
+  const float hx = static_cast<float>(printer_.sizeX) / 2, hy = static_cast<float>(printer_.sizeY) / 2;
+  for (int p = 0; p < scene_->plateCount(); ++p) {
+    const V3 q = ground - plateShift(p);
+    if (std::fabs(q.x()) <= hx && q.y() <= hy && q.y() >= -hy - frameLip(printer_)) return p;
+  }
+  return -1;
+}
+
+int Viewport::plateAt(const QPoint& pos) const {
+  const Ray r = rayAt(pos);
+  V3 hit;
+  if (!planeHit(r.origin, r.dir, V3(0, 0, 0), V3(0, 0, 1), hit)) return -1;
+  return plateAtPoint(hit);
+}
+
+QVector3D Viewport::allPlatesCenter() const {
+  QVector3D lo = plateShift(0), hi = lo;
+  for (int p = 1; p < scene_->plateCount(); ++p) {
+    const QVector3D s = plateShift(p);
+    lo = QVector3D(std::min(lo.x(), s.x()), std::min(lo.y(), s.y()), 0);
+    hi = QVector3D(std::max(hi.x(), s.x()), std::max(hi.y(), s.y()), 0);
+  }
+  return (lo + hi) * 0.5f;
+}
+
+float Viewport::allPlatesDist() const {
+  QVector3D lo = platePlace(0), hi = lo;
+  for (int p = 1; p < scene_->plateCount(); ++p) {
+    const QVector3D s = platePlace(p);
+    lo = QVector3D(std::min(lo.x(), s.x()), std::min(lo.y(), s.y()), 0);
+    hi = QVector3D(std::max(hi.x(), s.x()), std::max(hi.y(), s.y()), 0);
+  }
+  const float w = hi.x() - lo.x() + static_cast<float>(printer_.sizeX);
+  const float h = hi.y() - lo.y() + static_cast<float>(printer_.sizeY);
+  // half-extent / tan(fov/2), with margin for the isometric tilt
+  return std::clamp(std::max(w, h) * 0.5f / std::tan(kFov * 0.5f * kDeg) * 1.15f, 40.f, 6000.f);
+}
+
+void Viewport::platesChanged() {
+  if (drag_.active) endDrag(false);
+  if (mdrag_.active || mdrag_.pending) endModelDrag(false);
+  const QVector3D place = platePlace(scene_->currentPlate());
+  if (scene_->plateCount() != lastPlateCount_) {  // a plate came or went: show them all
+    lastPlateCount_ = scene_->plateCount();
+    target_ = allPlatesCenter();
+    dist_ = allPlatesDist();
+  } else {
+    target_ += lastPlace_ - place;  // another plate became current: the picture stays where it is
+  }
+  lastPlace_ = place;
+  dirty_ = true;
+  update();
+}
+
+void Viewport::commitMove(const QVector3D& delta) {
+  const rs::Box b = scene_->selectionBox();
+  if (b.valid()) {
+    const rs::Vec3 c = b.center();
+    const int p = plateAtPoint(V3(static_cast<float>(c.x), static_cast<float>(c.y), 0.f) + V3(delta.x(), delta.y(), 0.f));
+    if (p >= 0 && p != scene_->currentPlate()) {  // dropped on another plate: moved there, same place on screen
+      const QVector3D d = delta - plateShift(p);
+      scene_->moveSelectedToPlate(p, d.x(), d.y());
+      return;
+    }
+  }
+  scene_->translateSelected({delta.x(), delta.y(), delta.z()});
 }
 
 Viewport::~Viewport() {
@@ -223,9 +303,10 @@ Viewport::~Viewport() {
 void Viewport::setPrinter(const rs::PrinterProfile& p) {
   printer_ = p;
   dirty_ = true;
-  // Fit the platform: half-extent / tan(fov/2), with margin for the isometric tilt.
-  dist_ = static_cast<float>(std::max(p.sizeX, p.sizeY) * 0.5 / std::tan(kFov * 0.5f * kDeg) * 1.15);
-  target_ = QVector3D(0, 0, 0);
+  dist_ = allPlatesDist();
+  target_ = allPlatesCenter();
+  lastPlace_ = platePlace(scene_->currentPlate());
+  lastPlateCount_ = scene_->plateCount();
   update();
 }
 
@@ -239,7 +320,7 @@ void Viewport::setPreset(int preset) {
     case 6: yaw_ = -90.f; pitch_ = -89.f; break;  // bottom
     default: yaw_ = -55.f; pitch_ = 32.f; break;
   }
-  target_ = QVector3D(0, 0, 0);
+  target_ = allPlatesCenter();
   update();
   emit cameraChanged(yaw_, pitch_);
 }
@@ -374,8 +455,10 @@ void Viewport::rebuild() {
   // One GPU buffer per distinct mesh: copies of a model share it and only differ by their placement matrix, so
   // moving, copying or deleting models never re-uploads geometry.
   std::map<const rs::Mesh*, BaseGpu> next;
-  for (int i = 0; i < scene_->count(); ++i) {
-    const std::shared_ptr<rs::Mesh>& base = scene_->at(i).base;
+  std::vector<std::shared_ptr<rs::Mesh>> bases;  // of every plate: the others are drawn too
+  for (int p = 0; p < scene_->plateCount(); ++p)
+    for (const Scene::PlacedModel& m : scene_->plateModels(p)) bases.push_back(m.base);
+  for (const std::shared_ptr<rs::Mesh>& base : bases) {
     if (!base || next.count(base.get())) continue;
     auto old = baseGpu_.find(base.get());
     if (old != baseGpu_.end() && !old->second.owner.expired()) {
@@ -500,12 +583,32 @@ void Viewport::paintGL() {
   setModel(QMatrix4x4());
   prog_.setUniformValue("clipZ", 1e9f);
 
-  draw(platform_, GL_TRIANGLES, QVector4D(0.205f, 0.205f, 0.215f, 1.f), true);
-  draw(grid_, GL_LINES, QVector4D(0.31f, 0.31f, 0.325f, 1.f), true);
-  draw(border_, GL_LINES, QVector4D(0.78f, 0.80f, 0.82f, 1.f), true);
-  draw(frame_, GL_TRIANGLES, QVector4D(0.27f, 0.27f, 0.285f, 1.f), true);
-  draw(frameBorder_, GL_LINES, QVector4D(0.62f, 0.64f, 0.67f, 1.f), true);
-  for (int a = 0; a < 3; ++a) draw(originAxis_[a], GL_TRIANGLES, axisColor(a, false), true);
+  // every plate, the current one with a bright border; the models of the others are drawn lighter and can't be
+  // picked until their plate is clicked
+  const int cur = scene_->currentPlate();
+  for (int p = 0; p < scene_->plateCount(); ++p) {
+    QMatrix4x4 shift;
+    shift.translate(plateShift(p));
+    setModel(shift);
+    const bool here = p == cur;
+    draw(platform_, GL_TRIANGLES, here ? QVector4D(0.205f, 0.205f, 0.215f, 1.f) : QVector4D(0.18f, 0.18f, 0.19f, 1.f), true);
+    draw(grid_, GL_LINES, QVector4D(0.31f, 0.31f, 0.325f, 1.f), true);
+    draw(border_, GL_LINES, here ? QVector4D(0.78f, 0.80f, 0.82f, 1.f) : QVector4D(0.40f, 0.41f, 0.43f, 1.f), true);
+    draw(frame_, GL_TRIANGLES, QVector4D(0.27f, 0.27f, 0.285f, 1.f), true);
+    draw(frameBorder_, GL_LINES, here ? QVector4D(0.62f, 0.64f, 0.67f, 1.f) : QVector4D(0.36f, 0.37f, 0.39f, 1.f), true);
+    if (here) {
+      for (int a = 0; a < 3; ++a) draw(originAxis_[a], GL_TRIANGLES, axisColor(a, false), true);
+      continue;
+    }
+    for (const Scene::PlacedModel& m : scene_->plateModels(p)) {
+      if (!m.visible) continue;
+      const auto gpu = baseGpu_.find(m.base.get());
+      if (gpu == baseGpu_.end()) continue;
+      setModel(shift * placementMatrix(m.pl));
+      draw(gpu->second.gpu, GL_TRIANGLES, QVector4D(0.55f, 0.57f, 0.60f, 1.f), false);
+    }
+  }
+  setModel(QMatrix4x4());
   // The full-height build volume is only shown when a model reaches near the height limit.
   bool nearTop = false;
   for (int i = 0; i < scene_->count(); ++i)
@@ -592,27 +695,58 @@ void Viewport::paintLabels(QPainter& p) const {
   const double lip = frameLip(printer_);
   const double s = lip * 0.5 / br.height();
   const double x0 = -br.width() * s / 2, yTop = -printer_.sizeY / 2 - lip * 0.25;
-  auto onFloor = [&](double px, double py) {
-    return project(vp, V3(static_cast<float>(x0 + (px - br.left()) * s), static_cast<float>(yTop - (py - br.top()) * s), 0.f));
-  };
-  QPolygonF from, to;
-  from << br.topLeft() << br.topRight() << br.bottomRight() << br.bottomLeft();
-  to << onFloor(br.left(), br.top()) << onFloor(br.right(), br.top()) << onFloor(br.right(), br.bottom())
-     << onFloor(br.left(), br.bottom());
-  double area = 0;
-  bool seen = true;
-  for (int i = 0; i < 4; ++i) {
-    const QPointF &a = to[i], &b = to[(i + 1) % 4];
-    area += a.x() * b.y() - b.x() * a.y();
-    seen = seen && std::fabs(a.x()) < 1e5 && std::fabs(a.y()) < 1e5;
-  }
-  QTransform t;
-  if (seen && area > 0 && QTransform::quadToQuad(from, to, t)) {
+  // Sets a transform that lays the rectangle `src` (painter units, y down) on the floor of a plate, its top
+  // left corner at (x, y) mm, `scale` mm per unit; false when that part of the floor is not seen from above.
+  auto layOnFloor = [&](const QRectF& src, const V3& shift, double x, double y, double scale) {
+    QPolygonF from, to;
+    from << src.topLeft() << src.topRight() << src.bottomRight() << src.bottomLeft();
+    for (const QPointF& c : from)
+      to << project(vp, shift + V3(static_cast<float>(x + (c.x() - src.left()) * scale),
+                                   static_cast<float>(y - (c.y() - src.top()) * scale), 0.f));
+    double area = 0;
+    for (int i = 0; i < 4; ++i) {
+      const QPointF &a = to[i], &b = to[(i + 1) % 4];
+      if (std::fabs(a.x()) > 1e5 || std::fabs(a.y()) > 1e5) return false;
+      area += a.x() * b.y() - b.x() * a.y();
+    }
+    QTransform t;
+    if (area <= 0 || !QTransform::quadToQuad(from, to, t)) return false;
     p.setTransform(t);
-    p.setPen(Qt::NoPen);
-    p.setBrush(QColor(150, 156, 164));
-    p.drawPath(path);
-    p.resetTransform();
+    return true;
+  };
+
+  const int cur = scene_->currentPlate();
+  p.setPen(Qt::NoPen);
+  for (int plate = 0; plate < scene_->plateCount(); ++plate) {
+    if (layOnFloor(br, plateShift(plate), x0, yTop, s)) {
+      p.setBrush(plate == cur ? QColor(150, 156, 164) : QColor(105, 110, 116));
+      p.drawPath(path);
+      p.resetTransform();
+    }
+  }
+
+  // The plate numbers lie on the floor in the back left corner of each plate (blue for the current one), as
+  // in OrcaSlicer: they turn and shrink with the plate instead of hanging in front of the camera.
+  if (scene_->plateCount() > 1) {
+    const double side = std::clamp(std::min(printer_.sizeX, printer_.sizeY) * 0.11, 10.0, 28.0);
+    const double margin = side * 0.3;
+    const QRectF box(0, 0, 100, 100);
+    for (int plate = 0; plate < scene_->plateCount(); ++plate) {
+      QPainterPath digits;
+      digits.addText(0, 0, font, QString::number(plate + 1));
+      const QRectF db = digits.boundingRect();
+      const double k = std::min(56.0 / db.height(), 76.0 / db.width());
+      QTransform fit;
+      fit.translate(50 - db.center().x() * k, 50 - db.center().y() * k);
+      fit.scale(k, k);
+      if (!layOnFloor(box, plateShift(plate), -printer_.sizeX / 2 + margin, printer_.sizeY / 2 - margin, side / 100))
+        continue;
+      p.setBrush(plate == cur ? QColor(26, 140, 255) : QColor(70, 72, 76));
+      p.drawRoundedRect(box, 18, 18);
+      p.setBrush(Qt::white);
+      p.drawPath(fit.map(digits));
+      p.resetTransform();
+    }
   }
 
   // the letters of the origin axes, beyond the arrow tips
@@ -926,7 +1060,7 @@ void Viewport::endDrag(bool commit) {
   emit gizmoInfo(QString());
   if (commit && d.active && d.moved) {
     if (d.tool == Tool::Move) {
-      scene_->translateSelected({d.delta.x(), d.delta.y(), d.delta.z()});
+      commitMove(d.delta);
     } else if (d.tool == Tool::Rotate && std::fabs(d.degrees) > 1e-6) {
       const rs::Mat3 m = d.handle == 0   ? rs::Mat3::rotationX(d.degrees)
                          : d.handle == 1 ? rs::Mat3::rotationY(d.degrees)
@@ -952,7 +1086,18 @@ void Viewport::mousePressEvent(QMouseEvent* e) {
     return;
   }
   QVector3D hit;
-  const int i = pickHit(e->pos(), &hit);
+  int i = pickHit(e->pos(), &hit);
+  if (i < 0) {  // a click on another plate makes it the current one, and picks its model under the cursor
+    const int p = plateAt(e->pos());
+    if (p >= 0 && p != scene_->currentPlate()) {
+      scene_->setCurrentPlate(p);
+      i = pickHit(e->pos(), &hit);
+      if (i < 0) {
+        scene_->select(-1);
+        return;
+      }
+    }
+  }
   const bool additive = e->modifiers() & (Qt::ControlModifier | Qt::ShiftModifier);
   if (i >= 0) {
     // Pressing a model selects it at once, and holding the button drags the selected models over the platform.
@@ -991,8 +1136,7 @@ void Viewport::endModelDrag(bool commit) {
   mdrag_ = ModelDrag();
   preview_ = QMatrix4x4();
   emit gizmoInfo(QString());
-  if (commit && d.active && (d.delta.x() != 0 || d.delta.y() != 0))
-    scene_->translateSelected({d.delta.x(), d.delta.y(), 0});
+  if (commit && d.active && (d.delta.x() != 0 || d.delta.y() != 0)) commitMove(QVector3D(d.delta.x(), d.delta.y(), 0));
   update();
 }
 
@@ -1061,6 +1205,10 @@ void Viewport::mouseMoveEvent(QMouseEvent* e) {
 }
 
 void Viewport::mouseReleaseEvent(QMouseEvent* e) {
+  if (e->button() == Qt::RightButton && !moved_) {  // a right click that did not turn the camera
+    emit plateMenuRequested(plateAt(e->pos()), e->globalPosition().toPoint());
+    return;
+  }
   if (e->button() != Qt::LeftButton) return;
   if (drag_.active) {
     endDrag(true);

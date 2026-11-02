@@ -123,9 +123,8 @@ class MainWindow : public QMainWindow {
   QWidget* buildToolbar();
   QWidget* buildRightPanel();
   QWidget* buildPrinterBar();
-  // The build plates of the project: a tab per plate with its model count, "+" adds one.
-  QWidget* buildPlateBar();
-  void refreshPlateTabs();
+  // The menu of a build plate (right click on the 3D view); -1: outside all plates.
+  void plateMenu(int plate, const QPoint& globalPos);
   void buildOverlays();
   void buildCommands();
   QWidget* buildTransformPages();
@@ -190,7 +189,6 @@ class MainWindow : public QMainWindow {
   QListWidget* profileList_ = nullptr;
   QTabBar* modes_ = nullptr;
   QTabBar* printers_ = nullptr;
-  QTabBar* plates_ = nullptr;
   QStackedWidget* stack_ = nullptr;
   QStackedWidget* transformPages_ = nullptr;
   SlicePage* slicePage_ = nullptr;
