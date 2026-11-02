@@ -83,6 +83,7 @@ class SlicePage : public QWidget {
   LayerView* view_;
   QSlider* slider_;
   QLabel *fmtLabel_, *layerInfo_, *areaInfo_, *timeCard_, *resinCard_, *volumeCard_, *layersCard_, *warn_, *warnCap_, *progressLabel_;
+  QLabel *modelsCap_, *models_;  // names and number of the models being sliced
   QLineEdit* fileEdit_;
   QProgressBar* progress_;
   QPushButton *goBtn_, *cancelBtn_, *sendBtn_;

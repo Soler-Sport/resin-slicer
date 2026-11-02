@@ -7,7 +7,9 @@
 #include <QGridLayout>
 #include <QHBoxLayout>
 #include <QKeyEvent>
+#include <QMap>
 #include <QMessageBox>
+#include <QRegularExpression>
 #include <QVBoxLayout>
 #include <algorithm>
 #include <chrono>
@@ -48,6 +50,35 @@ QString clockText(double secs) {
 QString duration(double secs) {
   const int m = static_cast<int>(secs / 60.0 + 0.5);
   return m >= 60 ? QString::fromUtf8("%1 ч %2 мин").arg(m / 60).arg(m % 60) : QString::fromUtf8("%1 мин").arg(m);
+}
+
+// The models on the plate as slm_chitu_send shows a composition: equal names grouped as "name ×N", biggest
+// group first. Past three names the groups are taken by article (the leading code, WW-35001_W_L.stl ->
+// WW-35001) and the full list goes to the tooltip.
+struct ModelSummary {
+  QString text, tooltip;
+};
+
+ModelSummary summarizeModels(const QStringList& names) {
+  auto grouped = [](const QStringList& keys) {
+    QMap<QString, int> counts;
+    for (const QString& k : keys) ++counts[k];
+    QList<QPair<QString, int>> g;
+    for (auto it = counts.cbegin(); it != counts.cend(); ++it) g.append({it.key(), it.value()});
+    std::stable_sort(g.begin(), g.end(), [](const auto& a, const auto& b) { return a.second > b.second; });
+    QStringList parts;
+    for (const auto& p : g) parts << (p.second == 1 ? p.first : QString::fromUtf8("%1 ×%2").arg(p.first).arg(p.second));
+    return QPair<int, QString>(static_cast<int>(g.size()), parts.join(", "));
+  };
+  const auto byName = grouped(names);
+  if (byName.first <= 3) return {byName.second, {}};
+  static const QRegularExpression article("^[A-Za-z]{1,4}-?\\d{3,}");
+  QStringList keys;
+  for (const QString& n : names) {
+    const QRegularExpressionMatch m = article.match(n);
+    keys << (m.hasMatch() ? m.captured(0) : n);
+  }
+  return {grouped(keys).second, byName.second};
 }
 
 }  // namespace
@@ -181,6 +212,11 @@ void SlicePage::buildUi() {
   fmtLabel_->setObjectName("muted");
   fmtLabel_->setWordWrap(true);
   rv->addWidget(fmtLabel_);
+  modelsCap_ = caption(QString::fromUtf8("Модели"));
+  rv->addWidget(modelsCap_);
+  models_ = new QLabel;
+  models_->setWordWrap(true);
+  rv->addWidget(models_);
   warnCap_ = caption(QString::fromUtf8("Предупреждения"));
   rv->addWidget(warnCap_);
   warn_ = new QLabel;
@@ -389,6 +425,15 @@ void SlicePage::updateNumbers() {
                                   : QStringLiteral("—"));
   volumeCard_->setText(layerCount_ ? QString::fromUtf8("%1 мл").arg(volume / 1000.0, 0, 'f', 1) : QStringLiteral("—"));
   layersCard_->setText(layerCount_ ? QString::number(layerCount_) : QStringLiteral("—"));
+  QStringList names;
+  for (int i = 0; i < scene_->count(); ++i)
+    if (scene_->at(i).visible) names << scene_->at(i).name;
+  const ModelSummary ms = summarizeModels(names);
+  modelsCap_->setText(QString::fromUtf8("МОДЕЛИ · %1").arg(names.size()));
+  models_->setText(ms.text);
+  models_->setToolTip(ms.tooltip);
+  modelsCap_->setVisible(!names.isEmpty());
+  models_->setVisible(!names.isEmpty());
   QStringList w;
   const rs::Box b = scene_->combinedBox();
   const rs::PrinterProfile& pr = state_->printer;
