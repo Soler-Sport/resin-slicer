@@ -1,4 +1,5 @@
 #include "rs/mesh_io.h"
+#include "fs_path.h"
 
 #include <algorithm>
 #include <cctype>
@@ -13,7 +14,7 @@ namespace rs {
 namespace {
 
 bool readFile(const std::string& path, std::vector<uint8_t>& data, std::string& err) {
-  std::ifstream f(path, std::ios::binary);
+  std::ifstream f(rs::fsPath(path), std::ios::binary);
   if (!f) {
     err = "cannot open file: " + path;
     return false;
@@ -98,7 +99,7 @@ bool loadSTL(const std::string& path, Mesh& out, std::string& err) {
 }
 
 bool loadOBJ(const std::string& path, Mesh& out, std::string& err) {
-  std::ifstream f(path);
+  std::ifstream f(rs::fsPath(path));
   if (!f) {
     err = "cannot open file: " + path;
     return false;
@@ -284,7 +285,7 @@ bool loadPLY(const std::string& path, Mesh& out, std::string& err) {
 }
 
 bool saveSTL(const std::string& path, const Mesh& mesh, std::string& err) {
-  std::ofstream f(path, std::ios::binary);
+  std::ofstream f(rs::fsPath(path), std::ios::binary);
   if (!f) {
     err = "cannot create file: " + path;
     return false;

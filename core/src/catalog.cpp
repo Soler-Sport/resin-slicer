@@ -1,4 +1,5 @@
 #include "rs/catalog.h"
+#include "fs_path.h"
 
 #include <algorithm>
 #include <cctype>
@@ -156,7 +157,7 @@ bool Catalog::loadText(const std::string& text, std::string& err) {
 }
 
 bool Catalog::loadFile(const std::string& path, std::string& err) {
-  std::ifstream f(path, std::ios::binary);
+  std::ifstream f(rs::fsPath(path), std::ios::binary);
   if (!f) {
     err = "cannot open file: " + path;
     return false;

@@ -1,4 +1,5 @@
 #include "rs/goo_writer.h"
+#include "fs_path.h"
 
 #include <cstdio>
 #include <cstring>
@@ -35,7 +36,7 @@ struct Buf {
 class HashedFile {
  public:
   bool open(const std::string& path) {
-    f_.open(path, std::ios::binary | std::ios::trunc);
+    f_.open(rs::fsPath(path), std::ios::binary | std::ios::trunc);
     return static_cast<bool>(f_);
   }
   void write(const void* p, size_t n) {

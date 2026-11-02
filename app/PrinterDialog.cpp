@@ -505,32 +505,22 @@ QWidget* PrinterDialog::buildAdvancedTab() {
 }
 
 QWidget* PrinterDialog::buildSendTab() {
-  // Sending: the ScaleX LAN Manager address handed to slm_chitu_send, and where that app lives.
-  const ScaleXBridge::Settings sx = ScaleXBridge::loadSettings();
-  scaleHost_ = new QLineEdit(sx.host);
-  scaleHost_->setPlaceholderText(u8("пусто = адрес из настроек slm_chitu_send"));
-  scalePort_ = ispin(0, 65535);
-  scalePort_->setSpecialValueText(u8("не задан"));
-  scalePort_->setValue(sx.port);
-  installDir_ = new QLineEdit(QDir::toNativeSeparators(sx.installDir));
-  auto* browseDir = new QPushButton("…");
-  browseDir->setFixedWidth(36);
+  // Sending: the ScaleX LAN Manager the "Отправить в ScaleX" window talks to.
+  const sx::Address a = sx::loadAddress();
+  scaleHost_ = new QLineEdit(a.host);
+  scalePort_ = ispin(1, 65535);
+  scalePort_->setValue(a.port);
   auto* testBtn = new QPushButton(u8("Проверить соединение"));
   scaleResult_ = new QLabel;
   scaleResult_->setObjectName("muted");
   scaleResult_->setWordWrap(true);
-  auto* dirRow = new QHBoxLayout;
-  dirRow->addWidget(installDir_);
-  dirRow->addWidget(browseDir);
   auto* w = new QWidget;
   auto* sf = new QFormLayout(w);
   sf->addRow(u8("Адрес ScaleX LAN Manager"), scaleHost_);
   sf->addRow(u8("Порт"), scalePort_);
   sf->addRow(testBtn);
   sf->addRow(scaleResult_);
-  sf->addRow(u8("Папка slm_chitu_send"), dirRow);
   connect(testBtn, &QPushButton::clicked, this, &PrinterDialog::testScaleX);
-  connect(browseDir, &QPushButton::clicked, this, &PrinterDialog::browseInstallDir);
   return w;
 }
 
@@ -784,11 +774,7 @@ void PrinterDialog::profileExport(bool all) {
 void PrinterDialog::testScaleX() {
   const QString host = scaleHost_->text().trimmed();
   const int port = scalePort_->value();
-  if (host.isEmpty() || port == 0) {
-    scaleResult_->setText(u8("Адрес не задан: будет использован адрес из slm_chitu_send."));
-    return;
-  }
-  const QString bad = ScaleXBridge::validateAddress(host, port);
+  const QString bad = sx::validateAddress(host, port);
   if (!bad.isEmpty()) {
     scaleResult_->setText(u8("✖ ") + bad);
     return;
@@ -803,25 +789,16 @@ void PrinterDialog::testScaleX() {
                            : u8("✖ нет соединения с %1:%2 (%3)").arg(host).arg(port).arg(why));
 }
 
-void PrinterDialog::browseInstallDir() {
-  const QString d = QFileDialog::getExistingDirectory(this, u8("Папка slm_chitu_send"), installDir_->text());
-  if (!d.isEmpty()) installDir_->setText(QDir::toNativeSeparators(d));
-}
-
 void PrinterDialog::apply() {
-  ScaleXBridge::Settings sx;
-  sx.host = scaleHost_->text().trimmed();
-  sx.port = sx.host.isEmpty() ? 0 : scalePort_->value();
-  sx.installDir = QDir::fromNativeSeparators(installDir_->text().trimmed());
-  if (!sx.host.isEmpty()) {
-    const QString bad = ScaleXBridge::validateAddress(sx.host, sx.port);
-    if (!bad.isEmpty()) {
-      QMessageBox::warning(this, u8("Адрес ScaleX"), bad);
-      return;
-    }
+  sx::Address a;
+  if (!scaleHost_->text().trimmed().isEmpty()) a.host = scaleHost_->text().trimmed();  // empty: the default farm
+  a.port = scalePort_->value();
+  const QString bad = sx::validateAddress(a.host, a.port);
+  if (!bad.isEmpty()) {
+    QMessageBox::warning(this, u8("Адрес ScaleX"), bad);
+    return;
   }
-  if (sx.installDir.isEmpty()) sx.installDir = ScaleXBridge::loadSettings().installDir;
-  ScaleXBridge::saveSettings(sx);
+  sx::saveAddress(a);
 
   pull();
   state_.saveCurrentPrinter();  // printer edits are shared by all its print profiles and survive a restart

@@ -8,6 +8,7 @@
 #include <sstream>
 
 #include "inflate.h"
+#include "fs_path.h"
 #include "rs/mesh_io.h"
 
 namespace rs {
@@ -160,7 +161,7 @@ void emit(const std::map<int, Obj>& objs, int id, const Xf& xf, std::vector<Vec3
 }  // namespace
 
 bool load3MF(const std::string& path, Mesh& out, std::string& err) {
-  std::ifstream f(path, std::ios::binary);
+  std::ifstream f(rs::fsPath(path), std::ios::binary);
   if (!f) {
     err = "cannot open file: " + path;
     return false;

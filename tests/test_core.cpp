@@ -3,10 +3,12 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <filesystem>
 #include <fstream>
 #include <map>
 #include <string>
 
+#include "fs_path.h"
 #include "inflate.h"
 #include "rs/goo_reader.h"
 #include "rs/catalog.h"
@@ -129,6 +131,17 @@ TEST(stl_roundtrip) {
   CHECK(loadMesh(path, r, err));
   CHECK(r.t.size() == 12 && r.v.size() == 8);
   CHECK(std::fabs(r.volume() - 210.0) < 1e-4);
+}
+
+// Paths are UTF-8: a Cyrillic file name reaches the disk as itself, not as mojibake of the ANSI code page.
+TEST(utf8_file_names) {
+  const std::string path = tempPath("\xD0\x9F\xD0\xBB\xD0\xB8\xD1\x82\xD0\xB0.stl");  // "Плита.stl"
+  std::string err;
+  CHECK(saveSTL(path, Mesh::makeBox(5, 6, 7), err));
+  CHECK(std::filesystem::exists(fsPath(path)));
+  Mesh r;
+  CHECK(loadMesh(path, r, err) && r.t.size() == 12);
+  std::filesystem::remove(fsPath(path));
 }
 
 TEST(obj_and_ply_load) {

@@ -40,6 +40,7 @@
 #include <thread>
 
 #include "PrinterDialog.h"
+#include "Settings.h"
 #include "ShortcutsDialog.h"
 #include "rs/mesh_io.h"
 
@@ -1090,7 +1091,7 @@ QAction* MainWindow::addCmd(QMenu* menu, const QString& group, const QString& id
   a->setCheckable(checkable);
   a->setShortcutContext(Qt::WindowShortcut);
   const QKeySequence defSeq = QKeySequence::fromString(def, QKeySequence::PortableText);
-  const QSettings s("ResinSlicer", "ResinSlicer");
+  const QSettings s = appSettings();
   const QString key = "shortcuts/" + id;
   a->setShortcut(s.contains(key) ? QKeySequence::fromString(s.value(key).toString(), QKeySequence::PortableText) : defSeq);
   connect(a, &QAction::triggered, this, [fn] { fn(); });
@@ -1292,7 +1293,7 @@ void MainWindow::editShortcuts() {
   for (const Cmd& c : cmds_) rows.push_back({c.id, c.title, c.group, c.def, c.act->shortcut()});
   ShortcutsDialog dlg(std::move(rows), this);
   if (dlg.exec() != QDialog::Accepted) return;
-  QSettings s("ResinSlicer", "ResinSlicer");
+  QSettings s = appSettings();
   for (const ShortcutRow& r : dlg.rows())
     for (const Cmd& c : cmds_)
       if (c.id == r.id) {
@@ -1346,7 +1347,7 @@ void MainWindow::copyDialog() {
     statusBar()->showMessage(u8("Выберите модель"), 4000);
     return;
   }
-  QSettings s("ResinSlicer", "ResinSlicer");
+  QSettings s = appSettings();
   QDialog dlg(this);
   dlg.setWindowTitle(u8("Копирование"));
   dlg.setMinimumWidth(420);
@@ -1447,7 +1448,7 @@ void MainWindow::addPrimitive(rs::PrimitiveKind kind) {
     if (p.kind == kind) info = &p;
   if (!info) return;
   const QString key = QString("primitive/%1/").arg(static_cast<int>(kind));
-  QSettings s("ResinSlicer", "ResinSlicer");
+  QSettings s = appSettings();
 
   QDialog dlg(this);
   dlg.setWindowTitle(u8(info->name));

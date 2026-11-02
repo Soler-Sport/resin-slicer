@@ -8,6 +8,7 @@
 #include <cstdio>
 
 #include "AppState.h"
+#include "Settings.h"
 #include "test_main.h"
 
 namespace {
@@ -18,9 +19,9 @@ struct Sandbox {
   Sandbox(const QByteArray& printers = QByteArray(RS_DATA_DIR "/printers")) {
     qputenv("RS_USER_DIR", (dir.path() + "/user").toLocal8Bit());
     qputenv("RS_PRINTERS_DIR", printers);
-    QSettings::setDefaultFormat(QSettings::IniFormat);
-    QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, dir.path() + "/ini");
-    QSettings("ResinSlicer", "ResinSlicer").clear();
+    // the program's settings go to this sandbox's file: never the user's registry
+    qputenv("RS_SETTINGS_FILE", (dir.path() + "/settings.ini").toLocal8Bit());
+    appSettings().clear();
   }
 };
 

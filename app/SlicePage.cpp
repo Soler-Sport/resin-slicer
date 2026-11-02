@@ -23,6 +23,8 @@
 
 #include "GrayLevels.h"
 #include "PrinterDialog.h"
+#include "ScaleXCore.h"
+#include "ScaleXSendWindow.h"
 #include "rs/raster.h"
 
 namespace {
@@ -67,11 +69,16 @@ QString listModels(const QStringList& names) {
 
 SlicePage::SlicePage(Scene* scene, AppState* state, QWidget* parent) : QWidget(parent), scene_(scene), state_(state) {
   buildUi();
+  sx::removeOldTempFolders();  // slices for sending left behind by an earlier run
 }
 
 SlicePage::~SlicePage() {
   if (ctl_) ctl_->cancel = true;
   if (worker_.joinable()) worker_.join();
+  // the slices made only for sending go with the program (a file still being uploaded stays until the next start)
+  QStringList dirs = tempUsers_.keys();
+  if (!tempFolder_.isEmpty()) dirs << tempFolder_;
+  for (const QString& d : dirs) QDir(d).removeRecursively();
 }
 
 void SlicePage::buildUi() {
@@ -370,39 +377,52 @@ QString SlicePage::autoOutputPath() const {
   return QDir(dir).filePath(name + ext);
 }
 
-// The send button works without a manual save: with no current file it slices and saves first (to the last
-// saved file, or into the last used folder), then hands the result to slm_chitu_send.
+// The send button works without a manual save: the last slice when nothing changed since, otherwise a new one
+// in the temporary folder; then the "Отправка в ScaleX" window for it.
 void SlicePage::sendToScaleX() {
   if (running_) return;
-  const QString file = outputFile();
-  if (file.isEmpty() || !QFileInfo::exists(file) || stale_) {
-    if (layerCount_ == 0) return;
-    if (outPath_.isEmpty()) outPath_ = autoOutputPath();
-    pendingSend_ = true;
-    startSlice();
-    if (!running_) pendingSend_ = false;
+  if (!lastFile_.isEmpty() && !stale_ && QFileInfo::exists(lastFile_)) {
+    openSendWindow();
     return;
   }
-  doSend();
+  if (layerCount_ == 0) return;
+  const QString old = tempFolder_;
+  tempFolder_ = sx::newTempFolder();
+  releaseTempFolder(old);
+  pendingSend_ = true;
+  runJob(tempFolder_ + "/" + QFileInfo(autoOutputPath()).fileName(), true);
+  if (!running_) pendingSend_ = false;
 }
 
-void SlicePage::doSend() {
-  const QString file = outputFile();
-  if (!QFileInfo::exists(file)) return;
-  if (!bridge_) {
-    bridge_ = new ScaleXBridge({}, this);
-    connect(bridge_, &ScaleXBridge::progress, this, [this](const QString& t) { progressLabel_->setText(t); });
-    connect(bridge_, &ScaleXBridge::finished, this, [this](bool ok, const QString& msg) {
-      progressLabel_->setText((ok ? QString::fromUtf8("✔ ") : QString::fromUtf8("✖ ")) + msg);
-      updateButtons();
+void SlicePage::openSendWindow() {
+  auto* w = new ScaleXSendWindow({lastFile_, QFileInfo(lastFile_).fileName(), lastModels_, lastMachine_}, this);
+  if (sx::isTempFile(lastFile_)) {
+    const QString dir = QFileInfo(lastFile_).absolutePath();
+    ++tempUsers_[dir];
+    connect(w, &QObject::destroyed, this, [this, dir] {
+      if (--tempUsers_[dir] <= 0) releaseTempFolder(dir);
     });
   }
-  sendBtn_->setEnabled(false);
-  bridge_->sendFile(QFileInfo(file).absoluteFilePath());
+  if (window()->testAttribute(Qt::WA_ShowWithoutActivating)) {  // a scripted run: off screen, no focus taken
+    w->setAttribute(Qt::WA_ShowWithoutActivating);
+    w->move(window()->pos());
+    w->show();
+    return;
+  }
+  w->show();
+  w->raise();
+  w->activateWindow();
+  progressLabel_->setText(QString::fromUtf8("Окно отправки в ScaleX открыто: ") + QFileInfo(lastFile_).fileName());
 }
 
-// slm_chitu_send reads the original model names from "<slice name>.json" next to the slice and uses
-// them for its warehouse composition panel (the same sidecar CHITUBOX's hook writes).
+void SlicePage::releaseTempFolder(const QString& dir) {
+  if (dir.isEmpty() || tempUsers_.value(dir) > 0 || dir == tempFolder_) return;
+  tempUsers_.remove(dir);
+  QDir(dir).removeRecursively();
+}
+
+// The original model names in "<slice name>.json" next to a saved slice, the sidecar CHITUBOX's hook writes:
+// slm_chitu_send reads it for its warehouse composition when such a file is sent from there.
 void SlicePage::writeSidecar(const QString& slicePath) const {
   if (sliceModels_.isEmpty()) return;
   const QFileInfo fi(slicePath);
@@ -420,9 +440,7 @@ QString SlicePage::outputFile() const {
   return out;
 }
 
-bool SlicePage::canSend() const {
-  return layerCount_ > 0 && !running_ && !(bridge_ && bridge_->busy());
-}
+bool SlicePage::canSend() const { return layerCount_ > 0 && !running_; }
 
 void SlicePage::pullProfile() {
   rs::PrintProfile& p = state_->print;
@@ -577,8 +595,13 @@ bool SlicePage::chooseOutput() {
 void SlicePage::startSlice() {
   if (running_ || layerCount_ == 0) return;
   if (outPath_.isEmpty() && !chooseOutput()) return;
-  const QString out = outputFile();
+  runJob(outputFile(), false);
+}
 
+void SlicePage::runJob(const QString& out, bool forSending) {
+  if (running_ || layerCount_ == 0) return;
+  jobOut_ = out;
+  jobForSending_ = forSending;
   sliceModels_.clear();
   for (int i = 0; i < scene_->count(); ++i)
     if (scene_->at(i).visible) sliceModels_ << scene_->at(i).fileName;
@@ -641,11 +664,22 @@ void SlicePage::onDone(bool ok, double secs, int layers, double grams, const QSt
     msg = QString::fromUtf8("✔ Готово: %1 слоёв, %2 г смолы, за %3\n%4")
               .arg(layers)
               .arg(grams, 0, 'f', 1)
-              .arg(clockText(secs), QDir::toNativeSeparators(outputFile()));
+              .arg(clockText(secs), jobForSending_ ? QString::fromUtf8("для отправки в ScaleX (временный файл)")
+                                                   : QDir::toNativeSeparators(jobOut_));
     if (!warnings.isEmpty()) msg += "\n" + warnings.join('\n');
-    state_->lastDir = QFileInfo(outPath_).absolutePath();
-    state_->save();
-    writeSidecar(outputFile());
+    if (!jobForSending_) {  // a slice for sending changes neither the save folder nor the saved file
+      state_->lastDir = QFileInfo(jobOut_).absolutePath();
+      state_->save();
+      writeSidecar(jobOut_);
+      const QString old = tempFolder_;  // the temporary slice is no longer the current one
+      tempFolder_.clear();
+      releaseTempFolder(old);
+    }
+    lastFile_ = jobOut_;
+    lastModels_ = sliceModels_;
+    // the machine written into the file (as CHITUBOX names it), not the display name of the printer tab
+    lastMachine_ = QString::fromStdString(state_->printer.machineType.empty() ? state_->printer.name
+                                                                             : state_->printer.machineType);
     stale_ = false;
   } else {
     progress_->setValue(0);
@@ -657,5 +691,5 @@ void SlicePage::onDone(bool ok, double secs, int layers, double grams, const QSt
   const bool send = pendingSend_ && ok;
   pendingSend_ = false;
   emit finished(ok, msg);
-  if (send) doSend();  // the send button was pressed before the file existed
+  if (send) openSendWindow();  // the send button was pressed before the file existed
 }

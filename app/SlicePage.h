@@ -4,6 +4,7 @@
 #include <QComboBox>
 #include <QDoubleSpinBox>
 #include <QElapsedTimer>
+#include <QHash>
 #include <QLabel>
 #include <QLineEdit>
 #include <QProgressBar>
@@ -17,7 +18,6 @@
 
 #include "AppState.h"
 #include "LayerView.h"
-#include "ScaleXBridge.h"
 #include "Scene.h"
 #include "rs/job.h"
 #include "rs/slicer.h"
@@ -72,9 +72,14 @@ class SlicePage : public QWidget {
   QString outputFile() const;
   bool chooseOutput();  // the save dialog; false when cancelled
   bool canSend() const;
-  // The send button: slices and saves first when there is no up-to-date file yet, then hands the file over.
+  // The send button: the last sliced file when it is up to date, otherwise a new slice into the temporary folder
+  // (never next to the models or into the last save folder), then the "Отправка в ScaleX" window for it.
   void sendToScaleX();
-  void doSend();  // hands an existing slice file to slm_chitu_send
+  void openSendWindow();
+  // Runs a slicing job to `out`; `forSending` jobs go to the temporary folder and leave the save settings alone.
+  void runJob(const QString& out, bool forSending);
+  // A temporary send folder goes away once no send window uses it and it no longer holds the current slice.
+  void releaseTempFolder(const QString& dir);
   QString autoOutputPath() const;
   void updateButtons();
   void writeSidecar(const QString& slicePath) const;
@@ -114,8 +119,14 @@ class SlicePage : public QWidget {
   int layerCount_ = 0;
   bool updating_ = false;
 
-  ScaleXBridge* bridge_ = nullptr;
   QStringList sliceModels_;  // original file names of the models in the job being sliced (composition sidecar)
+  QString jobOut_;           // file of the running job
+  bool jobForSending_ = false;
+  QString lastFile_;          // file of the last finished job; `stale_` tells whether it still matches the scene
+  QStringList lastModels_;    // its models, for the warehouse composition
+  QString lastMachine_;       // the printer it was sliced for
+  QString tempFolder_;        // the temporary folder of the last slice made for sending
+  QHash<QString, int> tempUsers_;  // temporary folder -> open send windows using it
 
   bool running_ = false;
   std::thread worker_;

@@ -1,4 +1,5 @@
 #include "rs/ctb.h"
+#include "fs_path.h"
 
 #include <algorithm>
 #include <cstring>
@@ -436,7 +437,7 @@ bool writeCtb5(const std::string& path, const CtbWriteInput& in, std::string& er
   f.raw(sig, 32);
   f.put<uint32_t>(crc32(f.b.data(), f.b.size()));
 
-  std::ofstream out(path, std::ios::binary | std::ios::trunc);
+  std::ofstream out(rs::fsPath(path), std::ios::binary | std::ios::trunc);
   if (!out) {
     err = "cannot create file: " + path;
     return false;
@@ -452,7 +453,7 @@ bool writeCtb5(const std::string& path, const CtbWriteInput& in, std::string& er
 // --------------------------------------------------------------------- reader
 
 bool readCtbInfo(const std::string& path, CtbInfo& info, std::string& err) {
-  std::ifstream f(path, std::ios::binary);
+  std::ifstream f(rs::fsPath(path), std::ios::binary);
   if (!f) {
     err = "cannot open file: " + path;
     return false;
@@ -530,7 +531,7 @@ bool readCtbLayer(const std::string& path, const CtbInfo& info, uint32_t layer, 
     return false;
   }
   const CtbInfo::Layer& L = info.layers[layer];
-  std::ifstream f(path, std::ios::binary);
+  std::ifstream f(rs::fsPath(path), std::ios::binary);
   if (!f) {
     err = "cannot open file: " + path;
     return false;

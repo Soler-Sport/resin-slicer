@@ -2,7 +2,7 @@
   "printers": [
     {
       "id": "elegoo-saturn-4-ultra",
-      "name": "ELEGOO Saturn 4 Ultra 12K",
+      "name": "ELEGOO Saturn 4 Ultra",
       "machineType": "ELEGOO Saturn 4 Ultra",
       "vendor": "ELEGOO",
       "protocol": "sdcp3",

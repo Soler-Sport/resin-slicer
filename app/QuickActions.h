@@ -42,7 +42,7 @@ struct QuickProfile {
   bool saveSlice = true;
   bool saveAsk = false;
   QString saveDir;
-  // open the printer picker (slm_chitu_send) after the slice is saved
+  // open the "Отправка в ScaleX" window after the slice is saved
   bool openManager = false;
 
   static QStringList allSteps() { return {"scale", "orient", "fill", "layout", "export", "save"}; }

@@ -1,5 +1,5 @@
 // "Параметры принтера и печати": one window for the printer (shared by all its print profiles), the resin, the
-// print parameters of the selected print profile, the container details and the ScaleX hand-off. The printers
+// print parameters of the selected print profile, the container details and the ScaleX address. The printers
 // and the print profiles are picked and managed at the top.
 #pragma once
 
@@ -16,7 +16,7 @@
 #include <vector>
 
 #include "AppState.h"
-#include "ScaleXBridge.h"
+#include "ScaleXCore.h"
 
 // "Add printer": on the left the printers already added (click one to switch to it), on the right the supported
 // printers read from the catalog files, grouped by manufacturer, with a search field. "Next" adds the picked
@@ -56,7 +56,6 @@ class PrinterDialog : public QDialog {
   void apply();
   void updatePixelSize();
   void testScaleX();
-  void browseInstallDir();
 
  private:
   struct PrintRow {
@@ -118,7 +117,7 @@ class PrinterDialog : public QDialog {
   QSpinBox* aaLevel_;
   QWidget* ctbGroup_;
   // ScaleX
-  QLineEdit *scaleHost_, *installDir_;
+  QLineEdit* scaleHost_;
   QSpinBox* scalePort_;
   QLabel* scaleResult_;
 };

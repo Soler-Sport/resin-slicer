@@ -8,12 +8,14 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QSettings>
+
+#include "Settings.h"
 #include <QStandardPaths>
 #include <algorithm>
 
 namespace {
 
-QSettings makeSettings() { return QSettings("ResinSlicer", "ResinSlicer"); }
+QSettings makeSettings() { return appSettings(); }
 
 QString printKey(const std::string& id, const char* name) {
   return QString("print/%1/%2").arg(QString::fromStdString(id), name);
@@ -184,7 +186,7 @@ void eraseUserPrinter(const std::string& id) {
 
 // Values saved by older versions (one set of print parameters per printer in QSettings).
 void applyLegacy(rs::PrintProfile& q, rs::ResinProfile& r, const std::string& id) {
-  const QSettings s("ResinSlicer", "ResinSlicer");
+  const QSettings s = appSettings();
   auto key = [&](const char* n) { return printKey(id, n); };
   if (!s.contains(key("layerHeight"))) return;
   q.layerHeight = s.value(key("layerHeight"), q.layerHeight).toDouble();

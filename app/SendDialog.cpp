@@ -6,6 +6,8 @@
 #include <QInputDialog>
 #include <QNetworkInterface>
 #include <QSettings>
+
+#include "Settings.h"
 #include <QVBoxLayout>
 #include <algorithm>
 #include <mutex>
@@ -109,7 +111,7 @@ void SendDialog::joinWorkers() {
 }
 
 void SendDialog::loadPrinters() {
-  QSettings s("ResinSlicer", "ResinSlicer");
+  QSettings s = appSettings();
   for (const QString& h : s.value("network/printers").toStringList()) {
     Entry e;
     const QStringList p = h.split(':');
@@ -121,7 +123,7 @@ void SendDialog::loadPrinters() {
 }
 
 void SendDialog::savePrinters() const {
-  QSettings s("ResinSlicer", "ResinSlicer");
+  QSettings s = appSettings();
   QStringList l;
   for (const Entry& e : printers_) {
     const QString key = e.port == 8080 ? e.host : QString("%1:%2").arg(e.host).arg(e.port);

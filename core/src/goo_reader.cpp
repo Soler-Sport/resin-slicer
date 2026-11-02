@@ -1,4 +1,5 @@
 #include "rs/goo_reader.h"
+#include "fs_path.h"
 
 #include <algorithm>
 #include <cstring>
@@ -50,7 +51,7 @@ bool readAt(std::ifstream& f, uint64_t off, size_t n, std::vector<uint8_t>& out)
 }  // namespace
 
 bool readGooInfo(const std::string& path, GooInfo& info, std::string& err) {
-  std::ifstream f(path, std::ios::binary);
+  std::ifstream f(rs::fsPath(path), std::ios::binary);
   if (!f) {
     err = "cannot open file: " + path;
     return false;
@@ -182,7 +183,7 @@ bool readGooLayerParams(const std::string& path, const GooInfo& info, uint32_t l
     err = "layer index out of range";
     return false;
   }
-  std::ifstream f(path, std::ios::binary);
+  std::ifstream f(rs::fsPath(path), std::ios::binary);
   std::vector<uint8_t> b;
   const GooInfo::Entry& e = info.layerDefs[layer];
   if (!f || !readAt(f, e.offset, e.size, b) || e.size < 64) {
@@ -216,7 +217,7 @@ bool readGooLayerBlocks(const std::string& path, const GooInfo& info, uint32_t l
     err = "layer index out of range";
     return false;
   }
-  std::ifstream f(path, std::ios::binary);
+  std::ifstream f(rs::fsPath(path), std::ios::binary);
   if (!f) {
     err = "cannot open file: " + path;
     return false;

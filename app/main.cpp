@@ -5,6 +5,7 @@
 #include <QCommandLineParser>
 #include <QDir>
 #include <QFile>
+#include <QFileInfo>
 #include <QImage>
 #include <QStandardPaths>
 #include <QMouseEvent>
@@ -18,7 +19,9 @@
 #include "MainWindow.h"
 #include "PrinterDialog.h"
 #include "QuickActions.h"
+#include "ScaleXSendWindow.h"
 #include "SendDialog.h"
+#include "Settings.h"
 #include "Theme.h"
 
 int main(int argc, char** argv) {
@@ -58,6 +61,19 @@ int main(int argc, char** argv) {
   parser.addOption(printerId);
   QCommandLineOption sendDlg("send-dialog", "Open the send dialog for this .goo (with --screenshot: capture it)", "goo");
   QCommandLineOption printer("printer", "Add a printer host[:port] to the send dialog list", "host");
+  // The ScaleX send window for a slice file (with --screenshot: its picture once the farm list arrived; nothing
+  // is ever sent from a scripted run).
+  QCommandLineOption scalexOpt("scalex", "Open the ScaleX send window for this slice file", "file");
+  QCommandLineOption scalexModels("scalex-models", "Model file names of the plate, comma separated (composition)", "names");
+  QCommandLineOption scalexSelect("scalex-select", "Tick the first <n> visible printers in the ScaleX window", "n");
+  parser.addOption(scalexOpt);
+  parser.addOption(scalexModels);
+  parser.addOption(scalexSelect);
+  QCommandLineOption scalexUpload("scalex-upload", "Upload (never start) the --scalex file to the printers with these IPs "
+                                                   "(comma separated), save the --screenshot when done", "ips");
+  parser.addOption(scalexUpload);
+  QCommandLineOption sendScalex("send-scalex", "Press \"Отправить в ScaleX\" on the slice page (with --screenshot: picture of the window)");
+  parser.addOption(sendScalex);
   // Scripted input for smoke tests: select a model, pick a gizmo tool, drag with the left mouse button
   // between two points given in window coordinates, then take the --screenshot.
   QCommandLineOption selectOpt("select", "Select model <n> (0 based) before the drag", "n");
@@ -112,7 +128,7 @@ int main(int argc, char** argv) {
   }
 
   if (parser.isSet(sendDlg)) {
-    QSettings("ResinSlicer", "ResinSlicer").setValue("network/printers", parser.values(printer));
+    appSettings().setValue("network/printers", parser.values(printer));
     SendDialog dlg(parser.value(sendDlg));
     if (parser.isSet(shot)) {
       const QString out = parser.value(shot);
@@ -124,9 +140,46 @@ int main(int argc, char** argv) {
     return dlg.exec();
   }
 
+  if (parser.isSet(scalexOpt)) {
+    const QString file = parser.value(scalexOpt);
+    auto* win = new ScaleXSendWindow({file, QFileInfo(file).fileName(), parser.value(scalexModels).split(',', Qt::SkipEmptyParts),
+                                      QStringLiteral("ELEGOO Saturn 4 Ultra 16K")});
+    if (parser.isSet(scalexUpload)) {  // a real upload, used only on request: the picture once it has ended
+      win->setAttribute(Qt::WA_ShowWithoutActivating);
+      win->move(-20000, -20000);
+      const QString ip = parser.value(scalexUpload), out = parser.value(shot);
+      QObject::connect(win, &ScaleXSendWindow::allDone, win, [win, out] {
+        QTimer::singleShot(2000, win, [win, out] {  // after the refresh that follows the uploads
+          if (!out.isEmpty()) win->grab().save(out);
+          QApplication::exit(0);
+        });
+      });
+      QTimer::singleShot(5000, win, [win, ip, out] {
+        if (win->uploadTo(ip)) return;
+        if (!out.isEmpty()) win->grab().save(out);
+        QApplication::exit(2);  // no such printer in the list
+      });
+      win->show();
+      return app.exec();
+    }
+    if (parser.isSet(shot)) {
+      win->setAttribute(Qt::WA_ShowWithoutActivating);
+      win->move(-20000, -20000);
+      const QString out = parser.value(shot);
+      const int select = parser.value(scalexSelect).toInt();
+      if (select > 0) QTimer::singleShot(4000, win, [win, select] { win->selectFirst(select); });
+      QTimer::singleShot(5000, win, [win, out] {
+        win->grab().save(out);
+        QApplication::quit();
+      });
+    }
+    win->show();
+    return app.exec();
+  }
+
   MainWindow w;
   if (parser.isSet(shot) || parser.isSet(sliceOut) || parser.isSet(sliceAllOut) || parser.isSet(cmdOpt) ||
-      parser.isSet(checkWinOpt)) {
+      parser.isSet(checkWinOpt) || parser.isSet(sendScalex)) {
     // Smoke runs must not steal the keyboard or mouse: show the window without activating it, off screen.
     w.setAttribute(Qt::WA_ShowWithoutActivating);
     w.move(-20000, -20000);
@@ -171,6 +224,19 @@ int main(int argc, char** argv) {
     });
     const QString out = parser.value(sliceAllOut);
     QTimer::singleShot(0, [&w, out] { w.slicePage()->sliceAllPlatesTo(out); });
+    return app.exec();
+  }
+  if (parser.isSet(sendScalex)) {  // slices into the temporary folder, then the window opens (nothing is sent)
+    if (parser.isSet(selectOpt)) w.scene().select(parser.value(selectOpt).toInt());
+    for (const QString& id : parser.value(cmdOpt).split(',', Qt::SkipEmptyParts)) w.runCommand(id);
+    w.showSlicePage();
+    QTimer::singleShot(0, [&w] { w.slicePage()->sendNow(); });
+    const QString out = parser.value(shot);
+    QTimer::singleShot(15000, [&app, out] {
+      for (QWidget* t : QApplication::topLevelWidgets())
+        if (auto* sw = qobject_cast<ScaleXSendWindow*>(t); sw && !out.isEmpty()) sw->grab().save(out);
+      app.quit();
+    });
     return app.exec();
   }
   if (parser.isSet(hoverOpt)) w.hoverProfileRow(parser.value(hoverOpt).toInt());
