@@ -35,6 +35,14 @@ void placeItem(ModelItem& it) {
   m.translate({it.pl.position.x, it.pl.position.y, it.pl.position.z});
   it.world = std::move(m);
   it.box = it.world.bounds();
+  // supports made for another orientation, size or height no longer fit
+  if (const SupportSet* s = it.supports.get()) {
+    auto same = [](const rs::Vec3& a, const rs::Vec3& b) {
+      return std::fabs(a.x - b.x) < 1e-9 && std::fabs(a.y - b.y) < 1e-9 && std::fabs(a.z - b.z) < 1e-9;
+    };
+    if (!same(s->rotationDeg, it.pl.rotationDeg) || !same(s->scale, it.pl.scale) || std::fabs(s->lift - it.lift) > 1e-9)
+      it.supports.reset();
+  }
 }
 
 }  // namespace
@@ -48,6 +56,7 @@ Scene::ItemState Scene::stateOf(const ModelItem& m) {
   s.lift = m.lift;
   s.visible = m.visible;
   s.selected = m.selected;
+  s.supports = m.supports;
   return s;
 }
 
@@ -60,6 +69,7 @@ ModelItem Scene::itemOf(const ItemState& s) {
   m.lift = s.lift;
   m.visible = s.visible;
   m.selected = s.selected;
+  m.supports = s.supports;
   return m;
 }
 
@@ -172,7 +182,11 @@ void Scene::clearAll() {
 std::vector<Scene::PlacedModel> Scene::plateModels(int p) const {
   std::vector<PlacedModel> r;
   if (p < 0 || p >= plateCount()) return r;
-  for (const ItemState& st : plateItems(p)) r.push_back({st.base, st.pl, st.visible});
+  for (const ItemState& st : plateItems(p)) {
+    const SupportSet* sup = st.supports.get();
+    r.push_back({st.base, st.pl, st.visible, sup ? sup->mesh : nullptr,
+                 sup ? rs::Vec3{st.pl.position.x - sup->x, st.pl.position.y - sup->y, 0} : rs::Vec3{}});
+  }
   return r;
 }
 
@@ -203,6 +217,11 @@ rs::Mesh Scene::plateWorld(int p) const {
       ModelItem m = itemOf(st);
       placeItem(m);
       all.append(m.world);
+      if (m.supports && m.supports->mesh) {
+        rs::Mesh sup = *m.supports->mesh;
+        sup.translate(supportShift(m));
+        all.append(sup);
+      }
     }
   return all;
 }
@@ -624,9 +643,96 @@ void Scene::scaleSelected(const rs::Vec3& f, const rs::Vec3& pivot) {
 
 rs::Mesh Scene::combinedWorld() const {
   rs::Mesh all;
-  for (const ModelItem& it : items_)
-    if (it.visible) all.append(it.world);
+  for (int i = 0; i < count(); ++i)
+    if (items_[static_cast<size_t>(i)].visible) {
+      all.append(items_[static_cast<size_t>(i)].world);
+      all.append(supportWorld(i));
+    }
   return all;
+}
+
+void Scene::setSupports(int i, std::shared_ptr<const SupportSet> s) {
+  if (i < 0 || i >= count()) return;
+  items_[static_cast<size_t>(i)].supports = std::move(s);
+  notify(true, false);
+}
+
+int Scene::clearSupports(const std::vector<int>& rows) {
+  int n = 0;
+  for (int i : rows)
+    if (i >= 0 && i < count() && items_[static_cast<size_t>(i)].supports) ++n;
+  if (n == 0) return 0;
+  pushUndo();
+  for (int i : rows)
+    if (i >= 0 && i < count()) items_[static_cast<size_t>(i)].supports.reset();
+  notify(true, false);
+  return n;
+}
+
+namespace {
+
+// How a finished support stands, for the counters of the report.
+void countSupport(rs::SupportReport& r, const rs::Support& s, int sign) {
+  r.made[static_cast<size_t>(s.kind)] += sign;
+  r.points[static_cast<size_t>(s.kind)] += sign;
+  if (s.onModel) r.onModel += sign;
+  else if (rs::length(s.knee - s.tipJoin) > 1e-9) r.tilted += sign;
+  else r.pillars += sign;
+}
+
+}  // namespace
+
+void Scene::addSupport(int i, const rs::Support& s) {
+  if (i < 0 || i >= count()) return;
+  pushUndo();
+  ModelItem& m = items_[static_cast<size_t>(i)];
+  auto set = m.supports ? std::make_shared<SupportSet>(*m.supports) : std::make_shared<SupportSet>();
+  if (!m.supports) {
+    set->rotationDeg = m.pl.rotationDeg;
+    set->scale = m.pl.scale;
+    set->lift = m.lift;
+    set->x = m.pl.position.x;
+    set->y = m.pl.position.y;
+  }
+  // the set keeps the coordinates of the moment it was started
+  const rs::Vec3 back = rs::Vec3{} - supportShift(m);
+  rs::Support local = s;
+  for (rs::Vec3* p : {&local.tip, &local.tipJoin, &local.knee, &local.base}) *p = *p + back;
+  set->supports.push_back(local);
+  countSupport(set->report, local, +1);
+  set->mesh = std::make_shared<rs::Mesh>(rs::supportMesh(set->supports));
+  m.supports = std::move(set);
+  notify(true, false);
+}
+
+void Scene::removeSupport(int i, int k) {
+  if (i < 0 || i >= count()) return;
+  ModelItem& m = items_[static_cast<size_t>(i)];
+  if (!m.supports || k < 0 || k >= static_cast<int>(m.supports->supports.size())) return;
+  pushUndo();
+  auto set = std::make_shared<SupportSet>(*m.supports);
+  countSupport(set->report, set->supports[static_cast<size_t>(k)], -1);
+  set->supports.erase(set->supports.begin() + k);
+  if (set->supports.empty()) {
+    m.supports.reset();
+  } else {
+    set->mesh = std::make_shared<rs::Mesh>(rs::supportMesh(set->supports));
+    m.supports = std::move(set);
+  }
+  notify(true, false);
+}
+
+rs::Vec3 Scene::supportShift(const ModelItem& m) {
+  if (!m.supports) return {};
+  return {m.pl.position.x - m.supports->x, m.pl.position.y - m.supports->y, 0};
+}
+
+rs::Mesh Scene::supportWorld(int i) const {
+  const ModelItem& m = items_[static_cast<size_t>(i)];
+  if (!m.supports || !m.supports->mesh) return {};
+  rs::Mesh sup = *m.supports->mesh;
+  sup.translate(supportShift(m));
+  return sup;
 }
 
 rs::Box Scene::combinedBox() const {

@@ -1,0 +1,119 @@
+// Automatic supports, after the scheme of Lychee Slicer described in docs/HANDBOOK_supports_lychee.md:
+// support points of three kinds (islands, overhangs, stabilization), then supports made from them in three passes
+// (straight pillars, a tilted search for the floor, a base on the model), then their geometry.
+#pragma once
+
+#include <array>
+#include <atomic>
+#include <functional>
+#include <string>
+#include <vector>
+
+#include "rs/mesh.h"
+
+namespace rs {
+
+// The dimensions of one support size (handbook 4.2), mm.
+struct SupportSize {
+  std::string id, name;
+  double contactD = 0.3;  // tip diameter where it touches the model
+  double tipD = 1.2;      // tip diameter at the joint with the column
+  double tipLength = 2;
+  double columnD = 1.2;   // column ("mid") diameter
+  double baseD = 5.5, baseH = 0.275;
+  double baseTipContactD = 0.3, baseTipD = 1.1, baseTipLength = 2;  // the lower tip of a support standing on the model
+};
+
+// A size class: from `from` (island area mm², overhang supported volume mm³) points are `spacing` mm apart and
+// get the size `size`.
+struct SupportClass {
+  double from = 0, spacing = 2;
+  std::string size;
+};
+
+// An auto-support preset (handbook 4.1).
+struct AutoSupportPreset {
+  std::string id, name;
+  bool islands = true;
+  std::array<SupportClass, 3> islandClasses;
+  bool overhangs = true;
+  double ignoreOverhangUnder = 40;  // degrees from the vertical: steeper surfaces carry themselves
+  double overhangMinArea = 1.7;     // mm²
+  std::array<SupportClass, 3> overhangClasses;  // `from` is the supported volume
+  bool stabilization = true;
+  double stabilizationDensity = 7.9, stabilizationMinArea = 3.4, stabilizationAngle = 10;
+  std::string stabilizationSize;
+  double searchGround = 20;  // longest tilted column part when a straight one can't reach the floor, mm
+  bool onlyOnGround = false;
+  bool autolift = true;
+  double liftHeight = 5;
+};
+
+struct SupportCatalog {
+  std::vector<SupportSize> sizes;
+  std::vector<AutoSupportPreset> presets;
+  const SupportSize* size(const std::string& id) const;
+  const AutoSupportPreset* preset(const std::string& id) const;
+};
+
+// The two presets and five sizes of Lychee 8 (the same values as data/supports/supports.json).
+SupportCatalog defaultSupportCatalog();
+// Reads a supports file ({"sizes": [...], "presets": [...]}); entries with the id of a built-in one replace it,
+// others are added.
+bool loadSupportCatalog(const std::string& path, SupportCatalog& out, std::string& err);
+
+enum class SupportKind { Island = 1, Reinforcement = 2, Overhang = 3, Stabilization = 4, Manual = 5 };
+inline constexpr int kSupportKinds = 6;  // indexable by SupportKind
+
+struct SupportPoint {
+  Vec3 p;  // on the model surface, world coordinates
+  Vec3 n;  // outward surface normal
+  SupportKind kind = SupportKind::Overhang;
+  SupportSize size;
+};
+
+// One finished support: tip on the model, an optional bend, and a base on the plate or on the model.
+struct Support {
+  SupportKind kind = SupportKind::Overhang;
+  SupportSize size;
+  Vec3 tip;      // contact point on the model
+  Vec3 tipJoin;  // end of the tip cone
+  Vec3 knee;     // where a tilted column turns straight down (== tipJoin for a straight pillar)
+  Vec3 base;     // on the plate (z = 0) or the contact point of the lower tip on the model
+  bool onModel = false;
+};
+
+struct SupportReport {
+  std::array<int, kSupportKinds> points{}, made{}, cancelled{};
+  int pillars = 0, tilted = 0, onModel = 0;
+  int total() const { return pillars + tilted + onModel; }
+};
+
+struct SupportControl {
+  std::atomic<bool> cancel{false};
+  std::function<void(int done, int total)> progress;  // layers of the island search, from worker threads
+  int threads = 0;                                    // 0 = hardware concurrency
+};
+
+// Finds the support points of a model in world coordinates (z = 0 is the plate). `layerHeight` is the step of the
+// island search. Points closer than 0.3 mm to the plate are dropped: the plate carries them.
+std::vector<SupportPoint> findSupportPoints(const Mesh& model, const AutoSupportPreset& preset,
+                                            const SupportCatalog& cat, double layerHeight,
+                                            SupportControl* ctl = nullptr);
+
+// Makes supports from the points: a straight pillar, else a tilted column within `searchGround`, else (unless
+// `onlyOnGround`) a support standing on the model below. Points that fit none of them are cancelled.
+std::vector<Support> buildSupports(const Mesh& model, const std::vector<SupportPoint>& points,
+                                   const AutoSupportPreset& preset, SupportReport* report = nullptr);
+
+// One support from one point (a support added by hand), by the same three passes; false when none fits.
+bool buildSupport(const Mesh& model, const SupportPoint& point, const AutoSupportPreset& preset, Support& out);
+
+// Closed, outward-facing solids of the supports (overlapping parts union under the non-zero fill rule).
+Mesh supportMesh(const std::vector<Support>& supports);
+
+// findSupportPoints + buildSupports.
+std::vector<Support> autoSupport(const Mesh& model, const AutoSupportPreset& preset, const SupportCatalog& cat,
+                                 double layerHeight, SupportReport* report = nullptr, SupportControl* ctl = nullptr);
+
+}  // namespace rs

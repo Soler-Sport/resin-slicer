@@ -20,6 +20,7 @@
 #include "rs/primitives.h"
 #include "rs/raster.h"
 #include "rs/slicer.h"
+#include "rs/supports.h"
 #include "rs/vuf.h"
 #include "test_main.h"
 
@@ -615,6 +616,151 @@ TEST(ctb_vendor_sample_regression_16k) {
   std::printf("    16K pixels differing from the vendor layer: %zu (max level diff %zu)\n", diff, maxDiff);
   CHECK(diff == 0 || maxDiff <= 1);
   CHECK(std::fabs(mine.layers[100].areaMm2 - info.layers[100].areaMm2) < 0.01f);
+}
+
+// --- supports (docs/HANDBOOK_supports_lychee.md)
+
+TEST(support_catalog_file_matches_builtin) {
+  SupportCatalog cat = defaultSupportCatalog();
+  std::string err;
+  CHECK(loadSupportCatalog(std::string(RS_DATA_DIR) + "/supports/supports.json", cat, err));
+  const SupportCatalog def = defaultSupportCatalog();
+  CHECK(cat.sizes.size() == def.sizes.size() && cat.presets.size() == def.presets.size());
+  for (const SupportSize& s : def.sizes) {
+    const SupportSize* f = cat.size(s.id);
+    CHECK(f && f->name == s.name && std::fabs(f->contactD - s.contactD) < 1e-9 && std::fabs(f->baseD - s.baseD) < 1e-9 &&
+          std::fabs(f->baseTipD - s.baseTipD) < 1e-9 && std::fabs(f->tipLength - s.tipLength) < 1e-9);
+  }
+  for (const AutoSupportPreset& p : def.presets) {
+    const AutoSupportPreset* f = cat.preset(p.id);
+    CHECK(f && f->name == p.name && f->stabilization == p.stabilization && f->autolift == p.autolift);
+    CHECK(f && std::fabs(f->ignoreOverhangUnder - p.ignoreOverhangUnder) < 1e-9 &&
+          std::fabs(f->searchGround - p.searchGround) < 1e-9);
+    for (size_t i = 0; f && i < 3; ++i)
+      CHECK(f->islandClasses[i].size == p.islandClasses[i].size &&
+            std::fabs(f->overhangClasses[i].spacing - p.overhangClasses[i].spacing) < 1e-9);
+  }
+  CHECK(!loadSupportCatalog(std::string(RS_DATA_DIR) + "/supports/missing.json", cat, err));
+}
+
+TEST(support_geometry_is_closed) {
+  Support s;
+  s.size = *defaultSupportCatalog().size("spl1");
+  s.tip = {0, 0, 10};
+  s.tipJoin = {1, 0, 8.5};
+  s.knee = {3, 0, 5};
+  s.base = {3, 0, 0};
+  const Mesh m = supportMesh({s});
+  CHECK(m.volume() > 0);
+  // every edge of a closed surface is shared by exactly two faces
+  std::map<std::pair<uint32_t, uint32_t>, int> edges;
+  for (const Tri& t : m.t)
+    for (auto [a, b] : {std::pair{t.a, t.b}, std::pair{t.b, t.c}, std::pair{t.c, t.a}}) ++edges[{a, b}];
+  bool paired = true;
+  for (const auto& [e, n] : edges) paired &= n == 1 && edges.count({e.second, e.first}) == 1;
+  CHECK(paired);
+  const Box b = m.bounds();
+  CHECK(std::fabs(b.mn.z) < 1e-9 && b.mx.z > 9.9 && b.mx.z < 10.3);
+}
+
+namespace {
+
+Mesh lifted(Mesh m, double z) {
+  m.translate({0, 0, z});
+  return m;
+}
+
+SupportReport supportsOf(const Mesh& m, std::vector<Support>& out, bool stabilization = true) {
+  const SupportCatalog cat = defaultSupportCatalog();
+  AutoSupportPreset p = *cat.preset("asp0");
+  p.stabilization = stabilization;
+  SupportReport r;
+  out = autoSupport(m, p, cat, 0.05, &r);
+  return r;
+}
+
+}  // namespace
+
+TEST(supports_lifted_cube_stands_on_pillars) {
+  std::vector<Support> s;
+  const SupportReport r = supportsOf(lifted(Mesh::makeBox(10, 10, 10), 5), s);
+  std::printf("    cube: %d islands, %d overhangs, %d stabilization, %d pillars\n", r.made[1], r.made[3], r.made[4], r.pillars);
+  CHECK(r.made[static_cast<int>(SupportKind::Island)] >= 20 && r.made[static_cast<int>(SupportKind::Island)] <= 80);
+  CHECK(r.pillars == r.total() && r.total() == static_cast<int>(s.size()));
+  for (const Support& x : s) CHECK(std::fabs(x.tip.z - 5) < 0.06 && x.base.z == 0 && !x.onModel);
+  // points keep their spacing
+  double nearest = 1e9;
+  for (size_t i = 0; i < s.size(); ++i)
+    for (size_t j = i + 1; j < s.size(); ++j) nearest = std::min(nearest, length(s[i].tip - s[j].tip));
+  CHECK(nearest >= 1.2);
+  // the supports become part of the sliced solid
+  Mesh all = lifted(Mesh::makeBox(10, 10, 10), 5);
+  all.append(supportMesh(s));
+  MeshSlicer slicer(all, 0.05, MeshSlicer::layerCountFor(15, 0.05));
+  std::vector<Contour> c;
+  slicer.slice(2, c);  // z = 0.125: inside the support bases
+  CHECK(c.size() >= s.size());
+}
+
+TEST(supports_cone_tip_down_island_and_overhangs) {
+  Mesh cone = makePrimitive(PrimitiveKind::Cone, 30, 30, 10);  // sides at 34 degrees from the horizontal
+  cone.transform(Mat3::rotationX(180));
+  cone.translate({0, 0, -cone.bounds().mn.z + 5});
+  std::vector<Support> s;
+  const SupportReport r = supportsOf(cone, s, false);
+  std::printf("    cone: %d islands, %d overhangs\n", r.made[1], r.made[3]);
+  CHECK(r.made[static_cast<int>(SupportKind::Island)] >= 1);
+  CHECK(r.made[static_cast<int>(SupportKind::Overhang)] >= 20);
+  // the island point is the tip of the cone
+  double lowest = 1e9;
+  for (const Support& x : s) lowest = std::min(lowest, x.tip.z);
+  CHECK(lowest < 5.1);
+}
+
+TEST(supports_steep_walls_need_none) {
+  // an upright cylinder on the plate: no island above the plate, no face looking down
+  std::vector<Support> s;
+  const SupportReport r = supportsOf(makePrimitive(PrimitiveKind::Cylinder, 10, 10, 20), s);
+  CHECK(r.total() == 0 && s.empty());
+}
+
+TEST(supports_bridge_and_support_on_model) {
+  // two towers joined by a slab: the underside of the slab between the towers is an overhang
+  Mesh bridge = Mesh::makeBox(4, 6, 12);
+  bridge.translate({-10, 0, 0});
+  Mesh t2 = Mesh::makeBox(4, 6, 12);
+  t2.translate({10, 0, 0});
+  Mesh slab = Mesh::makeBox(24, 6, 2);
+  slab.translate({0, 0, 12});
+  bridge.append(t2);
+  bridge.append(slab);
+  std::vector<Support> s;
+  SupportReport r = supportsOf(bridge, s);
+  CHECK(r.made[static_cast<int>(SupportKind::Island)] + r.made[static_cast<int>(SupportKind::Overhang)] >= 5);
+  for (const Support& x : s) CHECK(std::fabs(x.tip.z - 12) < 0.06 && std::fabs(x.tip.x) < 8.1);
+
+  // a floating slab right above a wider block: the floor is out of reach, the supports stand on the block
+  Mesh block = Mesh::makeBox(40, 40, 3);
+  Mesh roof = Mesh::makeBox(10, 10, 2);
+  roof.translate({0, 0, 10});
+  block.append(roof);
+  r = supportsOf(block, s);
+  std::printf("    roof: %d on the model, %d pillars, %d tilted\n", r.onModel, r.pillars, r.tilted);
+  CHECK(r.onModel > 0 && r.onModel == r.total());
+  for (const Support& x : s) CHECK(x.onModel && std::fabs(x.base.z - 3) < 1e-6);
+
+  // the same roof over a block just a little wider: columns from the edge lean out past the block to the plate
+  Mesh narrow = Mesh::makeBox(12, 12, 3);
+  narrow.append(roof);
+  r = supportsOf(narrow, s);
+  std::printf("    narrow block: %d on the model, %d pillars, %d tilted\n", r.onModel, r.pillars, r.tilted);
+  CHECK(r.tilted > 0 && r.onModel > 0 && r.pillars == 0);
+  for (const Support& x : s)
+    if (!x.onModel) {
+      const Vec3 lean = x.knee - x.tipJoin;
+      CHECK(x.base.z == 0 && std::max(std::fabs(x.knee.x), std::fabs(x.knee.y)) > 6.9);
+      CHECK(std::acos(-lean.z / length(lean)) <= 30.0 * 3.14159265358979 / 180 + 1e-9);  // >= 60 degrees with the floor
+    }
 }
 
 int main() {

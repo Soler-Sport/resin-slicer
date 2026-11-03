@@ -2,6 +2,7 @@
 #pragma once
 
 #include <QPolygonF>
+#include <QVector3D>
 #include <QTransform>
 #include <QWidget>
 #include <vector>
@@ -11,8 +12,8 @@ class ViewCube : public QWidget {
  public:
   explicit ViewCube(QWidget* parent = nullptr);
 
-  // Camera angles in degrees as used by Viewport (yaw around Z, pitch above the ground plane).
-  void setCamera(float yawDeg, float pitchDeg);
+  // The camera as Viewport keeps it: direction towards the eye and the screen's up (any orientation, upside down too).
+  void setCamera(const QVector3D& eyeDir, const QVector3D& up);
 
  signals:
   // Face index = Viewport preset: 1 top, 2 front, 3 left, 4 back, 5 right, 6 bottom.
@@ -34,6 +35,6 @@ class ViewCube : public QWidget {
   std::vector<Face> visibleFaces() const;
   int faceAt(const QPointF& p) const;
 
-  float yaw_ = -55.f, pitch_ = 32.f;
+  QVector3D eye_{-0.486f, -0.695f, 0.530f}, up_{0.304f, 0.434f, 0.848f};
   int hover_ = 0;
 };

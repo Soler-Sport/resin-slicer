@@ -2,6 +2,7 @@
 
 #include <QKeyEvent>
 #include <QMouseEvent>
+#include <QQuaternion>
 #include <QPainter>
 #include <QPainterPath>
 #include <QPolygonF>
@@ -191,12 +192,15 @@ class LabelLayer : public QWidget {
 }  // namespace
 
 Viewport::Viewport(Scene* scene, QWidget* parent) : QOpenGLWidget(parent), scene_(scene) {
+  setAngles(-55.f, 32.f);
   setMinimumSize(320, 240);
   setFocusPolicy(Qt::StrongFocus);
   setMouseTracking(true);
   labels_ = new LabelLayer(this);
   connect(scene_, &Scene::changed, this, [this] {
     dirty_ = true;
+    hoverSupModel_ = hoverSup_ = -1;  // the supports may have changed under the highlight
+    hoverSupGpu_ = Gpu();
     update();
   });
   connect(scene_, &Scene::selectionChanged, this, [this] {
@@ -310,19 +314,26 @@ void Viewport::setPrinter(const rs::PrinterProfile& p) {
   update();
 }
 
+void Viewport::setAngles(float yawDeg, float pitchDeg) {
+  const float cp = std::cos(pitchDeg * kDeg), sp = std::sin(pitchDeg * kDeg);
+  eyeDir_ = QVector3D(cp * std::cos(yawDeg * kDeg), cp * std::sin(yawDeg * kDeg), sp).normalized();
+  // up: world Z as seen by the camera; straight from above or below, the far edge of the plate (yaw -90) is up
+  up_ = QVector3D(-sp * std::cos(yawDeg * kDeg), -sp * std::sin(yawDeg * kDeg), cp).normalized();
+}
+
 void Viewport::setPreset(int preset) {
   switch (preset) {
-    case 1: yaw_ = -90.f; pitch_ = 89.f; break;   // top
-    case 2: yaw_ = -90.f; pitch_ = 2.f; break;    // front
-    case 3: yaw_ = 180.f; pitch_ = 2.f; break;    // left
-    case 4: yaw_ = 90.f; pitch_ = 2.f; break;     // back
-    case 5: yaw_ = 0.f; pitch_ = 2.f; break;      // right
-    case 6: yaw_ = -90.f; pitch_ = -89.f; break;  // bottom
-    default: yaw_ = -55.f; pitch_ = 32.f; break;
+    case 1: setAngles(-90.f, 90.f); break;   // top
+    case 2: setAngles(-90.f, 2.f); break;    // front
+    case 3: setAngles(180.f, 2.f); break;    // left
+    case 4: setAngles(90.f, 2.f); break;     // back
+    case 5: setAngles(0.f, 2.f); break;      // right
+    case 6: setAngles(-90.f, -90.f); break;  // bottom
+    default: setAngles(-55.f, 32.f); break;
   }
   target_ = allPlatesCenter();
   update();
-  emit cameraChanged(yaw_, pitch_);
+  emit cameraChanged(eyeDir_, up_);
 }
 
 void Viewport::fitAll() {
@@ -457,7 +468,10 @@ void Viewport::rebuild() {
   std::map<const rs::Mesh*, BaseGpu> next;
   std::vector<std::shared_ptr<rs::Mesh>> bases;  // of every plate: the others are drawn too
   for (int p = 0; p < scene_->plateCount(); ++p)
-    for (const Scene::PlacedModel& m : scene_->plateModels(p)) bases.push_back(m.base);
+    for (const Scene::PlacedModel& m : scene_->plateModels(p)) {
+      bases.push_back(m.base);
+      if (m.supports) bases.push_back(m.supports);
+    }
   for (const std::shared_ptr<rs::Mesh>& base : bases) {
     if (!base || next.count(base.get())) continue;
     auto old = baseGpu_.find(base.get());
@@ -483,6 +497,21 @@ void Viewport::rebuild() {
     next[base.get()] = std::move(g);
   }
   baseGpu_ = std::move(next);
+
+  // The faces of each model that lie on the plate (all three corners at z ~ 0, looking down), in world coordinates.
+  bottomGpu_.clear();
+  for (int i = 0; i < scene_->count(); ++i) {
+    const ModelItem& it = scene_->at(i);
+    std::vector<float> v;
+    if (it.box.valid() && it.box.mn.z < 0.02)
+      for (const rs::Tri& t : it.world.t) {
+        const rs::Vec3 &a = it.world.v[t.a], &b = it.world.v[t.b], &c = it.world.v[t.c];
+        if (a.z > 0.02 || b.z > 0.02 || c.z > 0.02 || rs::cross(b - a, c - a).z >= 0) continue;
+        for (const rs::Vec3* q : {&a, &b, &c})
+          pushV(v, static_cast<float>(q->x), static_cast<float>(q->y), static_cast<float>(q->z), 0, 0, -1);
+      }
+    bottomGpu_.push_back(v.empty() ? Gpu() : upload(v));
+  }
 }
 
 namespace {
@@ -519,6 +548,21 @@ QMatrix4x4 Viewport::drawMatrix(const ModelItem& it) const {
   return preview_ * itemMatrix(it);
 }
 
+const Viewport::Gpu* Viewport::supportGpu(const ModelItem& it) const {
+  if (!it.supports || !it.supports->mesh) return nullptr;
+  const auto g = baseGpu_.find(it.supports->mesh.get());
+  return g == baseGpu_.end() ? nullptr : &g->second.gpu;
+}
+
+// The supports are stored where they were made: shifted by the model's move since then, plus a running drag.
+QMatrix4x4 Viewport::supportMatrix(const ModelItem& it) const {
+  const rs::Vec3 d = Scene::supportShift(it);
+  QMatrix4x4 m;
+  m.translate(static_cast<float>(d.x), static_cast<float>(d.y), 0.f);
+  if (previewOn() && it.selected && !(drag_.active && drag_.tool == Tool::Scale)) return preview_ * m;
+  return m;
+}
+
 void Viewport::setClipHeight(double zMm) {
   const float z = zMm < 0 ? 1e9f : static_cast<float>(zMm);
   if (z == clipZ_) return;
@@ -526,14 +570,11 @@ void Viewport::setClipHeight(double zMm) {
   update();
 }
 
-QVector3D Viewport::eyePos() const {
-  const float cy = std::cos(pitch_ * kDeg), sy = std::sin(pitch_ * kDeg);
-  return target_ + dist_ * QVector3D(cy * std::cos(yaw_ * kDeg), cy * std::sin(yaw_ * kDeg), sy);
-}
+QVector3D Viewport::eyePos() const { return target_ + dist_ * eyeDir_; }
 
 QMatrix4x4 Viewport::viewMatrix() const {
   QMatrix4x4 v;
-  v.lookAt(eyePos(), target_, QVector3D(0, 0, 1));
+  v.lookAt(eyePos(), target_, up_);
   return v;
 }
 
@@ -586,16 +627,22 @@ void Viewport::paintGL() {
   // every plate, the current one with a bright border; the models of the others are drawn lighter and can't be
   // picked until their plate is clicked
   const int cur = scene_->currentPlate();
+  // Seen from below, the table is only a faint tint and hides nothing: the models and their bottoms stay visible.
+  const bool below = eyePos().z() < 0;
   for (int p = 0; p < scene_->plateCount(); ++p) {
+    if (below) glDepthMask(GL_FALSE);
     QMatrix4x4 shift;
     shift.translate(plateShift(p));
     setModel(shift);
     const bool here = p == cur;
-    draw(platform_, GL_TRIANGLES, here ? QVector4D(0.205f, 0.205f, 0.215f, 1.f) : QVector4D(0.18f, 0.18f, 0.19f, 1.f), true);
+    QVector4D plateCol = here ? QVector4D(0.205f, 0.205f, 0.215f, 1.f) : QVector4D(0.18f, 0.18f, 0.19f, 1.f);
+    if (below) plateCol.setW(0.25f);
+    draw(platform_, GL_TRIANGLES, plateCol, true);
     draw(grid_, GL_LINES, QVector4D(0.31f, 0.31f, 0.325f, 1.f), true);
     draw(border_, GL_LINES, here ? QVector4D(0.78f, 0.80f, 0.82f, 1.f) : QVector4D(0.40f, 0.41f, 0.43f, 1.f), true);
     draw(frame_, GL_TRIANGLES, QVector4D(0.27f, 0.27f, 0.285f, 1.f), true);
     draw(frameBorder_, GL_LINES, here ? QVector4D(0.62f, 0.64f, 0.67f, 1.f) : QVector4D(0.36f, 0.37f, 0.39f, 1.f), true);
+    glDepthMask(GL_TRUE);  // the models of the plate hide each other as usual
     if (here) {
       for (int a = 0; a < 3; ++a) draw(originAxis_[a], GL_TRIANGLES, axisColor(a, false), true);
       continue;
@@ -606,6 +653,12 @@ void Viewport::paintGL() {
       if (gpu == baseGpu_.end()) continue;
       setModel(shift * placementMatrix(m.pl));
       draw(gpu->second.gpu, GL_TRIANGLES, QVector4D(0.55f, 0.57f, 0.60f, 1.f), false);
+      const auto sup = m.supports ? baseGpu_.find(m.supports.get()) : baseGpu_.end();
+      if (sup == baseGpu_.end()) continue;
+      QMatrix4x4 at = shift;
+      at.translate(static_cast<float>(m.supportShift.x), static_cast<float>(m.supportShift.y), 0.f);
+      setModel(at);
+      draw(sup->second.gpu, GL_TRIANGLES, QVector4D(0.45f, 0.50f, 0.56f, 1.f), false);
     }
   }
   setModel(QMatrix4x4());
@@ -630,8 +683,80 @@ void Viewport::paintGL() {
     if (xray_) col.setW(0.35f);
     setModel(drawMatrix(it));
     draw(gpu->second.gpu, GL_TRIANGLES, col, false);
+    if (const auto sup = supportGpu(it); sup) {
+      QVector4D sc = it.selected ? QVector4D(0.36f, 0.62f, 0.86f, 1.f) : QVector4D(0.56f, 0.62f, 0.70f, 1.f);
+      if (xray_) sc.setW(0.35f);
+      setModel(supportMatrix(it));
+      draw(*sup, GL_TRIANGLES, sc, false);
+    }
   }
   if (xray_) glDepthMask(GL_TRUE);
+
+  // What lies on the plate is green (pulled towards the eye so it wins over the model face under it).
+  glEnable(GL_POLYGON_OFFSET_FILL);
+  glPolygonOffset(-1.f, -2.f);
+  for (int i = 0; i < scene_->count() && i < static_cast<int>(bottomGpu_.size()); ++i) {
+    const ModelItem& it = scene_->at(i);
+    if (!it.visible || !bottomGpu_[static_cast<size_t>(i)].vbo) continue;
+    const bool moving = previewOn() && it.selected && !(drag_.active && drag_.tool == Tool::Scale);
+    setModel(moving ? preview_ : QMatrix4x4());
+    draw(bottomGpu_[static_cast<size_t>(i)], GL_TRIANGLES, QVector4D(0.0f, 0.40f, 0.16f, 1.f), true);
+  }
+  glDisable(GL_POLYGON_OFFSET_FILL);
+
+  // The edges of each selected model: its bounding box marked by corners (three strokes a quarter of the side
+  // long in every corner), moving with a drag in progress.
+  {
+    std::vector<float> d;
+    for (int i = 0; i < scene_->count(); ++i) {
+      const ModelItem& it = scene_->at(i);
+      if (!it.visible || !it.selected || !it.box.valid()) continue;
+      const rs::Box& b = it.box;
+      const QMatrix4x4 m = previewOn() && !(drag_.active && drag_.tool == Tool::Scale) ? preview_ : QMatrix4x4();
+      const float len[3] = {static_cast<float>(b.mx.x - b.mn.x) * 0.25f, static_cast<float>(b.mx.y - b.mn.y) * 0.25f,
+                            static_cast<float>(b.mx.z - b.mn.z) * 0.25f};
+      for (int c = 0; c < 8; ++c) {
+        const V3 p(static_cast<float>(c & 1 ? b.mx.x : b.mn.x), static_cast<float>(c & 2 ? b.mx.y : b.mn.y),
+                   static_cast<float>(c & 4 ? b.mx.z : b.mn.z));
+        for (int a = 0; a < 3; ++a) {
+          V3 q = p;
+          q[a] += ((c >> a) & 1 ? -len[a] : len[a]);  // along the side, towards the opposite corner
+          const V3 pa = m.map(p), qa = m.map(q);
+          pushV(d, pa.x(), pa.y(), pa.z());
+          pushV(d, qa.x(), qa.y(), qa.z());
+        }
+      }
+    }
+    if (!d.empty()) {
+      selBox_ = upload(d);
+      setModel(QMatrix4x4());
+      draw(selBox_, GL_LINES, QVector4D(0.93f, 0.94f, 0.96f, 1.f), true);
+    }
+  }
+  // the support Ctrl+click would remove, drawn red over everything
+  if (supportEdit_ && hoverSupModel_ >= 0 && hoverSupModel_ < scene_->count()) {
+    const ModelItem& it = scene_->at(hoverSupModel_);
+    if (it.supports && hoverSup_ < static_cast<int>(it.supports->supports.size())) {
+      if (!hoverSupGpu_.vbo) {
+        const rs::Mesh m = rs::supportMesh({it.supports->supports[static_cast<size_t>(hoverSup_)]});
+        std::vector<float> v;
+        for (const rs::Tri& t : m.t) {
+          const rs::Vec3 &a = m.v[t.a], &b = m.v[t.b], &c = m.v[t.c];
+          rs::Vec3 n = rs::cross(b - a, c - a);
+          const double l = rs::length(n);
+          if (l > 0) n = n * (1.0 / l);
+          for (const rs::Vec3* q : {&a, &b, &c})
+            pushV(v, static_cast<float>(q->x), static_cast<float>(q->y), static_cast<float>(q->z),
+                  static_cast<float>(n.x), static_cast<float>(n.y), static_cast<float>(n.z));
+        }
+        hoverSupGpu_ = upload(v);
+      }
+      glDisable(GL_DEPTH_TEST);
+      setModel(supportMatrix(it));
+      draw(hoverSupGpu_, GL_TRIANGLES, QVector4D(0.92f, 0.30f, 0.30f, 0.85f), false);
+      glEnable(GL_DEPTH_TEST);
+    }
+  }
   setModel(QMatrix4x4());
   prog_.setUniformValue("clipZ", 1e9f);
 
@@ -656,6 +781,10 @@ void Viewport::paintGL() {
         if (gpu == baseGpu_.end()) continue;
         setModel(drawMatrix(it));
         draw(gpu->second.gpu, GL_TRIANGLES, QVector4D(1, 1, 1, 1), true);
+        if (const auto sup = supportGpu(it); sup) {
+          setModel(supportMatrix(it));
+          draw(*sup, GL_TRIANGLES, QVector4D(1, 1, 1, 1), true);
+        }
       }
     }
     glDisable(GL_CULL_FACE);
@@ -781,7 +910,52 @@ Viewport::Ray Viewport::rayAt(const QPoint& p) const {
 
 int Viewport::pick(const QPoint& p) const { return pickHit(p, nullptr); }
 
-int Viewport::pickHit(const QPoint& p, QVector3D* hit) const {
+void Viewport::setSupportEdit(bool on) {
+  if (on == supportEdit_) return;
+  supportEdit_ = on;
+  hoverSupModel_ = hoverSup_ = -1;
+  hoverSupGpu_ = Gpu();
+  setCursor(Qt::ArrowCursor);
+  update();
+}
+
+bool Viewport::pickSupport(const QPoint& p, int& model, int& index) const {
+  const QMatrix4x4 vp = projMatrix() * viewMatrix();
+  const QVector3D eye = eyePos();
+  double best = 1e300;
+  model = index = -1;
+  for (int i = 0; i < scene_->count(); ++i) {
+    const ModelItem& it = scene_->at(i);
+    if (!it.visible || !it.supports) continue;
+    const rs::Vec3 sh = Scene::supportShift(it);
+    for (size_t k = 0; k < it.supports->supports.size(); ++k) {
+      const rs::Support& s = it.supports->supports[k];
+      const rs::Vec3 pts[4] = {s.tip + sh, s.tipJoin + sh, s.knee + sh, s.base + sh};
+      for (int seg = 0; seg < 3; ++seg) {
+        const V3 a(static_cast<float>(pts[seg].x), static_cast<float>(pts[seg].y), static_cast<float>(pts[seg].z));
+        const V3 b(static_cast<float>(pts[seg + 1].x), static_cast<float>(pts[seg + 1].y),
+                   static_cast<float>(pts[seg + 1].z));
+        const QPointF a2 = project(vp, a), b2 = project(vp, b);
+        const QPointF ab = b2 - a2, ap = QPointF(p) - a2;
+        const double len2 = QPointF::dotProduct(ab, ab);
+        const double t = len2 > 1e-9 ? std::clamp(QPointF::dotProduct(ap, ab) / len2, 0.0, 1.0) : 0.0;
+        const QPointF q = a2 + ab * t;
+        const double dpx = std::hypot(q.x() - p.x(), q.y() - p.y());
+        if (dpx > 7) continue;
+        // among the supports near the cursor the one closest to the eye wins
+        const double depth = (a + (b - a) * static_cast<float>(t) - eye).length() + dpx * 0.01;
+        if (depth < best) {
+          best = depth;
+          model = i;
+          index = static_cast<int>(k);
+        }
+      }
+    }
+  }
+  return model >= 0;
+}
+
+int Viewport::pickHit(const QPoint& p, QVector3D* hit, QVector3D* normal) const {
   const Ray r = rayAt(p);
   int best = -1;
   double bestT = 1e300;
@@ -805,6 +979,10 @@ int Viewport::pickHit(const QPoint& p, QVector3D* hit) const {
       if (tt > 0 && tt < bestT) {
         bestT = tt;
         best = i;
+        if (normal) {
+          const rs::Vec3 n = rs::cross(e1, e2);
+          *normal = QVector3D(static_cast<float>(n.x), static_cast<float>(n.y), static_cast<float>(n.z)).normalized();
+        }
       }
     }
   }
@@ -1079,7 +1257,25 @@ void Viewport::mousePressEvent(QMouseEvent* e) {
   setFocus();
   lastPos_ = pressPos_ = e->pos();
   moved_ = false;
+  if (e->button() == Qt::RightButton) {  // the camera will turn around the model point under the cursor
+    QVector3D hit;
+    pivot_ = pickHit(e->pos(), &hit) >= 0 ? hit : target_;
+    return;
+  }
   if (e->button() != Qt::LeftButton) return;
+  if (supportEdit_) {
+    int m = -1, k = -1;
+    if (e->modifiers() & Qt::ControlModifier) {
+      if (pickSupport(e->pos(), m, k)) emit supportRemoveRequested(m, k);
+      return;
+    }
+    QVector3D hit, n;
+    const int i = pickHit(e->pos(), &hit, &n);
+    if (i >= 0) {
+      emit supportAddRequested(i, hit, n);
+      return;
+    }
+  }
   const int h = hitTest(e->pos());
   if (h >= 0) {
     beginDrag(h, e->pos());
@@ -1184,16 +1380,38 @@ void Viewport::mouseMoveEvent(QMouseEvent* e) {
     return;
   }
   if (e->buttons() & Qt::RightButton) {
-    yaw_ -= d.x() * 0.4f;
-    pitch_ = std::clamp(pitch_ + d.y() * 0.4f, -89.f, 89.f);
+    // A sideways drag turns around the vertical of the world (the horizon stays level; upside down the direction
+    // flips so the scene still follows the mouse), an up-down drag around the screen's horizontal axis with no stop
+    // at the top or the bottom, so the camera can go over the top and under the plate. The pivot stays put on screen.
+    const QVector3D right = QVector3D::crossProduct(-eyeDir_, up_).normalized();
+    const float side = up_.z() < 0 ? -1.f : 1.f;
+    const QQuaternion q = QQuaternion::fromAxisAndAngle(QVector3D(0, 0, 1), -d.x() * 0.4f * side) *
+                          QQuaternion::fromAxisAndAngle(right, -d.y() * 0.4f);
+    const QVector3D eye = pivot_ + q.rotatedVector(eyePos() - pivot_);
+    target_ = pivot_ + q.rotatedVector(target_ - pivot_);
+    eyeDir_ = (eye - target_).normalized();
+    up_ = q.rotatedVector(up_);
+    up_ = (up_ - QVector3D::dotProduct(up_, eyeDir_) * eyeDir_).normalized();  // keep the frame square
     update();
-    emit cameraChanged(yaw_, pitch_);
+    emit cameraChanged(eyeDir_, up_);
   } else if (e->buttons() & Qt::MiddleButton) {
+    // Dragging moves the scene with the cursor, in the plane of the screen.
     const float k = dist_ * 0.0016f;
-    const float cy = std::cos(yaw_ * kDeg), sy = std::sin(yaw_ * kDeg);
-    // Dragging moves the scene with the cursor: target moves against the drag on the ground plane.
-    target_ += QVector3D(sy * d.x() * k, -cy * d.x() * k, 0) - QVector3D(cy * d.y() * k, sy * d.y() * k, 0);
+    const QVector3D right = QVector3D::crossProduct(-eyeDir_, up_).normalized();
+    target_ += -right * (d.x() * k) + up_ * (d.y() * k);
     update();
+  } else if (!e->buttons() && supportEdit_) {
+    int m = -1, k = -1;
+    const bool remove = e->modifiers() & Qt::ControlModifier;
+    if (!remove || !pickSupport(e->pos(), m, k)) m = k = -1;
+    if (m != hoverSupModel_ || k != hoverSup_) {
+      hoverSupModel_ = m;
+      hoverSup_ = k;
+      hoverSupGpu_ = Gpu();
+      update();
+    }
+    setCursor(remove ? (m >= 0 ? Qt::PointingHandCursor : Qt::ArrowCursor)
+                     : (pick(e->pos()) >= 0 ? Qt::CrossCursor : Qt::ArrowCursor));
   } else if (!e->buttons()) {
     const int h = hitTest(e->pos());
     if (h != hover_) {

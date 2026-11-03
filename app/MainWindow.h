@@ -29,6 +29,11 @@
 #include "ViewCube.h"
 #include "Viewport.h"
 #include "rs/primitives.h"
+#include "rs/supports.h"
+
+class QCheckBox;
+class QComboBox;
+class QPushButton;
 
 class MainWindow : public QMainWindow {
   Q_OBJECT
@@ -40,6 +45,8 @@ class MainWindow : public QMainWindow {
   // threads while the window stays responsive and shows the progress; the models are arranged once at the end
   // and selected together. Returns the number of files queued.
   int loadModels(const QStringList& paths);
+  // Spins the event loop until the supports being made are done (for scripted runs); false on timeout.
+  bool waitForSupports(int timeoutMs = 600000);
   // Spins the event loop until loading has finished (for scripted runs); false on timeout.
   bool waitForLoading(int timeoutMs = 600000);
   // Adds a primitive solid with the given bounding-box size (mm) without asking.
@@ -153,6 +160,16 @@ class MainWindow : public QMainWindow {
   void editQuickActions();
   void setProjectName(const QString& name);
 
+  // supports ("Опоры" mode): the panel, the background job and its summary
+  QWidget* buildSupportPage(QWidget* header);
+  std::vector<int> supportTargets() const;  // the selected models, or all visible ones
+  void supportPresetChanged();
+  void runAutoSupports();
+  // A support placed by hand at a point of model i (a click on it in the "Опоры" mode).
+  void addManualSupport(int i, const QVector3D& point, const QVector3D& normal);
+  void supportTick();
+  void refreshSupportInfo();
+
   // progress in the status bar (loading, slicing)
   void showProgress(const QString& text, int value, int maximum, std::function<void()> cancel = {});
   void hideProgress();
@@ -182,6 +199,16 @@ class MainWindow : public QMainWindow {
   QString projectName_;
   QStringList lastJournal_;
   std::shared_ptr<LoadState> load_;
+  struct SupportJob;
+  std::shared_ptr<SupportJob> supportJob_;
+  rs::SupportCatalog supportCat_;
+  QStackedWidget* rightStack_ = nullptr;
+  QComboBox *supPreset_ = nullptr, *supSize_ = nullptr;
+  QCheckBox *supIslands_ = nullptr, *supOverhangs_ = nullptr, *supStab_ = nullptr, *supLift_ = nullptr,
+            *supGround_ = nullptr;
+  QDoubleSpinBox* supLiftH_ = nullptr;
+  QPushButton* supRun_ = nullptr;
+  QLabel* supInfo_ = nullptr;
 
   Viewport* view_ = nullptr;
   ViewCube* cube_ = nullptr;

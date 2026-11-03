@@ -25,7 +25,8 @@ target_link_libraries(resin_slicer PRIVATE rs_core Qt6::Core Qt6::Gui Qt6::Widge
 # The printer list is data: ship the printer files next to the executable (the app reads "<exe folder>/printers").
 add_custom_command(TARGET resin_slicer POST_BUILD
   COMMAND ${CMAKE_COMMAND} -E copy_directory "${CMAKE_SOURCE_DIR}/data/printers" "$<TARGET_FILE_DIR:resin_slicer>/printers"
-  COMMENT "Copying printer files")
+  COMMAND ${CMAKE_COMMAND} -E copy_directory "${CMAKE_SOURCE_DIR}/data/supports" "$<TARGET_FILE_DIR:resin_slicer>/supports"
+  COMMENT "Copying printer and support files")
 
 # Version shown in "About": the project version plus the short commit the build was made from (if git is available).
 execute_process(COMMAND git -C "${CMAKE_SOURCE_DIR}" rev-parse --short HEAD

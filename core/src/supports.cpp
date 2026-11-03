@@ -1,0 +1,852 @@
+#include "rs/supports.h"
+
+#include <algorithm>
+#include <cmath>
+#include <fstream>
+#include <mutex>
+#include <numeric>
+#include <sstream>
+#include <thread>
+#include <unordered_map>
+
+#include "fs_path.h"
+#include "json.h"
+#include "rs/raster.h"
+#include "rs/slicer.h"
+
+namespace rs {
+
+namespace {
+
+constexpr double kPi = 3.14159265358979323846;
+constexpr double kDeg = kPi / 180.0;
+constexpr double kPlateClearance = 0.3;  // points this close to the plate are carried by it
+constexpr double kSafeDist = 0.3;        // extra clearance of a column from the model (Lychee: 0.3 mm)
+constexpr double kMaxTipAngle = 60;      // tip axis from the vertical (Lychee: support.max_tip_angle)
+constexpr int kRound = 10;               // segments of the round parts
+
+// --- catalog
+
+SupportSize makeSize(const char* id, const char* name, double contact, double baseD, double baseH, double baseTipD) {
+  SupportSize s;
+  s.id = id;
+  s.name = name;
+  s.contactD = contact;
+  s.baseD = baseD;
+  s.baseH = baseH;
+  s.baseTipContactD = contact;
+  s.baseTipD = baseTipD;
+  return s;
+}
+
+void readSize(const Json& j, SupportSize& s) {
+  s.name = j.str("name", s.name);
+  s.contactD = j.num("contactD", s.contactD);
+  s.tipD = j.num("tipD", s.tipD);
+  s.tipLength = j.num("tipLength", s.tipLength);
+  s.columnD = j.num("columnD", s.columnD);
+  s.baseD = j.num("baseD", s.baseD);
+  s.baseH = j.num("baseH", s.baseH);
+  s.baseTipContactD = j.num("baseTipContactD", s.baseTipContactD);
+  s.baseTipD = j.num("baseTipD", s.baseTipD);
+  s.baseTipLength = j.num("baseTipLength", s.baseTipLength);
+}
+
+void readClasses(const Json* arr, std::array<SupportClass, 3>& c) {
+  if (!arr || arr->type != Json::Arr) return;
+  for (size_t i = 0; i < arr->a.size() && i < c.size(); ++i) {
+    const Json& e = arr->a[i];
+    c[i].from = e.num("from", c[i].from);
+    c[i].spacing = e.num("spacing", c[i].spacing);
+    c[i].size = e.str("size", c[i].size);
+  }
+}
+
+void readPreset(const Json& j, AutoSupportPreset& p) {
+  p.name = j.str("name", p.name);
+  if (const Json* is = j.find("islands"); is && is->type == Json::Obj) {
+    p.islands = is->boolean("enabled", p.islands);
+    readClasses(is->find("classes"), p.islandClasses);
+  }
+  if (const Json* o = j.find("overhangs"); o && o->type == Json::Obj) {
+    p.overhangs = o->boolean("enabled", p.overhangs);
+    p.ignoreOverhangUnder = o->num("ignoreUnder", p.ignoreOverhangUnder);
+    p.overhangMinArea = o->num("minArea", p.overhangMinArea);
+    readClasses(o->find("classes"), p.overhangClasses);
+  }
+  if (const Json* s = j.find("stabilization"); s && s->type == Json::Obj) {
+    p.stabilization = s->boolean("enabled", p.stabilization);
+    p.stabilizationDensity = s->num("density", p.stabilizationDensity);
+    p.stabilizationMinArea = s->num("minArea", p.stabilizationMinArea);
+    p.stabilizationAngle = s->num("angle", p.stabilizationAngle);
+    p.stabilizationSize = s->str("size", p.stabilizationSize);
+  }
+  p.searchGround = j.num("searchGround", p.searchGround);
+  p.onlyOnGround = j.boolean("onlyOnGround", p.onlyOnGround);
+  p.autolift = j.boolean("autolift", p.autolift);
+  p.liftHeight = j.num("liftHeight", p.liftHeight);
+}
+
+// --- geometry helpers
+
+Vec3 normalized(const Vec3& v) {
+  const double l = length(v);
+  return l > 0 ? v * (1.0 / l) : Vec3{0, 0, -1};
+}
+
+// Two unit vectors perpendicular to the unit vector w, with u x v = w.
+void basis(const Vec3& w, Vec3& u, Vec3& v) {
+  const Vec3 a = std::fabs(w.z) < 0.9 ? Vec3{0, 0, 1} : Vec3{1, 0, 0};
+  u = normalized(cross(a, w));
+  v = cross(w, u);
+}
+
+// Triangles bucketed by their XY extent, for vertical rays and short segments against the model.
+class TriGrid {
+ public:
+  TriGrid(const Mesh& m, double cell) : m_(m), cell_(cell) {
+    box_ = m.bounds();
+    nx_ = std::max(1, static_cast<int>(std::ceil((box_.mx.x - box_.mn.x) / cell_)) + 1);
+    ny_ = std::max(1, static_cast<int>(std::ceil((box_.mx.y - box_.mn.y) / cell_)) + 1);
+    cells_.resize(static_cast<size_t>(nx_) * ny_);
+    normal_.resize(m.t.size());
+    for (size_t i = 0; i < m.t.size(); ++i) {
+      const Vec3 &a = m.v[m.t[i].a], &b = m.v[m.t[i].b], &c = m.v[m.t[i].c];
+      normal_[i] = normalized(cross(b - a, c - a));
+      const int x0 = cx(std::min({a.x, b.x, c.x})), x1 = cx(std::max({a.x, b.x, c.x}));
+      const int y0 = cy(std::min({a.y, b.y, c.y})), y1 = cy(std::max({a.y, b.y, c.y}));
+      for (int y = y0; y <= y1; ++y)
+        for (int x = x0; x <= x1; ++x) cells_[static_cast<size_t>(y) * nx_ + x].push_back(static_cast<uint32_t>(i));
+    }
+  }
+
+  const Vec3& normal(int tri) const { return normal_[static_cast<size_t>(tri)]; }
+
+  // The nearest surface crossed by the vertical line through (x, y) below z (dir -1) or above it (dir +1).
+  bool vertical(double x, double y, double z, int dir, double& hitZ, int* tri = nullptr) const {
+    if (x < box_.mn.x || x > box_.mx.x || y < box_.mn.y || y > box_.mx.y) return false;
+    bool found = false;
+    for (uint32_t i : cells_[static_cast<size_t>(cy(y)) * nx_ + cx(x)]) {
+      const Tri& t = m_.t[i];
+      const Vec3 &a = m_.v[t.a], &b = m_.v[t.b], &c = m_.v[t.c];
+      const double d = (b.x - a.x) * (c.y - a.y) - (c.x - a.x) * (b.y - a.y);
+      if (std::fabs(d) < 1e-14) continue;
+      const double l1 = ((x - a.x) * (c.y - a.y) - (c.x - a.x) * (y - a.y)) / d;
+      const double l2 = ((b.x - a.x) * (y - a.y) - (x - a.x) * (b.y - a.y)) / d;
+      if (l1 < -1e-9 || l2 < -1e-9 || l1 + l2 > 1 + 1e-9) continue;
+      const double hz = a.z + l1 * (b.z - a.z) + l2 * (c.z - a.z);
+      if (dir < 0 ? hz >= z : hz <= z) continue;
+      if (!found || (dir < 0 ? hz > hitZ : hz < hitZ)) {
+        hitZ = hz;
+        if (tri) *tri = static_cast<int>(i);
+        found = true;
+      }
+    }
+    return found;
+  }
+
+  // Whether p lies inside the solid: the winding number of an upward ray (each crossing counts by the side the
+  // face looks to), so shells that overlap each other count as one solid.
+  bool inside(const Vec3& p) const {
+    const double x = p.x + 1.3e-5, y = p.y + 0.7e-5;  // off the edges a point on a corner would hit twice
+    if (x < box_.mn.x || x > box_.mx.x || y < box_.mn.y || y > box_.mx.y) return false;
+    int winding = 0;
+    for (uint32_t i : cells_[static_cast<size_t>(cy(y)) * nx_ + cx(x)]) {
+      const Tri& t = m_.t[i];
+      const Vec3 &a = m_.v[t.a], &b = m_.v[t.b], &c = m_.v[t.c];
+      const double d = (b.x - a.x) * (c.y - a.y) - (c.x - a.x) * (b.y - a.y);
+      if (std::fabs(d) < 1e-14) continue;
+      const double l1 = ((x - a.x) * (c.y - a.y) - (c.x - a.x) * (y - a.y)) / d;
+      const double l2 = ((b.x - a.x) * (y - a.y) - (x - a.x) * (b.y - a.y)) / d;
+      if (l1 < 0 || l2 < 0 || l1 + l2 > 1) continue;
+      if (a.z + l1 * (b.z - a.z) + l2 * (c.z - a.z) <= p.z) continue;
+      winding += d > 0 ? 1 : -1;  // counter-clockwise from above = the face looks up
+    }
+    return winding != 0;
+  }
+
+  // Whether the segment a-b crosses the model surface.
+  bool segmentHits(const Vec3& a, const Vec3& b) const {
+    const int x0 = cx(std::min(a.x, b.x)), x1 = cx(std::max(a.x, b.x));
+    const int y0 = cy(std::min(a.y, b.y)), y1 = cy(std::max(a.y, b.y));
+    const Vec3 dir = b - a;
+    for (int y = y0; y <= y1; ++y)
+      for (int x = x0; x <= x1; ++x)
+        for (uint32_t i : cells_[static_cast<size_t>(y) * nx_ + x]) {
+          const Tri& t = m_.t[i];
+          const Vec3 &p0 = m_.v[t.a], &p1 = m_.v[t.b], &p2 = m_.v[t.c];
+          const Vec3 e1 = p1 - p0, e2 = p2 - p0, h = cross(dir, e2);
+          const double det = dot(e1, h);
+          if (std::fabs(det) < 1e-14) continue;
+          const double f = 1.0 / det;
+          const Vec3 s = a - p0;
+          const double u = f * dot(s, h);
+          if (u < 0 || u > 1) continue;
+          const Vec3 q = cross(s, e1);
+          const double v = f * dot(dir, q);
+          if (v < 0 || u + v > 1) continue;
+          const double tt = f * dot(e2, q);
+          if (tt > 1e-9 && tt < 1 - 1e-9) return true;
+        }
+    return false;
+  }
+
+ private:
+  int cx(double x) const { return std::clamp(static_cast<int>((x - box_.mn.x) / cell_), 0, nx_ - 1); }
+  int cy(double y) const { return std::clamp(static_cast<int>((y - box_.mn.y) / cell_), 0, ny_ - 1); }
+
+  const Mesh& m_;
+  double cell_;
+  Box box_;
+  int nx_ = 1, ny_ = 1;
+  std::vector<std::vector<uint32_t>> cells_;
+  std::vector<Vec3> normal_;
+};
+
+// Points kept apart by a minimum distance (3D), bucketed for the distance checks.
+class PointSet {
+ public:
+  explicit PointSet(double cell) : cell_(cell) {}
+  // Whether a stored point lies closer than r to p.
+  bool near(const Vec3& p, double r) const {
+    const int span = static_cast<int>(std::ceil(r / cell_));
+    const int kx = idx(p.x), ky = idx(p.y), kz = idx(p.z);
+    for (int dz = -span; dz <= span; ++dz)
+      for (int dy = -span; dy <= span; ++dy)
+        for (int dx = -span; dx <= span; ++dx) {
+          auto it = map_.find(pack(kx + dx, ky + dy, kz + dz));
+          if (it == map_.end()) continue;
+          for (const Vec3& q : it->second)
+            if (length(q - p) < r) return true;
+        }
+    return false;
+  }
+  void add(const Vec3& p) { map_[pack(idx(p.x), idx(p.y), idx(p.z))].push_back(p); }
+
+ private:
+  int idx(double v) const { return static_cast<int>(std::floor(v / cell_)); }
+  static long long pack(int x, int y, int z) {
+    return (static_cast<long long>(x & 0x1FFFFF) << 42) | (static_cast<long long>(y & 0x1FFFFF) << 21) | (z & 0x1FFFFF);
+  }
+  double cell_;
+  std::unordered_map<long long, std::vector<Vec3>> map_;
+};
+
+const SupportClass& classFor(const std::array<SupportClass, 3>& c, double value) {
+  size_t k = 0;
+  for (size_t i = 1; i < c.size(); ++i)
+    if (value >= c[i].from) k = i;
+  return c[k];
+}
+
+SupportSize sizeOf(const SupportCatalog& cat, const std::string& id) {
+  if (const SupportSize* s = cat.size(id)) return *s;
+  return cat.sizes.empty() ? SupportSize{} : cat.sizes.front();
+}
+
+// --- islands: parts of a layer that touch nothing of the layer below
+
+struct IslandHit {
+  int layer;
+  std::vector<SupportPoint> points;
+};
+
+void findIslands(const Mesh& m, const TriGrid& grid, const AutoSupportPreset& preset, const SupportCatalog& cat,
+                 double h, SupportControl* ctl, std::vector<SupportPoint>& out) {
+  const Box box = m.bounds();
+  if (!box.valid() || h <= 0) return;
+  const double px = std::clamp(std::max(box.size().x, box.size().y) / 1000.0, 0.05, 0.25);
+  const int W = static_cast<int>(std::ceil(box.size().x / px)) + 3;
+  const int H = static_cast<int>(std::ceil(box.size().y / px)) + 3;
+  const double x0 = box.mn.x - px, y0 = box.mn.y - px;
+  RasterSpec spec;
+  spec.width = W;
+  spec.height = H;
+  spec.maxLevel = 1;
+  spec.pxPerMmX = spec.pxPerMmY = 1.0 / px;
+  spec.flipY = true;  // row r is y0 + (r + 0.5) px
+  spec.shiftX = -W * 0.5 - x0 / px;
+  spec.shiftY = -H * 0.5 - y0 / px;
+
+  const int layers = MeshSlicer::layerCountFor(box.mx.z, h);
+  const int first = std::max(0, static_cast<int>(std::floor(box.mn.z / h)) - 1);
+  if (layers <= first) return;
+  MeshSlicer slicer(m, h, layers);
+
+  int threads = ctl && ctl->threads > 0 ? ctl->threads : static_cast<int>(std::thread::hardware_concurrency());
+  const int span = layers - first;
+  threads = std::clamp(std::min(threads, span / 8), 1, 16);
+  std::vector<std::vector<IslandHit>> found(static_cast<size_t>(threads));
+  std::atomic<int> done{0};
+  std::mutex progressMutex;
+
+  auto work = [&](int t) {
+    const int a = first + span * t / threads, b = first + span * (t + 1) / threads;
+    std::vector<uint8_t> prev, cur;
+    std::vector<Contour> contours;
+    std::vector<int> label(static_cast<size_t>(W) * H, 0), stack, pixels;
+    int stamp = 0;
+    auto raster = [&](int layer, std::vector<uint8_t>& img) {
+      contours.clear();
+      if (layer >= 0) slicer.slice(layer, contours);
+      img.assign(static_cast<size_t>(W) * H, 0);
+      if (!contours.empty()) rasterizeToBitmap(contours, spec, img);
+    };
+    raster(a - 1, prev);
+    for (int layer = a; layer < b; ++layer) {
+      if (ctl && ctl->cancel) return;
+      raster(layer, cur);
+      ++stamp;
+      const double zLayer = (layer + 0.5) * h;
+      for (int start = 0; start < W * H; ++start) {
+        if (!cur[static_cast<size_t>(start)] || prev[static_cast<size_t>(start)] ||
+            label[static_cast<size_t>(start)] == stamp)
+          continue;
+        // flood the component of the layer that holds this new pixel; it is an island if no pixel of it lies on
+        // the layer below
+        bool touches = false;
+        pixels.clear();
+        stack.assign(1, start);
+        label[static_cast<size_t>(start)] = stamp;
+        while (!stack.empty()) {
+          const int p = stack.back();
+          stack.pop_back();
+          pixels.push_back(p);
+          if (prev[static_cast<size_t>(p)]) touches = true;
+          const int x = p % W, y = p / W;
+          for (int dy = -1; dy <= 1; ++dy)
+            for (int dx = -1; dx <= 1; ++dx) {
+              const int nx = x + dx, ny = y + dy;
+              if (nx < 0 || ny < 0 || nx >= W || ny >= H) continue;
+              const int q = ny * W + nx;
+              if (cur[static_cast<size_t>(q)] && label[static_cast<size_t>(q)] != stamp) {
+                label[static_cast<size_t>(q)] = stamp;
+                stack.push_back(q);
+              }
+            }
+        }
+        if (touches) continue;
+        // points over the island: the pixel nearest its centre first, then every `spacing` mm
+        const double area = pixels.size() * px * px;
+        const SupportClass& cls = classFor(preset.islandClasses, area);
+        const SupportSize size = sizeOf(cat, cls.size);
+        double sx = 0, sy = 0;
+        for (int p : pixels) {
+          sx += p % W;
+          sy += p / W;
+        }
+        sx /= pixels.size();
+        sy /= pixels.size();
+        int ref = pixels.front();
+        double best = 1e300;
+        for (int p : pixels) {
+          const double d = (p % W - sx) * (p % W - sx) + (p / W - sy) * (p / W - sy);
+          if (d < best) {
+            best = d;
+            ref = p;
+          }
+        }
+        std::vector<int> chosen{ref};
+        const double sp = std::max(cls.spacing, px) / px;  // in pixels
+        const int step = std::max(1, static_cast<int>(sp / 3));
+        for (int p : pixels) {
+          const int x = p % W, y = p / W;
+          if (x % step || y % step) continue;
+          bool ok = true;
+          for (int c : chosen) {
+            const double dx = c % W - x, dy = c / W - y;
+            if (dx * dx + dy * dy < sp * sp) {
+              ok = false;
+              break;
+            }
+          }
+          if (ok) chosen.push_back(p);
+        }
+        IslandHit hit{layer, {}};
+        for (int c : chosen) {
+          const double x = x0 + (c % W + 0.5) * px, y = y0 + (c / W + 0.5) * px;
+          double hz = 0;
+          int tri = -1;
+          if (!grid.vertical(x, y, zLayer, -1, hz, &tri) || zLayer - hz > 2.5 * h) continue;
+          if (hz < kPlateClearance) continue;
+          Vec3 n = grid.normal(tri);
+          if (n.z > -0.2) n = {0, 0, -1};
+          hit.points.push_back({{x, y, hz}, n, SupportKind::Island, size});
+        }
+        if (!hit.points.empty()) found[static_cast<size_t>(t)].push_back(std::move(hit));
+      }
+      std::swap(prev, cur);
+      const int d = ++done;
+      if (ctl && ctl->progress && (d % 16 == 0 || d == span)) {
+        std::lock_guard<std::mutex> lock(progressMutex);
+        ctl->progress(d, span);
+      }
+    }
+  };
+  std::vector<std::thread> pool;
+  for (int t = 1; t < threads; ++t) pool.emplace_back(work, t);
+  work(0);
+  for (std::thread& th : pool) th.join();
+
+  std::vector<IslandHit> all;
+  for (auto& f : found)
+    for (auto& hit : f) all.push_back(std::move(hit));
+  std::stable_sort(all.begin(), all.end(), [](const IslandHit& a, const IslandHit& b) { return a.layer < b.layer; });
+  for (auto& hit : all)
+    for (auto& p : hit.points) out.push_back(std::move(p));
+}
+
+// --- surface regions: overhangs and stabilization
+
+// Groups the triangles for which `want` holds into regions joined by shared edges.
+std::vector<std::vector<int>> regions(const Mesh& m, const std::vector<char>& want) {
+  std::vector<int> parent(m.t.size());
+  std::iota(parent.begin(), parent.end(), 0);
+  auto find = [&](int i) {
+    while (parent[static_cast<size_t>(i)] != i) {
+      parent[static_cast<size_t>(i)] = parent[static_cast<size_t>(parent[static_cast<size_t>(i)])];
+      i = parent[static_cast<size_t>(i)];
+    }
+    return i;
+  };
+  std::unordered_map<unsigned long long, int> edges;
+  for (size_t i = 0; i < m.t.size(); ++i) {
+    if (!want[i]) continue;
+    const uint32_t v[3] = {m.t[i].a, m.t[i].b, m.t[i].c};
+    for (int e = 0; e < 3; ++e) {
+      const uint32_t p = std::min(v[e], v[(e + 1) % 3]), q = std::max(v[e], v[(e + 1) % 3]);
+      const unsigned long long k = (static_cast<unsigned long long>(p) << 32) | q;
+      auto it = edges.find(k);
+      if (it == edges.end()) edges.emplace(k, static_cast<int>(i));
+      else parent[static_cast<size_t>(find(static_cast<int>(i)))] = find(it->second);
+    }
+  }
+  std::unordered_map<int, size_t> index;
+  std::vector<std::vector<int>> r;
+  for (size_t i = 0; i < m.t.size(); ++i) {
+    if (!want[i]) continue;
+    const int root = find(static_cast<int>(i));
+    auto it = index.find(root);
+    if (it == index.end()) {
+      index.emplace(root, r.size());
+      r.push_back({static_cast<int>(i)});
+    } else {
+      r[it->second].push_back(static_cast<int>(i));
+    }
+  }
+  return r;
+}
+
+double triArea(const Mesh& m, int i) {
+  const Tri& t = m.t[static_cast<size_t>(i)];
+  return 0.5 * length(cross(m.v[t.b] - m.v[t.a], m.v[t.c] - m.v[t.a]));
+}
+
+// Candidate points spread over the region's triangles about `spacing` / 3 apart, lowest first.
+std::vector<std::pair<Vec3, int>> candidates(const Mesh& m, const std::vector<int>& tris, double spacing) {
+  std::vector<std::pair<Vec3, int>> c;
+  const double cellArea = (spacing / 3) * (spacing / 3);
+  for (int i : tris) {
+    const Tri& t = m.t[static_cast<size_t>(i)];
+    const Vec3 &a = m.v[t.a], &b = m.v[t.b], &cc = m.v[t.c];
+    // the lowest corner always (local minima need a point), the centre, then an even spread (R2 sequence)
+    const Vec3* low = &a;
+    if (b.z < low->z) low = &b;
+    if (cc.z < low->z) low = &cc;
+    c.push_back({*low, i});
+    c.push_back({(a + b + cc) * (1.0 / 3), i});
+    const int n = static_cast<int>(std::min(4000.0, triArea(m, i) / cellArea));
+    for (int k = 1; k <= n; ++k) {
+      double u = std::fmod(0.5 + k * 0.7548776662466927, 1.0), v = std::fmod(0.5 + k * 0.5698402909980532, 1.0);
+      if (u + v > 1) {
+        u = 1 - u;
+        v = 1 - v;
+      }
+      c.push_back({a + (b - a) * u + (cc - a) * v, i});
+    }
+  }
+  std::stable_sort(c.begin(), c.end(), [](const auto& p, const auto& q) { return p.first.z < q.first.z; });
+  return c;
+}
+
+// Appends a closed frustum from a (radius ra) to b (radius rb).
+void addFrustum(Mesh& m, const Vec3& a, const Vec3& b, double ra, double rb) {
+  if (length(b - a) < 1e-6) return;
+  const Vec3 w = normalized(b - a);
+  Vec3 u, v;
+  basis(w, u, v);
+  const uint32_t o = static_cast<uint32_t>(m.v.size());
+  for (int i = 0; i < kRound; ++i) {
+    const double t = 2 * kPi * i / kRound;
+    const Vec3 dir = u * std::cos(t) + v * std::sin(t);
+    m.v.push_back(a + dir * ra);
+    m.v.push_back(b + dir * rb);
+  }
+  const uint32_t ca = static_cast<uint32_t>(m.v.size()), cb = ca + 1;
+  m.v.push_back(a);
+  m.v.push_back(b);
+  for (uint32_t i = 0; i < kRound; ++i) {
+    const uint32_t a0 = o + 2 * i, b0 = a0 + 1, a1 = o + 2 * ((i + 1) % kRound), b1 = a1 + 1;
+    m.t.push_back({a0, a1, b1});
+    m.t.push_back({a0, b1, b0});
+    m.t.push_back({ca, a1, a0});
+    m.t.push_back({cb, b0, b1});
+  }
+}
+
+// Appends a closed low-poly sphere.
+void addSphere(Mesh& m, const Vec3& c, double r) {
+  constexpr int rings = 5;
+  const uint32_t o = static_cast<uint32_t>(m.v.size());
+  m.v.push_back(c + Vec3{0, 0, -r});
+  for (int j = 1; j < rings; ++j) {
+    const double phi = kPi * j / rings - kPi / 2;
+    for (int i = 0; i < kRound; ++i) {
+      const double t = 2 * kPi * i / kRound;
+      m.v.push_back(c + Vec3{r * std::cos(phi) * std::cos(t), r * std::cos(phi) * std::sin(t), r * std::sin(phi)});
+    }
+  }
+  const uint32_t top = static_cast<uint32_t>(m.v.size());
+  m.v.push_back(c + Vec3{0, 0, r});
+  auto at = [&](int ring, int i) { return o + 1 + static_cast<uint32_t>((ring - 1) * kRound + (i % kRound)); };
+  for (int i = 0; i < kRound; ++i) {
+    m.t.push_back({o, at(1, i + 1), at(1, i)});
+    m.t.push_back({top, at(rings - 1, i), at(rings - 1, i + 1)});
+  }
+  for (int j = 1; j < rings - 1; ++j)
+    for (int i = 0; i < kRound; ++i) {
+      m.t.push_back({at(j, i), at(j, i + 1), at(j + 1, i + 1)});
+      m.t.push_back({at(j, i), at(j + 1, i + 1), at(j + 1, i)});
+    }
+}
+
+}  // namespace
+
+const SupportSize* SupportCatalog::size(const std::string& id) const {
+  for (const SupportSize& s : sizes)
+    if (s.id == id) return &s;
+  return nullptr;
+}
+
+const AutoSupportPreset* SupportCatalog::preset(const std::string& id) const {
+  for (const AutoSupportPreset& p : presets)
+    if (p.id == id) return &p;
+  return nullptr;
+}
+
+SupportCatalog defaultSupportCatalog() {
+  SupportCatalog c;
+  c.sizes.push_back(makeSize("spl0", "Light", 0.24, 5, 0.25, 1.0));
+  c.sizes.push_back(makeSize("spl1", "Medium", 0.3, 5.5, 0.275, 1.1));
+  c.sizes.push_back(makeSize("spl2", "Heavy", 0.4, 6.5, 0.325, 1.3));
+  c.sizes.push_back(makeSize("spl3", "Stabilization Ultra Light", 0.18, 4.5, 0.225, 0.9));
+  SupportSize pillar = makeSize("spl4", "Interior Pillar", 1, 5, 0.25, 1);
+  pillar.tipD = pillar.columnD = 1;
+  pillar.tipLength = pillar.baseTipLength = 1;
+  c.sizes.push_back(pillar);
+
+  AutoSupportPreset d;
+  d.id = "asp0";
+  d.name = "Default";
+  d.islandClasses = {SupportClass{0, 1.3, "spl0"}, SupportClass{2.4, 1.5, "spl1"}, SupportClass{3.2, 1.8, "spl2"}};
+  d.ignoreOverhangUnder = 40;
+  d.overhangMinArea = 1.7;
+  d.overhangClasses = {SupportClass{0, 3.3, "spl0"}, SupportClass{1000, 2.55, "spl1"}, SupportClass{2000, 1.8, "spl2"}};
+  d.stabilizationSize = "spl3";
+  c.presets.push_back(d);
+
+  AutoSupportPreset in;
+  in.id = "asp1";
+  in.name = "Interior";
+  in.islandClasses = {SupportClass{0, 1.4, "spl4"}, SupportClass{5, 1.4, "spl4"}, SupportClass{10, 3, "spl4"}};
+  in.ignoreOverhangUnder = 35;
+  in.overhangMinArea = 8.84;
+  in.overhangClasses = {SupportClass{0, 10, "spl4"}, SupportClass{1600, 7, "spl4"}, SupportClass{3200, 4, "spl4"}};
+  in.stabilization = false;
+  in.stabilizationDensity = 10;
+  in.stabilizationMinArea = 10;
+  in.stabilizationAngle = 20;
+  in.stabilizationSize = "spl4";
+  in.searchGround = 30;
+  in.autolift = false;
+  c.presets.push_back(in);
+  return c;
+}
+
+bool loadSupportCatalog(const std::string& path, SupportCatalog& out, std::string& err) {
+  std::ifstream f(fsPath(path), std::ios::binary);
+  if (!f) {
+    err = "cannot open " + path;
+    return false;
+  }
+  std::stringstream ss;
+  ss << f.rdbuf();
+  Json root;
+  if (!parseJson(ss.str(), root, err)) return false;
+  if (root.type != Json::Obj) {
+    err = "supports file: an object expected";
+    return false;
+  }
+  if (const Json* sizes = root.find("sizes"); sizes && sizes->type == Json::Arr)
+    for (const Json& j : sizes->a) {
+      const std::string id = j.str("id", "");
+      if (id.empty()) continue;
+      SupportSize* s = nullptr;
+      for (SupportSize& e : out.sizes)
+        if (e.id == id) s = &e;
+      if (!s) {
+        out.sizes.push_back(SupportSize{});
+        s = &out.sizes.back();
+        s->id = id;
+      }
+      readSize(j, *s);
+    }
+  if (const Json* presets = root.find("presets"); presets && presets->type == Json::Arr)
+    for (const Json& j : presets->a) {
+      const std::string id = j.str("id", "");
+      if (id.empty()) continue;
+      AutoSupportPreset* p = nullptr;
+      for (AutoSupportPreset& e : out.presets)
+        if (e.id == id) p = &e;
+      if (!p) {
+        out.presets.push_back(AutoSupportPreset{});
+        p = &out.presets.back();
+        p->id = id;
+      }
+      readPreset(j, *p);
+    }
+  return true;
+}
+
+std::vector<SupportPoint> findSupportPoints(const Mesh& model, const AutoSupportPreset& preset,
+                                            const SupportCatalog& cat, double layerHeight, SupportControl* ctl) {
+  std::vector<SupportPoint> pts;
+  if (model.empty()) return pts;
+  const TriGrid grid(model, 2.0);
+  PointSet taken(2.0);
+
+  // 1. islands: always kept, nothing else holds them
+  if (preset.islands) {
+    std::vector<SupportPoint> islands;
+    findIslands(model, grid, preset, cat, layerHeight, ctl, islands);
+    for (SupportPoint& p : islands) {
+      if (taken.near(p.p, 0.5 * p.size.contactD + 0.3)) continue;
+      taken.add(p.p);
+      pts.push_back(std::move(p));
+    }
+  }
+  if (ctl && ctl->cancel) return {};
+
+  std::vector<Vec3> normal(model.t.size());
+  std::vector<double> centreZ(model.t.size());
+  for (size_t i = 0; i < model.t.size(); ++i) {
+    normal[i] = grid.normal(static_cast<int>(i));
+    const Tri& t = model.t[i];
+    centreZ[i] = (model.v[t.a].z + model.v[t.b].z + model.v[t.c].z) / 3;
+  }
+  // angle of a face looking down from the horizontal
+  auto downAngle = [&](size_t i) { return std::acos(std::clamp(-normal[i].z, -1.0, 1.0)) / kDeg; };
+  // a face inside another shell of the model (overlapping bodies) carries nothing
+  auto hidden = [&](const Vec3& p, int tri) { return grid.inside(p + normal[static_cast<size_t>(tri)] * 0.05); };
+  auto facesDown = [&](double limit) {
+    std::vector<char> want(model.t.size(), 0);
+    for (size_t i = 0; i < model.t.size(); ++i)
+      want[i] = normal[i].z < 0 && downAngle(i) < limit && centreZ[i] >= kPlateClearance;
+    return want;
+  };
+
+  // 2. overhangs: faces flatter than (90 - ignoreUnder) degrees from the horizontal
+  if (preset.overhangs) {
+    for (const std::vector<int>& reg : regions(model, facesDown(90 - preset.ignoreOverhangUnder))) {
+      double area = 0, volume = 0;
+      for (int i : reg) {
+        const double a = triArea(model, i);
+        area += a;
+        // what the supports carry: the material straight above the face
+        const Tri& t = model.t[static_cast<size_t>(i)];
+        const Vec3 c = (model.v[t.a] + model.v[t.b] + model.v[t.c]) * (1.0 / 3);
+        double top = 0;
+        if (grid.vertical(c.x, c.y, c.z + 1e-6, +1, top))
+          volume += a * std::fabs(normal[static_cast<size_t>(i)].z) * (top - c.z);
+      }
+      if (area < preset.overhangMinArea) continue;
+      const SupportClass& cls = classFor(preset.overhangClasses, volume);
+      const SupportSize size = sizeOf(cat, cls.size);
+      for (const auto& [p, tri] : candidates(model, reg, cls.spacing)) {
+        if (taken.near(p, cls.spacing) || hidden(p, tri)) continue;
+        taken.add(p);
+        pts.push_back({p, normal[static_cast<size_t>(tri)], SupportKind::Overhang, size});
+      }
+    }
+  }
+  if (ctl && ctl->cancel) return {};
+
+  // 3. stabilization: sparse points on every face looking down more than the angle threshold
+  if (preset.stabilization) {
+    const SupportSize size = sizeOf(cat, preset.stabilizationSize);
+    for (const std::vector<int>& reg : regions(model, facesDown(90 - preset.stabilizationAngle))) {
+      double area = 0;
+      for (int i : reg) area += triArea(model, i);
+      if (area < preset.stabilizationMinArea) continue;
+      for (const auto& [p, tri] : candidates(model, reg, preset.stabilizationDensity)) {
+        if (taken.near(p, preset.stabilizationDensity) || hidden(p, tri)) continue;
+        taken.add(p);
+        pts.push_back({p, normal[static_cast<size_t>(tri)], SupportKind::Stabilization, size});
+      }
+    }
+  }
+  return pts;
+}
+
+namespace {
+
+enum class Placed { None, Pillar, Tilted, OnModel };
+
+// Pass 1: a straight pillar; pass 2: a tilted column (at least 60 degrees with the floor) to a point from where the
+// floor is free; pass 3: standing on the model below.
+Placed placeSupport(const TriGrid& grid, const SupportPoint& pt, const AutoSupportPreset& preset, Support& s) {
+  // Is the vertical column of radius r from `top` down to `bottomZ` free of the model?
+  auto columnClear = [&](const Vec3& top, double bottomZ, double r) {
+    for (int k = -1; k < 6; ++k) {
+      const double a = k * 60 * kDeg;
+      const double x = top.x + (k < 0 ? 0 : r * std::cos(a)), y = top.y + (k < 0 ? 0 : r * std::sin(a));
+      double hz = 0;
+      if (grid.vertical(x, y, top.z, -1, hz) && hz > bottomZ) return false;
+    }
+    return true;
+  };
+  // Is the tube of radius r along a-b free of the model?
+  auto tubeClear = [&](const Vec3& a, const Vec3& b, double r) {
+    Vec3 u, v;
+    basis(normalized(b - a), u, v);
+    for (int k = -1; k < 6; ++k) {
+      const double ang = k * 60 * kDeg;
+      const Vec3 o = k < 0 ? Vec3{} : (u * std::cos(ang) + v * std::sin(ang)) * r;
+      if (grid.segmentHits(a + o, b + o)) return false;
+    }
+    return true;
+  };
+
+  s.kind = pt.kind;
+  s.size = pt.size;
+  s.tip = pt.p;
+  s.onModel = false;
+  // the tip leaves the surface along its normal, turned down to at most 60 degrees from the vertical
+  Vec3 d = normalized(pt.n);
+  if (std::acos(std::clamp(-d.z, -1.0, 1.0)) > kMaxTipAngle * kDeg) {
+    Vec3 hor{d.x, d.y, 0};
+    hor = length(hor) > 1e-9 ? normalized(hor) : Vec3{1, 0, 0};
+    d = hor * std::sin(kMaxTipAngle * kDeg) + Vec3{0, 0, -1} * std::cos(kMaxTipAngle * kDeg);
+  }
+  s.tipJoin = pt.p + d * pt.size.tipLength;
+  const double floorZ = pt.size.baseH + 0.3;
+  if (s.tipJoin.z < floorZ)  // too close to the plate for a whole tip: a short straight one
+    s.tipJoin = {pt.p.x, pt.p.y, std::max(pt.size.baseH, pt.p.z - std::max(0.1, (pt.p.z - pt.size.baseH) * 0.6))};
+  const double r = pt.size.columnD / 2 + kSafeDist;
+
+  if (columnClear(s.tipJoin, 0, r)) {
+    s.knee = s.tipJoin;
+    s.base = {s.tipJoin.x, s.tipJoin.y, 0};
+    return Placed::Pillar;
+  }
+  if (s.tipJoin.z > floorZ + 1) {
+    const double prefer = std::atan2(d.y, d.x);
+    for (double len : {3.0, 6.0, 10.0, 15.0, preset.searchGround}) {
+      if (len > preset.searchGround + 1e-9) continue;
+      for (double tilt : {20.0, 30.0})
+        // azimuths alternate around the direction the tip already leans to
+        for (int k = 0; k < 12; ++k) {
+          const int step = (k + 1) / 2 * ((k % 2) ? 1 : -1);
+          const double az = prefer + step * 30 * kDeg;
+          const Vec3 dir{std::sin(tilt * kDeg) * std::cos(az), std::sin(tilt * kDeg) * std::sin(az),
+                         -std::cos(tilt * kDeg)};
+          const Vec3 knee = s.tipJoin + dir * len;
+          if (knee.z < floorZ + 0.5) continue;
+          if (!tubeClear(s.tipJoin, knee, r) || !columnClear(knee, 0, r)) continue;
+          s.knee = knee;
+          s.base = {knee.x, knee.y, 0};
+          return Placed::Tilted;
+        }
+    }
+  }
+  if (!preset.onlyOnGround) {
+    double hz = 0;
+    int tri = -1;
+    if (grid.vertical(s.tipJoin.x, s.tipJoin.y, s.tipJoin.z, -1, hz, &tri) && grid.normal(tri).z > 0.2 &&
+        s.tipJoin.z - hz >= pt.size.baseTipLength + 0.5 &&
+        columnClear(s.tipJoin, hz + pt.size.baseTipLength * 0.5, r)) {
+      s.knee = s.tipJoin;
+      s.base = {s.tipJoin.x, s.tipJoin.y, hz};
+      s.onModel = true;
+      return Placed::OnModel;
+    }
+  }
+  return Placed::None;
+}
+
+}  // namespace
+
+std::vector<Support> buildSupports(const Mesh& model, const std::vector<SupportPoint>& points,
+                                   const AutoSupportPreset& preset, SupportReport* report) {
+  std::vector<Support> out;
+  SupportReport rep;
+  const TriGrid grid(model, 2.0);
+  for (const SupportPoint& pt : points) {
+    const size_t kind = static_cast<size_t>(pt.kind);
+    ++rep.points[kind];
+    Support s;
+    switch (placeSupport(grid, pt, preset, s)) {
+      case Placed::None: ++rep.cancelled[kind]; continue;
+      case Placed::Pillar: ++rep.pillars; break;
+      case Placed::Tilted: ++rep.tilted; break;
+      case Placed::OnModel: ++rep.onModel; break;
+    }
+    ++rep.made[kind];
+    out.push_back(s);
+  }
+  if (report) *report = rep;
+  return out;
+}
+
+bool buildSupport(const Mesh& model, const SupportPoint& point, const AutoSupportPreset& preset, Support& out) {
+  const TriGrid grid(model, 2.0);
+  return placeSupport(grid, point, preset, out) != Placed::None;
+}
+
+Mesh supportMesh(const std::vector<Support>& supports) {
+  Mesh m;
+  for (const Support& s : supports) {
+    const SupportSize& z = s.size;
+    const double rc = z.columnD / 2;
+    // tip: slightly into the model so the contact fuses with it
+    const Vec3 d = normalized(s.tipJoin - s.tip);
+    addFrustum(m, s.tip - d * 0.05, s.tipJoin, z.contactD / 2, z.tipD / 2);
+    addSphere(m, s.tipJoin, rc);
+    if (length(s.knee - s.tipJoin) > 1e-6) {
+      addFrustum(m, s.tipJoin, s.knee, rc, rc);
+      addSphere(m, s.knee, rc);
+    }
+    if (s.onModel) {
+      const Vec3 foot = s.base + Vec3{0, 0, z.baseTipLength};
+      if (s.knee.z > foot.z) addFrustum(m, s.knee, foot, rc, rc);
+      addFrustum(m, s.base - Vec3{0, 0, 0.05}, foot, z.baseTipContactD / 2, z.baseTipD / 2);
+      continue;
+    }
+    // base on the plate: a disc and a cone up to the column
+    const Vec3 b0{s.knee.x, s.knee.y, 0}, b1{s.knee.x, s.knee.y, z.baseH};
+    addFrustum(m, b0, b1, z.baseD / 2, z.baseD / 2);
+    const double coneH = std::min(1.5, std::max(0.0, s.knee.z - z.baseH));
+    if (coneH > 0) addFrustum(m, b1, b1 + Vec3{0, 0, coneH}, std::max(rc, z.baseD * 0.3), rc);
+    if (s.knee.z > z.baseH) addFrustum(m, s.knee, b1, rc, rc);
+  }
+  return m;
+}
+
+std::vector<Support> autoSupport(const Mesh& model, const AutoSupportPreset& preset, const SupportCatalog& cat,
+                                 double layerHeight, SupportReport* report, SupportControl* ctl) {
+  const std::vector<SupportPoint> pts = findSupportPoints(model, preset, cat, layerHeight, ctl);
+  if (ctl && ctl->cancel) return {};
+  return buildSupports(model, pts, preset, report);
+}
+
+}  // namespace rs

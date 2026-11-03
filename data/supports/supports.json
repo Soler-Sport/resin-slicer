@@ -1,0 +1,35 @@
+{
+  "comment": "Support sizes and auto-support presets after Lychee Slicer 8 (docs/HANDBOOK_supports_lychee.md, 4.1-4.2). Lengths in mm, areas in mm2, volumes in mm3, angles in degrees.",
+  "sizes": [
+    {"id": "spl0", "name": "Light", "contactD": 0.24, "tipD": 1.2, "tipLength": 2, "columnD": 1.2, "baseD": 5, "baseH": 0.25,
+     "baseTipContactD": 0.24, "baseTipD": 1.0, "baseTipLength": 2},
+    {"id": "spl1", "name": "Medium", "contactD": 0.3, "tipD": 1.2, "tipLength": 2, "columnD": 1.2, "baseD": 5.5, "baseH": 0.275,
+     "baseTipContactD": 0.3, "baseTipD": 1.1, "baseTipLength": 2},
+    {"id": "spl2", "name": "Heavy", "contactD": 0.4, "tipD": 1.2, "tipLength": 2, "columnD": 1.2, "baseD": 6.5, "baseH": 0.325,
+     "baseTipContactD": 0.4, "baseTipD": 1.3, "baseTipLength": 2},
+    {"id": "spl3", "name": "Stabilization Ultra Light", "contactD": 0.18, "tipD": 1.2, "tipLength": 2, "columnD": 1.2, "baseD": 4.5,
+     "baseH": 0.225, "baseTipContactD": 0.18, "baseTipD": 0.9, "baseTipLength": 2},
+    {"id": "spl4", "name": "Interior Pillar", "contactD": 1, "tipD": 1, "tipLength": 1, "columnD": 1, "baseD": 5, "baseH": 0.25,
+     "baseTipContactD": 1, "baseTipD": 1, "baseTipLength": 1}
+  ],
+  "presets": [
+    {
+      "id": "asp0", "name": "Default",
+      "islands": {"enabled": true, "classes": [
+        {"from": 0, "spacing": 1.3, "size": "spl0"}, {"from": 2.4, "spacing": 1.5, "size": "spl1"}, {"from": 3.2, "spacing": 1.8, "size": "spl2"}]},
+      "overhangs": {"enabled": true, "ignoreUnder": 40, "minArea": 1.7, "classes": [
+        {"from": 0, "spacing": 3.3, "size": "spl0"}, {"from": 1000, "spacing": 2.55, "size": "spl1"}, {"from": 2000, "spacing": 1.8, "size": "spl2"}]},
+      "stabilization": {"enabled": true, "density": 7.9, "minArea": 3.4, "angle": 10, "size": "spl3"},
+      "searchGround": 20, "onlyOnGround": false, "autolift": true, "liftHeight": 5
+    },
+    {
+      "id": "asp1", "name": "Interior",
+      "islands": {"enabled": true, "classes": [
+        {"from": 0, "spacing": 1.4, "size": "spl4"}, {"from": 5, "spacing": 1.4, "size": "spl4"}, {"from": 10, "spacing": 3, "size": "spl4"}]},
+      "overhangs": {"enabled": true, "ignoreUnder": 35, "minArea": 8.84, "classes": [
+        {"from": 0, "spacing": 10, "size": "spl4"}, {"from": 1600, "spacing": 7, "size": "spl4"}, {"from": 3200, "spacing": 4, "size": "spl4"}]},
+      "stabilization": {"enabled": false, "density": 10, "minArea": 10, "angle": 20, "size": "spl4"},
+      "searchGround": 30, "onlyOnGround": false, "autolift": false, "liftHeight": 5
+    }
+  ]
+}

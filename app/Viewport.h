@@ -34,6 +34,10 @@ class Viewport : public QOpenGLWidget, protected QOpenGLFunctions {
 
   void setTool(Tool t);
   Tool tool() const { return tool_; }
+  // Support editing ("Опоры" mode): a left click on a model asks for a support there, Ctrl+click on a support asks
+  // to remove it; the camera works as always. With Ctrl held the support under the cursor is highlighted.
+  void setSupportEdit(bool on);
+  bool supportEdit() const { return supportEdit_; }
   void setXray(bool on);
   bool xray() const { return xray_; }
   void setOrtho(bool on);
@@ -43,17 +47,21 @@ class Viewport : public QOpenGLWidget, protected QOpenGLFunctions {
   // Hides everything above this height (mm) so the inside of the models can be looked at layer by layer;
   // a negative value shows the models whole.
   void setClipHeight(double zMm);
-  float yawDeg() const { return yaw_; }
-  float pitchDeg() const { return pitch_; }
+  // The camera orientation: unit vector from the point looked at towards the eye, and the screen's up direction.
+  QVector3D eyeDir() const { return eyeDir_; }
+  QVector3D upDir() const { return up_; }
   // Text of the 3D scene, drawn by the layer over the view: "Перед" on the front strip of the table and the
   // letters of the origin axes.
   void paintLabels(QPainter& p) const;
 
  signals:
-  void cameraChanged(float yawDeg, float pitchDeg);
+  void cameraChanged(const QVector3D& eyeDir, const QVector3D& up);
   void picked(int index);
   // Right click without turning the camera: plate under the cursor (-1 outside all plates).
   void plateMenuRequested(int plate, const QPoint& globalPos);
+  // Support editing: a click on model `index` at `point` (world) whose surface faces `normal`.
+  void supportAddRequested(int index, const QVector3D& point, const QVector3D& normal);
+  void supportRemoveRequested(int index, int support);
   // Live readout while a gizmo handle is dragged; empty when the drag ends.
   void gizmoInfo(const QString& text);
 
@@ -109,6 +117,8 @@ class Viewport : public QOpenGLWidget, protected QOpenGLFunctions {
   Gpu upload(const std::vector<float>& data);
   void draw(const Gpu& g, GLenum mode, const QVector4D& color, bool flat);
   QMatrix4x4 drawMatrix(const ModelItem& it) const;  // the placement to draw a model with, including a running drag
+  const Gpu* supportGpu(const ModelItem& it) const;  // the uploaded supports of a model, if any
+  QMatrix4x4 supportMatrix(const ModelItem& it) const;
   QMatrix4x4 viewMatrix() const;
   QMatrix4x4 projMatrix() const;
   QVector3D eyePos() const;
@@ -132,7 +142,14 @@ class Viewport : public QOpenGLWidget, protected QOpenGLFunctions {
     QVector3D hit0, delta;
     double planeZ = 0;
   };
-  int pickHit(const QPoint& p, QVector3D* hit) const;
+  int pickHit(const QPoint& p, QVector3D* hit, QVector3D* normal = nullptr) const;
+  // The support of the current plate drawn nearest under the cursor: model and index in its list; false if none.
+  bool pickSupport(const QPoint& p, int& model, int& index) const;
+  bool supportEdit_ = false;
+  int hoverSupModel_ = -1, hoverSup_ = -1;  // highlighted while editing supports
+  Gpu hoverSupGpu_;
+  Gpu selBox_;  // corner marks of the bounding boxes of the selected models, rebuilt every frame
+  std::vector<Gpu> bottomGpu_;  // per model of the current plate: its faces lying on the plate (drawn green)
   void updateModelDrag(const QPoint& pos, Qt::KeyboardModifiers mods);
   void endModelDrag(bool commit);
   void finishBand(Qt::KeyboardModifiers mods);
@@ -159,7 +176,12 @@ class Viewport : public QOpenGLWidget, protected QOpenGLFunctions {
   };
   std::map<const rs::Mesh*, BaseGpu> baseGpu_;
 
-  float yaw_ = -55.f, pitch_ = 32.f, dist_ = 900.f;
+  // The camera turns freely about all three axes (it can go over the top and under the plate): its orientation is
+  // a direction and an up vector, not angles. setAngles sets it from a yaw around Z and a pitch above the ground.
+  void setAngles(float yawDeg, float pitchDeg);
+  QVector3D eyeDir_{0, -1, 0}, up_{0, 0, 1};
+  float dist_ = 900.f;
+  QVector3D pivot_;  // what a right-button drag turns the camera around: the model point under the cursor
   QVector3D target_{0, 0, 0};
   QVector3D lastPlace_;  // the place of the current plate when the view last saw it
   int lastPlateCount_ = 1;

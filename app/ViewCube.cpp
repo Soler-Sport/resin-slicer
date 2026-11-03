@@ -8,7 +8,6 @@
 
 namespace {
 
-constexpr double kDeg = 3.14159265358979323846 / 180.0;
 constexpr double kScale = 25.0;  // pixels per half edge
 
 struct V {
@@ -40,17 +39,16 @@ ViewCube::ViewCube(QWidget* parent) : QWidget(parent) {
   setCursor(Qt::PointingHandCursor);
 }
 
-void ViewCube::setCamera(float yawDeg, float pitchDeg) {
-  yaw_ = yawDeg;
-  pitch_ = pitchDeg;
+void ViewCube::setCamera(const QVector3D& eyeDir, const QVector3D& up) {
+  eye_ = eyeDir;
+  up_ = up;
   update();
 }
 
 std::vector<ViewCube::Face> ViewCube::visibleFaces() const {
-  const double cp = std::cos(pitch_ * kDeg), sp = std::sin(pitch_ * kDeg);
-  const V eye{cp * std::cos(yaw_ * kDeg), cp * std::sin(yaw_ * kDeg), sp};  // towards the camera
+  const V eye = norm(V{eye_.x(), eye_.y(), eye_.z()});  // towards the camera
   const V fwd{-eye.x, -eye.y, -eye.z};
-  const V right = norm(cross(fwd, V{0, 0, 1}));
+  const V right = norm(cross(fwd, V{up_.x(), up_.y(), up_.z()}));
   const V up = cross(right, fwd);
   const double cx = width() / 2.0, cy = height() / 2.0;
   const double e[3] = {eye.x, eye.y, eye.z};

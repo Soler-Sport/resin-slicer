@@ -320,6 +320,95 @@ TEST(removing_plates) {
   CHECK(s.plateCount() == 2);
 }
 
+TEST(supports_follow_their_model) {
+  Scene s;
+  const int i = addBox(s, 10);
+  s.pushUndo();
+  s.at(i).lift = 5;
+  s.touch(i);
+  const rs::SupportCatalog cat = rs::defaultSupportCatalog();
+  auto set = std::make_shared<SupportSet>();
+  set->supports = rs::autoSupport(s.at(i).world, *cat.preset("asp0"), cat, 0.05, &set->report);
+  set->mesh = std::make_shared<rs::Mesh>(rs::supportMesh(set->supports));
+  set->rotationDeg = s.at(i).pl.rotationDeg;
+  set->scale = s.at(i).pl.scale;
+  set->lift = s.at(i).lift;
+  set->x = s.at(i).pl.position.x;
+  set->y = s.at(i).pl.position.y;
+  CHECK(!set->supports.empty());
+  s.pushUndo();
+  s.setSupports(i, set);
+  const size_t modelTris = s.at(i).world.t.size();
+  CHECK(s.combinedWorld().t.size() == modelTris + set->mesh->t.size());
+  CHECK(std::fabs(s.combinedWorld().bounds().mn.z) < 1e-9);  // the bases stand on the plate
+
+  // moving the model over the plate carries the supports along
+  s.select(i);
+  s.translateSelected({7, -3, 0});
+  CHECK(s.at(i).supports);
+  const rs::Box sb = s.supportWorld(i).bounds(), mb = set->mesh->bounds();
+  CHECK(std::fabs(sb.mn.x - mb.mn.x - 7) < 1e-9 && std::fabs(sb.mn.y - mb.mn.y + 3) < 1e-9);
+  CHECK(s.plateModels(0)[0].supports == set->mesh && std::fabs(s.plateModels(0)[0].supportShift.x - 7) < 1e-9);
+
+  // a turn makes them invalid; undo brings them back
+  s.rotateSelected(rs::Mat3::rotationZ(30), s.selectionBox().center());
+  CHECK(!s.at(i).supports && s.combinedWorld().t.size() == modelTris);
+  CHECK(s.undo() && s.at(i).supports);
+  CHECK(s.clearSupports({i}) == 1 && !s.at(i).supports);
+  CHECK(s.undo() && s.at(i).supports);
+
+  // other plates keep them and slice them too
+  s.addPlate();
+  CHECK(s.plateWorld(0).t.size() == modelTris + set->mesh->t.size());
+}
+
+TEST(supports_by_hand) {
+  Scene s;
+  const int i = addBox(s, 10);
+  s.at(i).lift = 5;
+  s.touch(i);
+  const rs::SupportCatalog cat = rs::defaultSupportCatalog();
+  rs::SupportPoint pt;
+  pt.p = {1, 1, 5};
+  pt.n = {0, 0, -1};
+  pt.kind = rs::SupportKind::Manual;
+  pt.size = *cat.size("spl1");
+  rs::Support sup;
+  CHECK(rs::buildSupport(s.at(i).world, pt, *cat.preset("asp0"), sup));
+  CHECK(sup.base.z == 0 && !sup.onModel);
+  s.addSupport(i, sup);
+  CHECK(s.at(i).supports && s.at(i).supports->supports.size() == 1);
+  CHECK(s.at(i).supports->report.made[static_cast<size_t>(rs::SupportKind::Manual)] == 1);
+
+  // added after a move: stored in the coordinates of the set, drawn where it was clicked
+  s.select(i);
+  s.translateSelected({4, 0, 0});
+  pt.p = {5 + 2, 0, 5};
+  CHECK(rs::buildSupport(s.at(i).world, pt, *cat.preset("asp0"), sup));
+  s.addSupport(i, sup);
+  CHECK(s.at(i).supports->supports.size() == 2);
+  CHECK(std::fabs(s.at(i).supports->supports[1].tip.x - 3) < 1e-9);  // 7 now, 3 in the set
+  const double right = s.supportWorld(i).bounds().mx.x - 7;  // base disc of 5.5 mm (a 10-gon) around x = 7
+  CHECK(right > 2.6 && right < 2.76);
+
+  s.removeSupport(i, 0);
+  CHECK(s.at(i).supports->supports.size() == 1 && s.at(i).supports->report.pillars == 1);
+  CHECK(s.undo() && s.at(i).supports->supports.size() == 2);
+  s.removeSupport(i, 1);
+  s.removeSupport(i, 0);
+  CHECK(!s.at(i).supports);
+
+  // a point on the plate side of nothing: no floor and nothing below to stand on
+  pt.p = {0, 0, 5};
+  rs::AutoSupportPreset ground = *cat.preset("asp0");
+  ground.onlyOnGround = true;
+  rs::Mesh shelf = rs::Mesh::makeBox(40, 40, 2);
+  rs::Mesh roof = rs::Mesh::makeBox(10, 10, 2);
+  roof.translate({0, 0, 5});
+  shelf.append(roof);
+  CHECK(!rs::buildSupport(shelf, pt, ground, sup));
+}
+
 int main() {
   int ran = 0;
   for (const TestCase& t : testRegistry()) {

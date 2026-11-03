@@ -78,7 +78,7 @@ int main(int argc, char** argv) {
   // between two points given in window coordinates, then take the --screenshot.
   QCommandLineOption selectOpt("select", "Select model <n> (0 based) before the drag", "n");
   QCommandLineOption toolOpt("tool", "Gizmo tool: 0 move, 1 rotate, 2 scale", "n");
-  QCommandLineOption dragOpt("drag", "Left-drag in the 3D view from x1,y1 to x2,y2 (window coordinates)", "x1,y1,x2,y2");
+  QCommandLineOption dragOpt("drag", "Drag in the 3D view from x1,y1 to x2,y2 (window coordinates); button: r right, m middle, c left with Ctrl", "x1,y1,x2,y2[,button]");
   QCommandLineOption dialogOpt("dialog", "Show a dialog and (with --screenshot) save its picture: printer, add, quick", "name");
   parser.addOption(dialogOpt);
   QCommandLineOption hoverOpt("hover-profile", "Show the operation buttons of print profile <n> (0 based), as under the cursor", "n");
@@ -218,6 +218,7 @@ int main(int argc, char** argv) {
   if (parser.isSet(sliceAllOut)) {  // --select and --cmd first, to spread the models over the plates
     if (parser.isSet(selectOpt)) w.scene().select(parser.value(selectOpt).toInt());
     for (const QString& id : parser.value(cmdOpt).split(',', Qt::SkipEmptyParts)) w.runCommand(id);
+    w.waitForSupports();
     w.showSlicePage();
     QObject::connect(w.slicePage(), &SlicePage::finished, &app, [&app, &w](bool ok, const QString&) {
       if (!ok || !w.slicePage()->slicingAll()) app.exit(ok ? 0 : 1);
@@ -229,6 +230,7 @@ int main(int argc, char** argv) {
   if (parser.isSet(sendScalex)) {  // slices into the temporary folder, then the window opens (nothing is sent)
     if (parser.isSet(selectOpt)) w.scene().select(parser.value(selectOpt).toInt());
     for (const QString& id : parser.value(cmdOpt).split(',', Qt::SkipEmptyParts)) w.runCommand(id);
+    w.waitForSupports();
     w.showSlicePage();
     QTimer::singleShot(0, [&w] { w.slicePage()->sendNow(); });
     const QString out = parser.value(shot);
@@ -246,25 +248,30 @@ int main(int argc, char** argv) {
   if (parser.isSet(cmdOpt))
     for (const QString& id : parser.value(cmdOpt).split(',', Qt::SkipEmptyParts))
       if (!w.runCommand(id)) qWarning("unknown or disabled command: %s", qPrintable(id));
+  w.waitForSupports();  // "support.auto" works in the background
   if (parser.isSet(dragOpt)) {
     const QStringList c = parser.value(dragOpt).split(',');
-    if (c.size() == 4) {
-      QTimer::singleShot(600, [&w, c] {
+    if (c.size() == 4 || c.size() == 5) {
+      // an optional fifth field picks the button: r (right, turns the camera), m (middle, pans), c (left with Ctrl)
+      const Qt::MouseButton btn = c.size() < 5 ? Qt::LeftButton : c[4] == "r" ? Qt::RightButton
+                                  : c[4] == "m"  ? Qt::MiddleButton : Qt::LeftButton;
+      const Qt::KeyboardModifiers mods = c.size() == 5 && c[4] == "c" ? Qt::ControlModifier : Qt::NoModifier;
+      QTimer::singleShot(600, [&w, c, btn, mods] {
         Viewport* v = w.viewport();
         const QPoint a = v->mapFrom(&w, QPoint(c[0].toInt(), c[1].toInt()));
         const QPoint b = v->mapFrom(&w, QPoint(c[2].toInt(), c[3].toInt()));
-        auto send = [v](QEvent::Type t, const QPoint& p, Qt::MouseButton btn, Qt::MouseButtons down) {
-          QMouseEvent e(t, QPointF(p), QPointF(v->mapToGlobal(p)), btn, down, Qt::NoModifier);
+        auto send = [v, mods](QEvent::Type t, const QPoint& p, Qt::MouseButton btn, Qt::MouseButtons down) {
+          QMouseEvent e(t, QPointF(p), QPointF(v->mapToGlobal(p)), btn, down, mods);
           QApplication::sendEvent(v, &e);
         };
         send(QEvent::MouseMove, a, Qt::NoButton, Qt::NoButton);  // hover first, as a real mouse would
-        send(QEvent::MouseButtonPress, a, Qt::LeftButton, Qt::LeftButton);
+        send(QEvent::MouseButtonPress, a, btn, btn);
         for (int i = 1; i <= 12; ++i) {
           const QPoint p = a + (b - a) * i / 12;
-          send(QEvent::MouseMove, p, Qt::NoButton, Qt::LeftButton);
+          send(QEvent::MouseMove, p, Qt::NoButton, btn);
           QApplication::processEvents();
         }
-        send(QEvent::MouseButtonRelease, b, Qt::LeftButton, Qt::NoButton);
+        send(QEvent::MouseButtonRelease, b, btn, Qt::NoButton);
       });
     }
   }

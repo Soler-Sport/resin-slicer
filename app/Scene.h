@@ -11,6 +11,18 @@
 
 #include "rs/mesh.h"
 #include "rs/profile.h"
+#include "rs/supports.h"
+
+// Supports made for a model. They stay valid while its rotation, scale and height stay as they were; moving the
+// model over the plate carries them along.
+struct SupportSet {
+  std::vector<rs::Support> supports;
+  std::shared_ptr<rs::Mesh> mesh;  // world coordinates of the moment they were made
+  rs::Vec3 rotationDeg, scale;
+  double lift = 0;
+  double x = 0, y = 0;             // the model position of that moment
+  rs::SupportReport report;
+};
 
 struct ModelItem {
   QString name;
@@ -20,6 +32,7 @@ struct ModelItem {
   double lift = 0;                 // extra height above the platform, mm
   bool visible = true;
   bool selected = false;
+  std::shared_ptr<const SupportSet> supports;
   rs::Mesh world;                  // base with `pl` applied
   rs::Box box;                     // bounds of `world`
 };
@@ -74,7 +87,19 @@ class Scene : public QObject {
   // Scales along the world axes about `pivot` (factors > 0).
   void scaleSelected(const rs::Vec3& f, const rs::Vec3& pivot);
 
-  rs::Mesh combinedWorld() const;  // visible models only
+  // --- supports. setSupports is not an undo step by itself (call pushUndo first).
+  void setSupports(int i, std::shared_ptr<const SupportSet> s);
+  // Removes the supports of the given models (one undo step); returns how many models had some.
+  int clearSupports(const std::vector<int>& rows);
+  // Where the supports of model i are now: their mesh shifted by this (zero when there are none).
+  static rs::Vec3 supportShift(const ModelItem& m);
+  // Supports placed by hand, in world coordinates of now (one undo step each). removeSupport takes the index in
+  // the model's support list.
+  void addSupport(int i, const rs::Support& s);
+  void removeSupport(int i, int k);
+  rs::Mesh supportWorld(int i) const;
+
+  rs::Mesh combinedWorld() const;  // visible models with their supports
   rs::Box combinedBox() const;
   void arrange(const rs::PrinterProfile& printer, double gap, std::vector<std::string>* warnings = nullptr);
 
@@ -107,6 +132,8 @@ class Scene : public QObject {
     std::shared_ptr<rs::Mesh> base;
     rs::Placement pl;  // position.z included
     bool visible = true;
+    std::shared_ptr<rs::Mesh> supports;  // drawn shifted by supportShift
+    rs::Vec3 supportShift;
   };
   std::vector<PlacedModel> plateModels(int p) const;
   // The visible models of plate p in world coordinates, and their names (the file names with `fileNames`).
@@ -125,6 +152,7 @@ class Scene : public QObject {
     rs::Placement pl;
     double lift = 0;
     bool visible = true, selected = false;
+    std::shared_ptr<const SupportSet> supports;
   };
   struct Plate {
     QString name;
