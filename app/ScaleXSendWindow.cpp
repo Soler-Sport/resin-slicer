@@ -1,4 +1,5 @@
 #include "ScaleXSendWindow.h"
+#include "Lang.h"
 
 #include <QCloseEvent>
 #include <QComboBox>
@@ -12,7 +13,7 @@
 
 namespace {
 
-QString u8(const char* s) { return QString::fromUtf8(s); }
+QString u8(const char* s) { return lang::tr(s); }
 
 constexpr int kRefreshMs = 5000;       // the farm list stays live while the window is open
 constexpr int kRetryCooldownMs = 800;  // a near-instant failure must not make the retry button flicker

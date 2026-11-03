@@ -1,4 +1,5 @@
 #include "SendDialog.h"
+#include "Lang.h"
 
 #include <QFileInfo>
 #include <QHBoxLayout>
@@ -31,25 +32,25 @@ QStringList localSubnetPrefixes() {
 }  // namespace
 
 SendDialog::SendDialog(const QString& file, QWidget* parent) : QDialog(parent), file_(file) {
-  setWindowTitle(QString::fromUtf8("Отправка на принтер"));
+  setWindowTitle(lang::tr("Отправка на принтер"));
   setMinimumSize(620, 620);
 
   auto* lay = new QVBoxLayout(this);
-  auto* cap = new QLabel(QString::fromUtf8("ФАЙЛ"));
+  auto* cap = new QLabel(lang::tr("ФАЙЛ"));
   cap->setObjectName("caption");
   lay->addWidget(cap);
-  fileLabel_ = new QLabel(QFileInfo(file).fileName() + QString::fromUtf8("  ·  %1 МБ").arg(QFileInfo(file).size() / 1048576.0, 0, 'f', 0));
+  fileLabel_ = new QLabel(QFileInfo(file).fileName() + lang::tr("  ·  %1 МБ").arg(QFileInfo(file).size() / 1048576.0, 0, 'f', 0));
   fileLabel_->setObjectName("value");
   lay->addWidget(fileLabel_);
 
   auto* hdr = new QHBoxLayout;
-  auto* cap2 = new QLabel(QString::fromUtf8("ПРИНТЕРЫ В СЕТИ"));
+  auto* cap2 = new QLabel(lang::tr("ПРИНТЕРЫ В СЕТИ"));
   cap2->setObjectName("caption");
   hdr->addWidget(cap2);
   hdr->addStretch();
-  scanBtn_ = new QPushButton(QString::fromUtf8("Найти в сети"));
-  auto* addBtn = new QPushButton(QString::fromUtf8("Добавить IP…"));
-  auto* refreshBtn = new QPushButton(QString::fromUtf8("Обновить"));
+  scanBtn_ = new QPushButton(lang::tr("Найти в сети"));
+  auto* addBtn = new QPushButton(lang::tr("Добавить IP…"));
+  auto* refreshBtn = new QPushButton(lang::tr("Обновить"));
   for (auto* b : {scanBtn_, addBtn, refreshBtn}) hdr->addWidget(b);
   lay->addLayout(hdr);
 
@@ -63,7 +64,7 @@ SendDialog::SendDialog(const QString& file, QWidget* parent) : QDialog(parent), 
   banner_->hide();
   lay->addWidget(banner_);
 
-  startPrint_ = new QCheckBox(QString::fromUtf8("Начать печать после передачи"));
+  startPrint_ = new QCheckBox(lang::tr("Начать печать после передачи"));
   lay->addWidget(startPrint_);
 
   stage_ = new QLabel;
@@ -77,8 +78,8 @@ SendDialog::SendDialog(const QString& file, QWidget* parent) : QDialog(parent), 
 
   auto* row = new QHBoxLayout;
   row->addStretch();
-  cancelBtn_ = new QPushButton(QString::fromUtf8("Закрыть"));
-  sendBtn_ = new QPushButton(QString::fromUtf8("Отправить"));
+  cancelBtn_ = new QPushButton(lang::tr("Закрыть"));
+  sendBtn_ = new QPushButton(lang::tr("Отправить"));
   sendBtn_->setObjectName("primary");
   row->addWidget(cancelBtn_);
   row->addWidget(sendBtn_);
@@ -138,7 +139,7 @@ void SendDialog::rebuildList() {
   list_->blockSignals(true);
   list_->clear();
   for (const Entry& e : printers_) {
-    const QString name = e.label.isEmpty() ? QString::fromUtf8("Принтер") : e.label;
+    const QString name = e.label.isEmpty() ? lang::tr("Принтер") : e.label;
     auto* it = new QListWidgetItem(QString("%1\n%2:%3 · %4").arg(name, e.host).arg(e.port).arg(El3d5Client::describe(e.st)));
     list_->addItem(it);
   }
@@ -152,18 +153,18 @@ void SendDialog::updateButtons() {
   bool canSend = i >= 0 && i < static_cast<int>(printers_.size()) && printers_[static_cast<size_t>(i)].st.reachable && !sending_;
   banner_->hide();
   if (canSend && startPrint_->isChecked() && printers_[static_cast<size_t>(i)].st.busy()) {
-    banner_->setText(QString::fromUtf8("Этот принтер сейчас печатает. Запуск новой печати оборвал бы текущую, поэтому отправка с запуском заблокирована. "
+    banner_->setText(lang::tr("Этот принтер сейчас печатает. Запуск новой печати оборвал бы текущую, поэтому отправка с запуском заблокирована. "
                                        "Снимите галочку, чтобы только передать файл, или выберите свободный принтер."));
     banner_->show();
     canSend = false;
   }
   sendBtn_->setEnabled(canSend);
-  cancelBtn_->setText(sending_ ? QString::fromUtf8("Прервать") : QString::fromUtf8("Закрыть"));
+  cancelBtn_->setText(sending_ ? lang::tr("Прервать") : lang::tr("Закрыть"));
 }
 
 void SendDialog::addPrinter() {
   bool ok = false;
-  const QString ip = QInputDialog::getText(this, QString::fromUtf8("Добавить принтер"), QString::fromUtf8("IP-адрес (можно host:порт)"), QLineEdit::Normal, {}, &ok).trimmed();
+  const QString ip = QInputDialog::getText(this, lang::tr("Добавить принтер"), lang::tr("IP-адрес (можно host:порт)"), QLineEdit::Normal, {}, &ok).trimmed();
   if (!ok || ip.isEmpty()) return;
   Entry e;
   const QStringList p = ip.split(':');
@@ -200,7 +201,7 @@ void SendDialog::refresh() {
 void SendDialog::scan() {
   if (refresher_.joinable()) refresher_.join();
   scanBtn_->setEnabled(false);
-  scanBtn_->setText(QString::fromUtf8("Поиск…"));
+  scanBtn_->setText(lang::tr("Поиск…"));
   const QStringList prefixes = localSubnetPrefixes();
   refresher_ = std::thread([this, prefixes] {
     std::vector<std::pair<QString, QString>> found;
@@ -238,7 +239,7 @@ void SendDialog::scan() {
           }
           savePrinters();
           scanBtn_->setEnabled(true);
-          scanBtn_->setText(QString::fromUtf8("Найти в сети"));
+          scanBtn_->setText(lang::tr("Найти в сети"));
           rebuildList();
           refresh();
         },

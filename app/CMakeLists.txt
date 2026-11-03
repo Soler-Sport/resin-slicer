@@ -26,6 +26,7 @@ target_link_libraries(resin_slicer PRIVATE rs_core Qt6::Core Qt6::Gui Qt6::Widge
 add_custom_command(TARGET resin_slicer POST_BUILD
   COMMAND ${CMAKE_COMMAND} -E copy_directory "${CMAKE_SOURCE_DIR}/data/printers" "$<TARGET_FILE_DIR:resin_slicer>/printers"
   COMMAND ${CMAKE_COMMAND} -E copy_directory "${CMAKE_SOURCE_DIR}/data/supports" "$<TARGET_FILE_DIR:resin_slicer>/supports"
+  COMMAND ${CMAKE_COMMAND} -E copy_directory "${CMAKE_SOURCE_DIR}/data/lang" "$<TARGET_FILE_DIR:resin_slicer>/lang"
   COMMENT "Copying printer and support files")
 
 # Version shown in "About": the project version plus the short commit the build was made from (if git is available).

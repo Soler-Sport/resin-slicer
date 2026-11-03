@@ -1,4 +1,5 @@
 #include "SlicePage.h"
+#include "Lang.h"
 
 #include <QDir>
 #include <QFileDialog>
@@ -52,7 +53,7 @@ QString clockText(double secs) {
 
 QString duration(double secs) {
   const int m = static_cast<int>(secs / 60.0 + 0.5);
-  return m >= 60 ? QString::fromUtf8("%1 ч %2 мин").arg(m / 60).arg(m % 60) : QString::fromUtf8("%1 мин").arg(m);
+  return m >= 60 ? lang::tr("%1 ч %2 мин").arg(m / 60).arg(m % 60) : lang::tr("%1 мин").arg(m);
 }
 
 // The models on the plate, one line per file name with the number of copies ("WM-35041W_LA ×1"), by name.
@@ -107,33 +108,33 @@ void SlicePage::buildUi() {
   aa_ = new QComboBox;
   graylevels::fill(aa_);
 
-  lv->addWidget(caption(QString::fromUtf8("Профиль печати")));
+  lv->addWidget(caption(lang::tr("Профиль печати")));
   profileBox_ = new QComboBox;
   lv->addWidget(profileBox_);
-  lv->addWidget(caption(QString::fromUtf8("Слои")));
+  lv->addWidget(caption(lang::tr("Слои")));
   auto* f1 = new QFormLayout;
-  f1->addRow(QString::fromUtf8("Толщина слоя, мм"), layerH_);
-  f1->addRow(QString::fromUtf8("Нижних слоёв"), bottomLayers_);
-  f1->addRow(QString::fromUtf8("Переходных слоёв"), transition_);
+  f1->addRow(lang::tr("Толщина слоя, мм"), layerH_);
+  f1->addRow(lang::tr("Нижних слоёв"), bottomLayers_);
+  f1->addRow(lang::tr("Переходных слоёв"), transition_);
   lv->addLayout(f1);
-  lv->addWidget(caption(QString::fromUtf8("Экспозиция, с")));
+  lv->addWidget(caption(lang::tr("Экспозиция, с")));
   auto* f2 = new QFormLayout;
-  f2->addRow(QString::fromUtf8("Обычные слои"), exposure_);
-  f2->addRow(QString::fromUtf8("Нижние слои"), bottomExposure_);
+  f2->addRow(lang::tr("Обычные слои"), exposure_);
+  f2->addRow(lang::tr("Нижние слои"), bottomExposure_);
   lv->addLayout(f2);
-  lv->addWidget(caption(QString::fromUtf8("Движение")));
+  lv->addWidget(caption(lang::tr("Движение")));
   auto* f3 = new QFormLayout;
-  f3->addRow(QString::fromUtf8("Подъём 1, мм"), lift1_);
-  f3->addRow(QString::fromUtf8("Скорость 1, мм/мин"), lift1Speed_);
-  f3->addRow(QString::fromUtf8("Подъём 2, мм"), lift2_);
-  f3->addRow(QString::fromUtf8("Скорость 2, мм/мин"), lift2Speed_);
+  f3->addRow(lang::tr("Подъём 1, мм"), lift1_);
+  f3->addRow(lang::tr("Скорость 1, мм/мин"), lift1Speed_);
+  f3->addRow(lang::tr("Подъём 2, мм"), lift2_);
+  f3->addRow(lang::tr("Скорость 2, мм/мин"), lift2Speed_);
   lv->addLayout(f3);
-  lv->addWidget(caption(QString::fromUtf8("Изображение")));
+  lv->addWidget(caption(lang::tr("Изображение")));
   auto* f4 = new QFormLayout;
-  f4->addRow(QString::fromUtf8("Сглаживание"), aa_);
+  f4->addRow(lang::tr("Сглаживание"), aa_);
   lv->addLayout(f4);
   lv->addStretch();
-  auto* printerBtn = new QPushButton(QString::fromUtf8("Все параметры принтера и печати…"));
+  auto* printerBtn = new QPushButton(lang::tr("Все параметры принтера и печати…"));
   connect(printerBtn, &QPushButton::clicked, this, [this] {
     PrinterDialog dlg(*state_, this);
     if (dlg.exec() == QDialog::Accepted) {
@@ -178,7 +179,7 @@ void SlicePage::buildUi() {
   // which plate is previewed and sliced (shown when the project has more than one)
   plateBox_ = new QComboBox;
   rv->addWidget(plateBox_);
-  rv->addWidget(caption(QString::fromUtf8("Результат")));
+  rv->addWidget(caption(lang::tr("Результат")));
   auto* grid = new QGridLayout;
   grid->setSpacing(10);
   timeCard_ = new QLabel;
@@ -191,9 +192,9 @@ void SlicePage::buildUi() {
   grid->addWidget(volumeCard_, 1, 0);
   grid->addWidget(layersCard_, 1, 1);
   rv->addLayout(grid);
-  modelsCap_ = caption(QString::fromUtf8("Модели"));
+  modelsCap_ = caption(lang::tr("Модели"));
   rv->addWidget(modelsCap_);
-  warnCap_ = caption(QString::fromUtf8("Предупреждения"));
+  warnCap_ = caption(lang::tr("Предупреждения"));
   warn_ = new QLabel;
   warn_->setObjectName("warn");
   warn_->setWordWrap(true);
@@ -220,15 +221,15 @@ void SlicePage::buildUi() {
   progress_->setFixedHeight(6);
   rv->addWidget(progressLabel_);
   rv->addWidget(progress_);
-  goBtn_ = new QPushButton(QString::fromUtf8("Нарезать и сохранить"));
+  goBtn_ = new QPushButton(lang::tr("Нарезать и сохранить"));
   goBtn_->setObjectName("primary");
   goBtn_->setMinimumHeight(38);
-  cancelBtn_ = new QPushButton(QString::fromUtf8("Прервать"));
+  cancelBtn_ = new QPushButton(lang::tr("Прервать"));
   cancelBtn_->setEnabled(false);
-  sendBtn_ = new QPushButton(QString::fromUtf8("Отправить в ScaleX…"));
+  sendBtn_ = new QPushButton(lang::tr("Отправить в ScaleX…"));
   sendBtn_->setEnabled(false);
-  allBtn_ = new QPushButton(QString::fromUtf8("Нарезать все столы"));
-  allBtn_->setToolTip(QString::fromUtf8("Каждый стол в свой файл: имя_1, имя_2…"));
+  allBtn_ = new QPushButton(lang::tr("Нарезать все столы"));
+  allBtn_->setToolTip(lang::tr("Каждый стол в свой файл: имя_1, имя_2…"));
   rv->addWidget(goBtn_);
   rv->addWidget(allBtn_);
   rv->addWidget(cancelBtn_);
@@ -260,7 +261,7 @@ void SlicePage::buildUi() {
   connect(this, &SlicePage::finished, this, [this](bool ok, const QString&) {
     if (!allActive_) return;
     allDone_ << (ok ? QString::fromUtf8("✔ ") + QDir::toNativeSeparators(outputFile())
-                    : QString::fromUtf8("✖ %1: не нарезан").arg(scene_->plateName(scene_->currentPlate())));
+                    : lang::tr("✖ %1: не нарезан").arg(scene_->plateName(scene_->currentPlate())));
     if (ok) ++allOk_;
     if (ok && !allQueue_.empty()) {
       QTimer::singleShot(0, this, &SlicePage::nextPlateJob);
@@ -268,7 +269,7 @@ void SlicePage::buildUi() {
     }
     allQueue_.clear();
     allActive_ = false;
-    progressLabel_->setText(QString::fromUtf8("Столов нарезано: %1\n").arg(allOk_) + allDone_.join('\n'));
+    progressLabel_->setText(lang::tr("Столов нарезано: %1\n").arg(allOk_) + allDone_.join('\n'));
     updateButtons();
   });
   fillPlateBox();
@@ -311,7 +312,7 @@ void SlicePage::fillPlateBox() {
   updating_ = true;
   plateBox_->clear();
   for (int p = 0; p < scene_->plateCount(); ++p)
-    plateBox_->addItem(QString::fromUtf8("%1 · моделей: %2").arg(scene_->plateName(p)).arg(scene_->plateModelCount(p)));
+    plateBox_->addItem(lang::tr("%1 · моделей: %2").arg(scene_->plateName(p)).arg(scene_->plateModelCount(p)));
   plateBox_->setCurrentIndex(scene_->currentPlate());
   updating_ = false;
   const bool many = scene_->plateCount() > 1;
@@ -327,7 +328,7 @@ void SlicePage::sliceAllPlates() {
   const QString dir = state_->lastDir.isEmpty() ? QDir::homePath() : state_->lastDir;
   QString first = "model";
   for (int p = 0; p < scene_->plateCount() && first == "model"; ++p) first = scene_->plateModelNames(p).value(0, first);
-  const QString p = QFileDialog::getSaveFileName(this, QString::fromUtf8("Сохранить столы"), QDir(dir).filePath(first + ext),
+  const QString p = QFileDialog::getSaveFileName(this, lang::tr("Сохранить столы"), QDir(dir).filePath(first + ext),
                                                  QString("%1 (*%2)").arg(ext == ".ctb" ? "CTB" : "Goo", ext));
   if (!p.isEmpty()) sliceAllPlatesTo(p);
 }
@@ -412,7 +413,7 @@ void SlicePage::openSendWindow() {
   w->show();
   w->raise();
   w->activateWindow();
-  progressLabel_->setText(QString::fromUtf8("Окно отправки в ScaleX открыто: ") + QFileInfo(lastFile_).fileName());
+  progressLabel_->setText(lang::tr("Окно отправки в ScaleX открыто: ") + QFileInfo(lastFile_).fileName());
 }
 
 void SlicePage::releaseTempFolder(const QString& dir) {
@@ -501,14 +502,14 @@ void SlicePage::updateNumbers() {
   for (int i = 0; i < scene_->count(); ++i)
     if (scene_->at(i).visible) volume += std::fabs(scene_->at(i).world.volume());
   timeCard_->setText(layerCount_ ? duration(secs) : QStringLiteral("—"));
-  resinCard_->setText(layerCount_ ? QString::fromUtf8("%1 г").arg(volume / 1000.0 * state_->resin.density, 0, 'f', 1)
+  resinCard_->setText(layerCount_ ? lang::tr("%1 г").arg(volume / 1000.0 * state_->resin.density, 0, 'f', 1)
                                   : QStringLiteral("—"));
-  volumeCard_->setText(layerCount_ ? QString::fromUtf8("%1 мл").arg(volume / 1000.0, 0, 'f', 1) : QStringLiteral("—"));
+  volumeCard_->setText(layerCount_ ? lang::tr("%1 мл").arg(volume / 1000.0, 0, 'f', 1) : QStringLiteral("—"));
   layersCard_->setText(layerCount_ ? QString::number(layerCount_) : QStringLiteral("—"));
   QStringList names;
   for (int i = 0; i < scene_->count(); ++i)
     if (scene_->at(i).visible) names << scene_->at(i).name;
-  modelsCap_->setText(QString::fromUtf8("МОДЕЛИ · %1").arg(names.size()));
+  modelsCap_->setText(lang::tr("МОДЕЛИ · %1").arg(names.size()));
   models_->setText(listModels(names));
   modelsCap_->setVisible(!names.isEmpty());
   modelsBox_->setVisible(!names.isEmpty());
@@ -516,11 +517,11 @@ void SlicePage::updateNumbers() {
   const rs::Box b = scene_->combinedBox();
   const rs::PrinterProfile& pr = state_->printer;
   if (b.valid() && (b.mn.x < -pr.sizeX / 2 || b.mx.x > pr.sizeX / 2 || b.mn.y < -pr.sizeY / 2 || b.mx.y > pr.sizeY / 2))
-    w << QString::fromUtf8("Часть модели выходит за область печати и будет обрезана.");
-  if (b.valid() && b.mx.z > pr.sizeZ) w << QString::fromUtf8("Модель выше рабочей высоты принтера.");
+    w << lang::tr("Часть модели выходит за область печати и будет обрезана.");
+  if (b.valid() && b.mx.z > pr.sizeZ) w << lang::tr("Модель выше рабочей высоты принтера.");
   for (int i = 0; i < scene_->count(); ++i)
     if (scene_->at(i).visible && scene_->at(i).lift > 0.05)
-      w << QString::fromUtf8("«%1» поднята над платформой: без опор не напечатается.").arg(scene_->at(i).name);
+      w << lang::tr("«%1» поднята над платформой: без поддержек не напечатается.").arg(scene_->at(i).name);
   warn_->setText(w.join('\n'));
   warn_->setVisible(!w.isEmpty());
   warnCap_->setVisible(!w.isEmpty());
@@ -572,9 +573,9 @@ void SlicePage::renderLayer(int layer1) {
   for (int y = 0; y < spec.height; ++y) std::memcpy(img.scanLine(y), &bmp[static_cast<size_t>(y) * spec.width], static_cast<size_t>(spec.width));
   view_->setImage(img);
   const double z = (idx + 1) * state_->print.layerHeight;
-  layerInfo_->setText(QString::fromUtf8("Слой %1 / %2 · Z %3 мм").arg(idx + 1).arg(layerCount_).arg(z, 0, 'f', 2));
+  layerInfo_->setText(lang::tr("Слой %1 / %2 · Z %3 мм").arg(idx + 1).arg(layerCount_).arg(z, 0, 'f', 2));
   const double mm2 = static_cast<double>(area) / 255.0 / (spec.pxPerMmX * spec.pxPerMmY);
-  areaInfo_->setText(QString::fromUtf8("Площадь слоя: %1 мм² · контуров: %2 · экспозиция слоя: %3 с")
+  areaInfo_->setText(lang::tr("Площадь слоя: %1 мм² · контуров: %2 · экспозиция слоя: %3 с")
                          .arg(mm2, 0, 'f', 0)
                          .arg(cs.size())
                          .arg(rs::layerParams(state_->print, idx).exposure, 0, 'f', 2));
@@ -585,7 +586,7 @@ bool SlicePage::chooseOutput() {
   // the models' name in the last used folder; a format change keeps the name but takes the new extension
   QString start = autoOutputPath();
   if (!outPath_.isEmpty()) start = QFileInfo(outPath_).absolutePath() + "/" + QFileInfo(start).fileName();
-  const QString p = QFileDialog::getSaveFileName(this, QString::fromUtf8("Сохранить слайс"), start,
+  const QString p = QFileDialog::getSaveFileName(this, lang::tr("Сохранить слайс"), start,
                                                  QString("%1 (*%2)").arg(ext == ".ctb" ? "CTB" : "Goo", ext));
   if (p.isEmpty()) return false;
   setOutputPath(p);
@@ -620,7 +621,7 @@ void SlicePage::runJob(const QString& out, bool forSending) {
           const double left = done > 0 ? elapsed * (total - done) / done : 0.0;
           progress_->setValue(100 * done / std::max(1, total));
           progressLabel_->setText(
-              QString::fromUtf8("Слой %1 из %2 · прошло %3 · осталось ≈ %4")
+              lang::tr("Слой %1 из %2 · прошло %3 · осталось ≈ %4")
                   .arg(done)
                   .arg(total)
                   .arg(clockText(elapsed), done > 0 ? clockText(left) : QString::fromUtf8("…")));
@@ -661,10 +662,10 @@ void SlicePage::onDone(bool ok, double secs, int layers, double grams, const QSt
   QString msg;
   if (ok) {
     progress_->setValue(100);
-    msg = QString::fromUtf8("✔ Готово: %1 слоёв, %2 г смолы, за %3\n%4")
+    msg = lang::tr("✔ Готово: %1 слоёв, %2 г смолы, за %3\n%4")
               .arg(layers)
               .arg(grams, 0, 'f', 1)
-              .arg(clockText(secs), jobForSending_ ? QString::fromUtf8("для отправки в ScaleX (временный файл)")
+              .arg(clockText(secs), jobForSending_ ? lang::tr("для отправки в ScaleX (временный файл)")
                                                    : QDir::toNativeSeparators(jobOut_));
     if (!warnings.isEmpty()) msg += "\n" + warnings.join('\n');
     if (!jobForSending_) {  // a slice for sending changes neither the save folder nor the saved file
@@ -683,7 +684,7 @@ void SlicePage::onDone(bool ok, double secs, int layers, double grams, const QSt
     stale_ = false;
   } else {
     progress_->setValue(0);
-    msg = err == "cancelled" ? QString::fromUtf8("Нарезка прервана") : QString::fromUtf8("✖ Ошибка: ") + err;
+    msg = err == "cancelled" ? lang::tr("Нарезка прервана") : lang::tr("✖ Ошибка: ") + err;
   }
   progressLabel_->setText(msg);
   updateButtons();

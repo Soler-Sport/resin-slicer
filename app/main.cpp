@@ -16,6 +16,7 @@
 #include <memory>
 
 #include "AppState.h"
+#include "Lang.h"
 #include "MainWindow.h"
 #include "PrinterDialog.h"
 #include "QuickActions.h"
@@ -36,6 +37,13 @@ int main(int argc, char** argv) {
   QApplication app(argc, argv);
   app.setApplicationName("Resin Slicer");
   app.setApplicationVersion(RS_VERSION);
+  // interface language: RS_LANG (scripted runs) or the saved choice; the translations live in <exe folder>/lang
+  {
+    QString language = qEnvironmentVariable("RS_LANG");
+    if (language.isEmpty()) language = appSettings().value("ui/language", "ru").toString();
+    if (!lang::load(language, QDir(QCoreApplication::applicationDirPath()).filePath("lang")))
+      qWarning("no translation for language %s", qPrintable(language));
+  }
   {
     // A style sheet can only show an image from a file: the tick of the checked boxes is written to the cache folder.
     const QString dir = QStandardPaths::writableLocation(QStandardPaths::CacheLocation);

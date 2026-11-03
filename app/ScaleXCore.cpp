@@ -1,4 +1,5 @@
 #include "ScaleXCore.h"
+#include "Lang.h"
 
 #include <QDateTime>
 #include <QDir>
@@ -15,7 +16,7 @@ namespace sx {
 
 namespace {
 
-QString u8(const char* s) { return QString::fromUtf8(s); }
+QString u8(const char* s) { return lang::tr(s); }
 
 // A field of ScaleX's JSON that is a number or a numeric string ("currentStatus": 0 or "0").
 qint64 number(const QJsonValue& v, qint64 fallback = 0) {

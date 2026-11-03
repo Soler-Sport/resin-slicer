@@ -1,4 +1,5 @@
 #include "QuickActions.h"
+#include "Lang.h"
 
 #include <QDir>
 #include <QFile>
@@ -17,12 +18,12 @@
 #include <algorithm>
 
 QString QuickProfile::stepTitle(const QString& id) {
-  if (id == "scale") return QString::fromUtf8("Масштаб");
-  if (id == "orient") return QString::fromUtf8("Ориентация (заданные углы)");
-  if (id == "fill") return QString::fromUtf8("Заполнение платы копиями");
-  if (id == "layout") return QString::fromUtf8("Авто-раскладка");
-  if (id == "export") return QString::fromUtf8("Экспорт модели (STL)");
-  if (id == "save") return QString::fromUtf8("Сохранение нарезки");
+  if (id == "scale") return lang::tr("Масштаб");
+  if (id == "orient") return lang::tr("Ориентация (заданные углы)");
+  if (id == "fill") return lang::tr("Заполнение платы копиями");
+  if (id == "layout") return lang::tr("Авто-раскладка");
+  if (id == "export") return lang::tr("Экспорт модели (STL)");
+  if (id == "save") return lang::tr("Сохранение нарезки");
   return id;
 }
 
@@ -111,19 +112,19 @@ bool QuickSettings::load(QString* err) {
   QFile f(filePath());
   if (!f.exists()) return true;  // first run: defaults
   if (!f.open(QIODevice::ReadOnly)) {
-    if (err) *err = QString::fromUtf8("Не удалось открыть %1").arg(f.fileName());
+    if (err) *err = lang::tr("Не удалось открыть %1").arg(f.fileName());
     return false;
   }
   QJsonParseError pe;
   const QJsonDocument doc = QJsonDocument::fromJson(f.readAll(), &pe);
   if (doc.isNull() || !doc.isObject()) {
-    if (err) *err = QString::fromUtf8("Ошибка разбора %1: %2").arg(f.fileName(), pe.errorString());
+    if (err) *err = lang::tr("Ошибка разбора %1: %2").arg(f.fileName(), pe.errorString());
     return false;
   }
   std::vector<QuickProfile> list;
   for (const QJsonValue& v : doc.object().value("profiles").toArray()) list.push_back(fromJson(v.toObject()));
   if (list.empty()) {
-    if (err) *err = QString::fromUtf8("В %1 нет профилей").arg(f.fileName());
+    if (err) *err = lang::tr("В %1 нет профилей").arg(f.fileName());
     return false;
   }
   profiles = std::move(list);
@@ -138,7 +139,7 @@ bool QuickSettings::save(QString* err) const {
   QJsonObject root{{"version", 2}, {"current", current}, {"profiles", arr}};
   QFile f(filePath());
   if (!f.open(QIODevice::WriteOnly | QIODevice::Truncate) || f.write(QJsonDocument(root).toJson()) < 0) {
-    if (err) *err = QString::fromUtf8("Не удалось записать %1").arg(f.fileName());
+    if (err) *err = lang::tr("Не удалось записать %1").arg(f.fileName());
     return false;
   }
   return true;
@@ -165,14 +166,14 @@ QLineEdit* QuickActionsDialog::dirRow(QFormLayout* form, const QString& label) {
   auto* h = new QHBoxLayout(row);
   h->setContentsMargins(0, 0, 0, 0);
   auto* edit = new QLineEdit;
-  edit->setPlaceholderText(QString::fromUtf8("пусто — папка последней загруженной модели"));
+  edit->setPlaceholderText(lang::tr("пусто — папка последней загруженной модели"));
   auto* browse = new QPushButton("…");
   browse->setFixedWidth(34);
   h->addWidget(edit, 1);
   h->addWidget(browse);
   form->addRow(label, row);
   connect(browse, &QPushButton::clicked, this, [this, edit] {
-    const QString d = QFileDialog::getExistingDirectory(this, QString::fromUtf8("Папка"), edit->text());
+    const QString d = QFileDialog::getExistingDirectory(this, lang::tr("Папка"), edit->text());
     if (!d.isEmpty()) edit->setText(d);
   });
   return edit;
@@ -182,7 +183,7 @@ QWidget* QuickActionsDialog::page(const QString& id) {
   auto* w = new QWidget;
   auto* v = new QVBoxLayout(w);
   auto* form = new QFormLayout;
-  auto u8 = [](const char* s) { return QString::fromUtf8(s); };
+  auto u8 = [](const char* s) { return lang::tr(s); };
   if (id == "scale") {
     scaleMode_ = new QComboBox;
     scaleMode_->addItem(u8("в процентах"));
@@ -225,17 +226,17 @@ QWidget* QuickActionsDialog::page(const QString& id) {
 }
 
 QuickActionsDialog::QuickActionsDialog(QuickSettings settings, QWidget* parent) : QDialog(parent), s_(std::move(settings)) {
-  setWindowTitle(QString::fromUtf8("Быстрые действия"));
+  setWindowTitle(lang::tr("Быстрые действия"));
   resize(760, 520);
   auto* root = new QVBoxLayout(this);
 
   auto* top = new QHBoxLayout;
-  top->addWidget(new QLabel(QString::fromUtf8("Профиль")));
+  top->addWidget(new QLabel(lang::tr("Профиль")));
   profile_ = new QComboBox;
   top->addWidget(profile_, 1);
-  auto* add = new QPushButton(QString::fromUtf8("Новый"));
-  auto* ren = new QPushButton(QString::fromUtf8("Переименовать"));
-  auto* del = new QPushButton(QString::fromUtf8("Удалить"));
+  auto* add = new QPushButton(lang::tr("Новый"));
+  auto* ren = new QPushButton(lang::tr("Переименовать"));
+  auto* del = new QPushButton(lang::tr("Удалить"));
   for (auto* b : {add, ren, del}) top->addWidget(b);
   root->addLayout(top);
 
@@ -247,8 +248,8 @@ QuickActionsDialog::QuickActionsDialog(QuickSettings settings, QWidget* parent) 
   steps_->setMinimumWidth(250);
   left->addWidget(steps_, 1);
   auto* mv = new QHBoxLayout;
-  auto* up = new QPushButton(QString::fromUtf8("▲ Выше"));
-  auto* down = new QPushButton(QString::fromUtf8("▼ Ниже"));
+  auto* up = new QPushButton(lang::tr("▲ Выше"));
+  auto* down = new QPushButton(lang::tr("▼ Ниже"));
   mv->addWidget(up);
   mv->addWidget(down);
   left->addLayout(mv);
@@ -265,10 +266,10 @@ QuickActionsDialog::QuickActionsDialog(QuickSettings settings, QWidget* parent) 
   root->addLayout(body, 1);
 
   auto* b = new QHBoxLayout;
-  auto* save = new QPushButton(QString::fromUtf8("Сохранить"));
-  auto* run = new QPushButton(QString::fromUtf8("Сохранить и запустить"));
+  auto* save = new QPushButton(lang::tr("Сохранить"));
+  auto* run = new QPushButton(lang::tr("Сохранить и запустить"));
   run->setObjectName("primary");
-  auto* cancel = new QPushButton(QString::fromUtf8("Отмена"));
+  auto* cancel = new QPushButton(lang::tr("Отмена"));
   b->addStretch();
   b->addWidget(cancel);
   b->addWidget(save);
@@ -293,8 +294,8 @@ QuickActionsDialog::QuickActionsDialog(QuickSettings settings, QWidget* parent) 
   });
   connect(add, &QPushButton::clicked, this, [this] {
     bool ok = false;
-    const QString n = QInputDialog::getText(this, windowTitle(), QString::fromUtf8("Название профиля"), QLineEdit::Normal,
-                                            QString::fromUtf8("Новый профиль"), &ok);
+    const QString n = QInputDialog::getText(this, windowTitle(), lang::tr("Название профиля"), QLineEdit::Normal,
+                                            lang::tr("Новый профиль"), &ok);
     if (!ok || n.trimmed().isEmpty()) return;
     pull();
     QuickProfile p = s_.active();  // start from the current one
@@ -306,7 +307,7 @@ QuickActionsDialog::QuickActionsDialog(QuickSettings settings, QWidget* parent) 
   });
   connect(ren, &QPushButton::clicked, this, [this] {
     bool ok = false;
-    const QString n = QInputDialog::getText(this, windowTitle(), QString::fromUtf8("Название профиля"), QLineEdit::Normal,
+    const QString n = QInputDialog::getText(this, windowTitle(), lang::tr("Название профиля"), QLineEdit::Normal,
                                             s_.active().name, &ok);
     if (!ok || n.trimmed().isEmpty()) return;
     pull();
@@ -315,7 +316,7 @@ QuickActionsDialog::QuickActionsDialog(QuickSettings settings, QWidget* parent) 
   });
   connect(del, &QPushButton::clicked, this, [this] {
     if (s_.profiles.size() < 2) {
-      QMessageBox::information(this, windowTitle(), QString::fromUtf8("Должен остаться хотя бы один профиль."));
+      QMessageBox::information(this, windowTitle(), lang::tr("Должен остаться хотя бы один профиль."));
       return;
     }
     s_.profiles.erase(s_.profiles.begin() + s_.current);

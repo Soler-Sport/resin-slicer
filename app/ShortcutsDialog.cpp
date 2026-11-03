@@ -1,4 +1,5 @@
 #include "ShortcutsDialog.h"
+#include "Lang.h"
 
 #include <QFile>
 #include <QFileDialog>
@@ -11,7 +12,7 @@
 #include <QVBoxLayout>
 
 ShortcutsDialog::ShortcutsDialog(std::vector<ShortcutRow> rows, QWidget* parent) : QDialog(parent), rows_(std::move(rows)) {
-  setWindowTitle(QString::fromUtf8("Горячие клавиши"));
+  setWindowTitle(lang::tr("Горячие клавиши"));
   resize(680, 640);
   auto* v = new QVBoxLayout(this);
 
@@ -22,8 +23,8 @@ ShortcutsDialog::ShortcutsDialog(std::vector<ShortcutRow> rows, QWidget* parent)
   v->addWidget(hint);
 
   table_ = new QTableWidget(static_cast<int>(rows_.size()), 4);
-  table_->setHorizontalHeaderLabels({QString::fromUtf8("Раздел"), QString::fromUtf8("Действие"),
-                                     QString::fromUtf8("Сочетание"), QString::fromUtf8("По умолчанию")});
+  table_->setHorizontalHeaderLabels({lang::tr("Раздел"), lang::tr("Действие"),
+                                     lang::tr("Сочетание"), lang::tr("По умолчанию")});
   table_->verticalHeader()->hide();
   table_->setSelectionMode(QAbstractItemView::NoSelection);
   table_->setEditTriggers(QAbstractItemView::NoEditTriggers);
@@ -45,7 +46,7 @@ ShortcutsDialog::ShortcutsDialog(std::vector<ShortcutRow> rows, QWidget* parent)
     edit->setMaximumSequenceLength(1);
     auto* clear = new QPushButton(QString::fromUtf8("✕"));
     clear->setFixedWidth(28);
-    clear->setToolTip(QString::fromUtf8("Снять сочетание"));
+    clear->setToolTip(lang::tr("Снять сочетание"));
     h->addWidget(edit, 1);
     h->addWidget(clear);
     table_->setCellWidget(i, 2, cell);
@@ -63,12 +64,12 @@ ShortcutsDialog::ShortcutsDialog(std::vector<ShortcutRow> rows, QWidget* parent)
   v->addWidget(status_);
 
   auto* b = new QHBoxLayout;
-  auto* reset = new QPushButton(QString::fromUtf8("Сбросить всё"));
-  auto* exp = new QPushButton(QString::fromUtf8("Экспорт…"));
-  auto* imp = new QPushButton(QString::fromUtf8("Импорт…"));
-  ok_ = new QPushButton(QString::fromUtf8("Сохранить"));
+  auto* reset = new QPushButton(lang::tr("Сбросить всё"));
+  auto* exp = new QPushButton(lang::tr("Экспорт…"));
+  auto* imp = new QPushButton(lang::tr("Импорт…"));
+  ok_ = new QPushButton(lang::tr("Сохранить"));
   ok_->setObjectName("primary");
-  auto* cancel = new QPushButton(QString::fromUtf8("Отмена"));
+  auto* cancel = new QPushButton(lang::tr("Отмена"));
   b->addWidget(reset);
   b->addWidget(exp);
   b->addWidget(imp);
@@ -101,7 +102,7 @@ void ShortcutsDialog::recheck() {
   }
   ok_->setEnabled(problems.isEmpty());
   status_->setText(problems.isEmpty() ? QString()
-                                      : QString::fromUtf8("<span style='color:#e26a6a'>Конфликт: %1</span>").arg(problems.join("; ")));
+                                      : lang::tr("<span style='color:#e26a6a'>Конфликт: %1</span>").arg(problems.join("; ")));
 }
 
 void ShortcutsDialog::resetAll() {
@@ -109,7 +110,7 @@ void ShortcutsDialog::resetAll() {
 }
 
 void ShortcutsDialog::exportJson() {
-  const QString path = QFileDialog::getSaveFileName(this, QString::fromUtf8("Экспорт сочетаний"), "shortcuts.json", "JSON (*.json)");
+  const QString path = QFileDialog::getSaveFileName(this, lang::tr("Экспорт сочетаний"), "shortcuts.json", "JSON (*.json)");
   if (path.isEmpty()) return;
   QJsonObject map;
   for (const ShortcutRow& r : rows_) map[r.id] = r.cur.toString(QKeySequence::PortableText);
@@ -118,18 +119,18 @@ void ShortcutsDialog::exportJson() {
   root["shortcuts"] = map;
   QFile f(path);
   if (!f.open(QIODevice::WriteOnly) || f.write(QJsonDocument(root).toJson()) < 0)
-    QMessageBox::warning(this, windowTitle(), QString::fromUtf8("Не удалось записать файл: %1").arg(path));
+    QMessageBox::warning(this, windowTitle(), lang::tr("Не удалось записать файл: %1").arg(path));
 }
 
 void ShortcutsDialog::importJson() {
-  const QString path = QFileDialog::getOpenFileName(this, QString::fromUtf8("Импорт сочетаний"), {}, "JSON (*.json)");
+  const QString path = QFileDialog::getOpenFileName(this, lang::tr("Импорт сочетаний"), {}, "JSON (*.json)");
   if (path.isEmpty()) return;
   QFile f(path);
   QJsonParseError pe;
   const QJsonDocument doc = f.open(QIODevice::ReadOnly) ? QJsonDocument::fromJson(f.readAll(), &pe) : QJsonDocument();
   const QJsonObject map = doc.object().value("shortcuts").toObject();
   if (map.isEmpty()) {
-    QMessageBox::warning(this, windowTitle(), QString::fromUtf8("В файле нет раздела \"shortcuts\": %1").arg(path));
+    QMessageBox::warning(this, windowTitle(), lang::tr("В файле нет раздела \"shortcuts\": %1").arg(path));
     return;
   }
   for (size_t i = 0; i < rows_.size(); ++i)

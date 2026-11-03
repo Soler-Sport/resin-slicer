@@ -1,4 +1,5 @@
 #include "LayerView.h"
+#include "Lang.h"
 
 #include <QMouseEvent>
 #include <QPainter>
@@ -33,7 +34,7 @@ void LayerView::paintEvent(QPaintEvent*) {
   p.fillRect(rect(), QColor("#0d1014"));
   if (img_.isNull()) {
     p.setPen(QColor("#5d6675"));
-    p.drawText(rect(), Qt::AlignCenter, QString::fromUtf8("Нет моделей"));
+    p.drawText(rect(), Qt::AlignCenter, lang::tr("Нет моделей"));
     return;
   }
   const QRectF r = shownRect();

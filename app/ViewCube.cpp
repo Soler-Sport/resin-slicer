@@ -1,4 +1,5 @@
 #include "ViewCube.h"
+#include "Lang.h"
 
 #include <QMouseEvent>
 #include <QPainter>
@@ -115,7 +116,7 @@ void ViewCube::paintEvent(QPaintEvent*) {
     }
     if (std::fabs(area) / 2 < 150) continue;  // nearly edge-on: nothing readable
     QPainterPath path;
-    path.addText(0, 0, f, QString::fromUtf8(label(face.preset)));
+    path.addText(0, 0, f, lang::tr(label(face.preset)));
     const QRectF tb = path.boundingRect();
     const double fit = std::min(1.0, 78.0 / std::max(1.0, tb.width()));  // the label stays inside the face
     p.save();

@@ -3,6 +3,7 @@
 #pragma once
 
 #include <QComboBox>
+#include "Lang.h"
 #include <QString>
 
 #include "rs/profile.h"
@@ -11,12 +12,12 @@ namespace graylevels {
 
 // Item data: -1 off, N gray levels, 0 all levels of the format.
 inline void fill(QComboBox* c) {
-  c->addItem(QString::fromUtf8("выкл"), -1);
-  c->addItem(QString::fromUtf8("2 уровня"), 2);
-  c->addItem(QString::fromUtf8("4 уровня"), 4);
-  c->addItem(QString::fromUtf8("8 уровней"), 8);
-  c->addItem(QString::fromUtf8("16 уровней"), 16);
-  c->addItem(QString::fromUtf8("все уровни формата"), 0);
+  c->addItem(lang::tr("выкл"), -1);
+  c->addItem(lang::tr("2 уровня"), 2);
+  c->addItem(lang::tr("4 уровня"), 4);
+  c->addItem(lang::tr("8 уровней"), 8);
+  c->addItem(lang::tr("16 уровней"), 16);
+  c->addItem(lang::tr("все уровни формата"), 0);
 }
 
 inline void show(QComboBox* c, const rs::PrintProfile& p) {

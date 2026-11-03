@@ -1,4 +1,5 @@
 #include "PrinterDialog.h"
+#include "Lang.h"
 
 #include "GrayLevels.h"
 
@@ -25,7 +26,7 @@
 
 namespace {
 
-QString u8(const char* s) { return QString::fromUtf8(s); }
+QString u8(const char* s) { return lang::tr(s); }
 
 QDoubleSpinBox* dspin(double lo, double hi, double step, int dec, const QString& suffix = {}) {
   auto* s = new QDoubleSpinBox;

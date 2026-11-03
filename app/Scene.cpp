@@ -1,4 +1,5 @@
 #include "Scene.h"
+#include "Lang.h"
 
 #include <algorithm>
 #include <cmath>
@@ -140,10 +141,10 @@ int Scene::addPlate() {
   int n = 1;
   for (bool taken = true; taken; ++n) {
     taken = false;
-    for (const Plate& pl : plates_) taken |= pl.name == QString::fromUtf8("Стол %1").arg(n);
+    for (const Plate& pl : plates_) taken |= pl.name == lang::tr("Стол %1").arg(n);
     if (!taken) break;
   }
-  plates_.push_back(Plate{QString::fromUtf8("Стол %1").arg(n), {}});
+  plates_.push_back(Plate{lang::tr("Стол %1").arg(n), {}});
   loadPlate(plateCount() - 1);
   notify(true, true);
   emit platesChanged();
@@ -171,7 +172,7 @@ void Scene::removePlate(int p) {
 void Scene::clearAll() {
   if ((plateCount() == 1 && items_.empty()) || batch_ > 0) return;
   pushUndo();
-  plates_.assign(1, Plate{QString::fromUtf8("Стол 1"), {}});
+  plates_.assign(1, Plate{lang::tr("Стол 1"), {}});
   items_.clear();
   plate_ = 0;
   sel_ = -1;
@@ -386,7 +387,7 @@ int Scene::duplicate(int i) {
   if (i < 0 || i >= count()) return -1;
   pushUndo();
   ModelItem copy = items_[static_cast<size_t>(i)];
-  copy.name += QString::fromUtf8(" (копия)");
+  copy.name += lang::tr(" (копия)");
   copy.pl.position.x += copy.box.size().x + 5.0;
   for (ModelItem& o : items_) o.selected = false;
   copy.selected = true;
@@ -405,7 +406,7 @@ void Scene::duplicateSelected() {
   std::vector<ModelItem> copies;
   for (int r : rows) {
     ModelItem c = items_[static_cast<size_t>(r)];
-    c.name += QString::fromUtf8(" (копия)");
+    c.name += lang::tr(" (копия)");
     c.pl.position.x += c.box.size().x + 5.0;
     copies.push_back(std::move(c));
   }

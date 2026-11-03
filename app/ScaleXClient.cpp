@@ -1,4 +1,5 @@
 #include "ScaleXClient.h"
+#include "Lang.h"
 
 #include <QDateTime>
 #include <QFile>
@@ -8,7 +9,7 @@
 
 namespace {
 
-QString u8(const char* s) { return QString::fromUtf8(s); }
+QString u8(const char* s) { return lang::tr(s); }
 
 constexpr int kUploadTimeoutMs = 30 * 60 * 1000;  // a 900 MB plate over a slow link
 constexpr int kPollIntervalMs = 2000;

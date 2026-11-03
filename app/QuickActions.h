@@ -4,6 +4,7 @@
 #pragma once
 
 #include <QCheckBox>
+#include "Lang.h"
 #include <QComboBox>
 #include <QDialog>
 #include <QDoubleSpinBox>
@@ -17,7 +18,7 @@
 #include <vector>
 
 struct QuickProfile {
-  QString name = QString::fromUtf8("Стандартный");
+  QString name = lang::tr("Стандартный");
   // The steps in execution order (ids, see QuickProfile::allSteps); every step has its own on/off flag below.
   QStringList order = defaultOrder();
   // scale

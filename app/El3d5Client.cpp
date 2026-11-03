@@ -1,4 +1,5 @@
 #include "El3d5Client.h"
+#include "Lang.h"
 
 #include <QCryptographicHash>
 #include <QElapsedTimer>
@@ -66,8 +67,8 @@ El3d5Client::Reply El3d5Client::request(const QByteArray& method, const QString&
   Reply out;
   out.http = r->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
   out.body = r->readAll();
-  if (out.http == 0) out.error = timedOut ? QStringLiteral("нет ответа (тайм-аут)")
-                                          : (cancelled ? QStringLiteral("отменено") : r->errorString());
+  if (out.http == 0) out.error = timedOut ? lang::tr("нет ответа (тайм-аут)")
+                                          : (cancelled ? lang::tr("отменено") : r->errorString());
   r->deleteLater();
   return out;
 }
@@ -96,7 +97,7 @@ PrinterStatus El3d5Client::status(int timeoutMs) {
   QJsonObject o = parse(r.body);
   if (o.contains("status") && o["status"].isObject()) o = o["status"].toObject();
   if (!o.contains("CurrentStatus")) {
-    st.error = QStringLiteral("не похоже на принтер EL3D-5");
+    st.error = lang::tr("не похоже на принтер EL3D-5");
     return st;
   }
   st.reachable = true;
@@ -117,17 +118,17 @@ QString El3d5Client::infoSummary(int timeoutMs) {
   if (o.isEmpty()) return {};
   for (const char* k : {"name", "hostname", "machine_name", "model", "sn", "id"})
     if (o.contains(k) && !o[k].toString().isEmpty()) return o[k].toString();
-  return QStringLiteral("принтер");
+  return lang::tr("принтер");
 }
 
 QString El3d5Client::describe(const PrinterStatus& s) {
-  if (!s.reachable) return QStringLiteral("нет связи");
-  if (s.machine == 0 && (s.print <= 0 || s.print == 8 || s.print == 9)) return QStringLiteral("свободен");
+  if (!s.reachable) return lang::tr("нет связи");
+  if (s.machine == 0 && (s.print <= 0 || s.print == 8 || s.print == 9)) return lang::tr("свободен");
   QString t;
-  if (s.machine >= 0 && s.machine < 5 && s.machine != 0) t = QString::fromUtf8(kMachineNames[s.machine]);
-  if (s.print >= 0 && s.print <= 10 && s.print != 0) t = QString::fromUtf8(kPrintNames[s.print]);
-  if (t.isEmpty()) t = QStringLiteral("занят");
-  if (s.layer > 0 && s.totalLayers > 0) t += QStringLiteral(" · слой %1 / %2").arg(s.layer).arg(s.totalLayers);
+  if (s.machine >= 0 && s.machine < 5 && s.machine != 0) t = lang::tr(kMachineNames[s.machine]);
+  if (s.print >= 0 && s.print <= 10 && s.print != 0) t = lang::tr(kPrintNames[s.print]);
+  if (t.isEmpty()) t = lang::tr("занят");
+  if (s.layer > 0 && s.totalLayers > 0) t += lang::tr(" · слой %1 / %2").arg(s.layer).arg(s.totalLayers);
   return t;
 }
 
@@ -140,7 +141,7 @@ bool El3d5Client::login(QString& key, QString& err, bool& heldByOther, std::atom
   heldByOther = false;
   for (;;) {
     if (cancel && *cancel) {
-      err = QStringLiteral("отменено");
+      err = lang::tr("отменено");
       return false;
     }
     const Reply r = request("GET", "/login", {{"X-Client-IP", clientIp}}, {}, 8000, cancel);
@@ -153,19 +154,19 @@ bool El3d5Client::login(QString& key, QString& err, bool& heldByOther, std::atom
       }
       // After rapid login/logout cycles the firmware can return a corrupted key: wait and retry.
       if (++garbage >= 3) {
-        err = QStringLiteral("принтер возвращает повреждённый ключ сессии; подождите несколько секунд и повторите");
+        err = lang::tr("принтер возвращает повреждённый ключ сессии; подождите несколько секунд и повторите");
         return false;
       }
       if (!sleepCancelable(1500, cancel)) continue;
     } else if (r.http == 0) {
-      err = QStringLiteral("нет связи с принтером: ") + r.error;
+      err = lang::tr("нет связи с принтером: ") + r.error;
       return false;
     } else {
       heldByOther = true;  // "IP already bound": another controller owns the printer
     }
     if (t.elapsed() > 45000) {
-      err = heldByOther ? QStringLiteral("принтером управляет другой контроллер (слот не освободился за 45 с)")
-                        : QStringLiteral("не удалось войти на принтер");
+      err = heldByOther ? lang::tr("принтером управляет другой контроллер (слот не освободился за 45 с)")
+                        : lang::tr("не удалось войти на принтер");
       return false;
     }
     sleepCancelable(2000, cancel);
@@ -183,29 +184,29 @@ bool El3d5Client::send(const QString& file, const Options& opt, const Progress& 
   };
   QFile f(file);
   if (!f.open(QIODevice::ReadOnly)) {
-    message = QStringLiteral("не удалось открыть файл: ") + file;
+    message = lang::tr("не удалось открыть файл: ") + file;
     return false;
   }
   const qint64 size = f.size();
   const QString remoteName = QFileInfo(file).fileName();
 
-  report(0, 0, QStringLiteral("Проверка принтера"));
+  report(0, 0, lang::tr("Проверка принтера"));
   PrinterStatus st = status();
   if (!st.reachable) {
-    message = QStringLiteral("принтер не отвечает: ") + st.error;
+    message = lang::tr("принтер не отвечает: ") + st.error;
     return false;
   }
   if (opt.startPrint && st.busy() && !opt.abortRunningPrint) {
-    message = QStringLiteral("Принтер сейчас печатает (%1). Запуск новой печати оборвал бы текущую, поэтому он не выполнен.")
+    message = lang::tr("Принтер сейчас печатает (%1). Запуск новой печати оборвал бы текущую, поэтому он не выполнен.")
                   .arg(describe(st));
     return false;
   }
 
-  report(0, size, QStringLiteral("Контрольная сумма"));
+  report(0, size, lang::tr("Контрольная сумма"));
   QCryptographicHash md5(QCryptographicHash::Md5);
   while (!f.atEnd()) {
     if (cancel && *cancel) {
-      message = QStringLiteral("отменено");
+      message = lang::tr("отменено");
       return false;
     }
     md5.addData(f.read(8 * 1024 * 1024));
@@ -215,7 +216,7 @@ bool El3d5Client::send(const QString& file, const Options& opt, const Progress& 
 
   QString key, err;
   bool heldByOther = false;
-  report(0, 0, QStringLiteral("Вход на принтер"));
+  report(0, 0, lang::tr("Вход на принтер"));
   if (!login(key, err, heldByOther, cancel)) {
     message = err;
     return false;
@@ -231,7 +232,7 @@ bool El3d5Client::send(const QString& file, const Options& opt, const Progress& 
   const Reply space = request("GET", "/api/space", {{"x-api-key", key.toLatin1()}}, {}, 8000);
   const QJsonObject so = parse(space.body);
   if (so["success"].toBool() && so["space"].toDouble() > 0 && so["space"].toDouble() < static_cast<double>(size)) {
-    message = QStringLiteral("на принтере недостаточно места (%1 МБ свободно, нужно %2 МБ)")
+    message = lang::tr("на принтере недостаточно места (%1 МБ свободно, нужно %2 МБ)")
                   .arg(so["space"].toDouble() / 1048576.0, 0, 'f', 0)
                   .arg(size / 1048576.0, 0, 'f', 0);
     return false;
@@ -243,7 +244,7 @@ bool El3d5Client::send(const QString& file, const Options& opt, const Progress& 
   Reply last;
   for (qint64 idx = 1; idx <= total; ++idx) {
     if (cancel && *cancel) {
-      message = QStringLiteral("отменено");
+      message = lang::tr("отменено");
       return false;
     }
     const QByteArray chunk = f.read(kChunkSize);
@@ -263,50 +264,50 @@ bool El3d5Client::send(const QString& file, const Options& opt, const Progress& 
       last = request("POST", "/api/files/internal", h, body, 1800000, cancel);
       ok = last.http == 200;
       if (!ok && cancel && *cancel) {
-        message = QStringLiteral("отменено");
+        message = lang::tr("отменено");
         return false;
       }
       if (!ok && attempt < 3) QThread::msleep(2000 * attempt);
     }
     if (!ok) {
-      message = QStringLiteral("часть %1 из %2 не передалась: %3").arg(idx).arg(total).arg(last.error.isEmpty() ? QStringLiteral("HTTP %1").arg(last.http) : last.error);
+      message = lang::tr("часть %1 из %2 не передалась: %3").arg(idx).arg(total).arg(last.error.isEmpty() ? QStringLiteral("HTTP %1").arg(last.http) : last.error);
       return false;
     }
-    report(idx, total, QStringLiteral("Передача файла"));
+    report(idx, total, lang::tr("Передача файла"));
   }
   if (!parse(last.body)["Upload complete"].toBool()) {
-    message = QStringLiteral("принтер не подтвердил завершение загрузки");
+    message = lang::tr("принтер не подтвердил завершение загрузки");
     return false;
   }
   logout(key);
   key.clear();
 
   if (!opt.startPrint) {
-    message = QStringLiteral("Файл передан на принтер");
+    message = lang::tr("Файл передан на принтер");
     return true;
   }
 
-  report(total, total, QStringLiteral("Подготовка к печати"));
+  report(total, total, lang::tr("Подготовка к печати"));
   if (!sleepCancelable(1500, cancel)) {  // the firmware needs a pause between logout and the next login
-    message = QStringLiteral("файл передан, запуск печати отменён");
+    message = lang::tr("файл передан, запуск печати отменён");
     return false;
   }
   st = status();
   if (st.busy() && !opt.abortRunningPrint) {
-    message = QStringLiteral("Файл передан, но принтер занят (%1): печать не запущена, чтобы не оборвать текущую.").arg(describe(st));
+    message = lang::tr("Файл передан, но принтер занят (%1): печать не запущена, чтобы не оборвать текущую.").arg(describe(st));
     return false;
   }
   if (!login(key, err, heldByOther, cancel)) {
-    message = QStringLiteral("файл передан, но запустить печать не удалось: ") + err;
+    message = lang::tr("файл передан, но запустить печать не удалось: ") + err;
     return false;
   }
   Reply start;
   const QByteArray json = QJsonDocument(QJsonObject{{"file_path", "/" + remoteName}, {"overwrite", true}, {"type", "local"}}).toJson(QJsonDocument::Compact);
   postJson("/api/print/start", key, json, start);
   if (!parse(start.body)["success"].toBool()) {
-    message = QStringLiteral("принтер отказался запускать печать: ") + QString::fromUtf8(start.body.left(200));
+    message = lang::tr("принтер отказался запускать печать: ") + QString::fromUtf8(start.body.left(200));
     return false;
   }
-  message = QStringLiteral("Печать запущена");
+  message = lang::tr("Печать запущена");
   return true;
 }

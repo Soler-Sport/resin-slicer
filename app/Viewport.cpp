@@ -1,4 +1,5 @@
 #include "Viewport.h"
+#include "Lang.h"
 
 #include <QKeyEvent>
 #include <QMouseEvent>
@@ -819,7 +820,7 @@ void Viewport::paintLabels(QPainter& p) const {
   font.setPixelSize(100);
   font.setWeight(QFont::DemiBold);
   QPainterPath path;
-  path.addText(0, 0, font, QString::fromUtf8("Перед"));
+  path.addText(0, 0, font, lang::tr("Перед"));
   const QRectF br = path.boundingRect();
   const double lip = frameLip(printer_);
   const double s = lip * 0.5 / br.height();
@@ -1181,7 +1182,7 @@ void Viewport::updateDrag(const QPoint& pos, Qt::KeyboardModifiers mods) {
     d.delta = delta;
     preview_ = QMatrix4x4();
     preview_.translate(delta);
-    info = QString::fromUtf8("Перемещение   X %1   Y %2   Z %3 мм   (Ctrl — шаг 1 мм)")
+    info = lang::tr("Перемещение   X %1   Y %2   Z %3 мм   (Ctrl — шаг 1 мм)")
                .arg(signedMm(delta.x()), signedMm(delta.y()), signedMm(delta.z()));
   } else if (d.tool == Tool::Rotate) {
     V3 hit;
@@ -1199,7 +1200,7 @@ void Viewport::updateDrag(const QPoint& pos, Qt::KeyboardModifiers mods) {
     preview_.translate(d.anchor);
     preview_.rotate(static_cast<float>(deg), d.axis);
     preview_.translate(-d.anchor);
-    info = QString::fromUtf8("Поворот вокруг %1: %2°   (Shift — шаг 15°)")
+    info = lang::tr("Поворот вокруг %1: %2°   (Shift — шаг 15°)")
                .arg(d.handle == 0 ? "X" : (d.handle == 1 ? "Y" : "Z"))
                .arg(deg, 0, 'f', 1);
   } else if (d.tool == Tool::Scale) {
@@ -1221,7 +1222,7 @@ void Viewport::updateDrag(const QPoint& pos, Qt::KeyboardModifiers mods) {
     preview_.translate(d.pivot);
     preview_.scale(fac);
     preview_.translate(-d.pivot);
-    info = QString::fromUtf8("Масштаб   X %1 %   Y %2 %   Z %3 %")
+    info = lang::tr("Масштаб   X %1 %   Y %2 %   Z %3 %")
                .arg(fac.x() * 100, 0, 'f', 1)
                .arg(fac.y() * 100, 0, 'f', 1)
                .arg(fac.z() * 100, 0, 'f', 1);
@@ -1322,7 +1323,7 @@ void Viewport::updateModelDrag(const QPoint& pos, Qt::KeyboardModifiers mods) {
   mdrag_.delta = delta;
   preview_ = QMatrix4x4();
   preview_.translate(delta);
-  emit gizmoInfo(QString::fromUtf8("Перемещение   X %1   Y %2 мм   (Ctrl — шаг 1 мм)")
+  emit gizmoInfo(lang::tr("Перемещение   X %1   Y %2 мм   (Ctrl — шаг 1 мм)")
                      .arg(signedMm(delta.x()), signedMm(delta.y())));
   update();
 }

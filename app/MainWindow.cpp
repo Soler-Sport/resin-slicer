@@ -1,5 +1,7 @@
 #include "MainWindow.h"
+#include "Lang.h"
 
+#include <QActionGroup>
 #include <QApplication>
 #include <QCheckBox>
 #include <QComboBox>
@@ -27,6 +29,7 @@
 #include <QMenu>
 #include <QMessageBox>
 #include <QMimeData>
+#include <QProcess>
 #include <QPushButton>
 #include <QSettings>
 #include <QSignalBlocker>
@@ -60,7 +63,7 @@ QDoubleSpinBox* dspin(double lo, double hi, double step, int dec = 2, const QStr
 
 QString dims(const rs::Box& b) {
   const rs::Vec3 s = b.size();
-  return QString("%1 × %2 × %3 мм").arg(s.x, 0, 'f', 1).arg(s.y, 0, 'f', 1).arg(s.z, 0, 'f', 1);
+  return lang::tr("%1 × %2 × %3 мм").arg(s.x, 0, 'f', 1).arg(s.y, 0, 'f', 1).arg(s.z, 0, 'f', 1);
 }
 
 QFrame* separator(bool vertical) {
@@ -70,7 +73,7 @@ QFrame* separator(bool vertical) {
   return f;
 }
 
-QString u8(const char* s) { return QString::fromUtf8(s); }
+QString u8(const char* s) { return lang::tr(s); }
 
 struct Loaded {
   QString path;
@@ -239,7 +242,7 @@ QWidget* MainWindow::buildTopBar() {
   modes_ = new QTabBar;
   modes_->setObjectName("modes");
   modes_->setDrawBase(false);
-  for (const char* t : {"Подготовка", "Опоры", "Нарезка"}) modes_->addTab(u8(t));
+  for (const char* t : {"Подготовка", "Поддержки", "Нарезка"}) modes_->addTab(u8(t));
   h->addWidget(modes_);
   h->addStretch(1);
   setProjectName({});
@@ -423,7 +426,7 @@ QWidget* MainWindow::buildRightPanel() {
   profileList_->setContextMenuPolicy(Qt::CustomContextMenu);
   cv->addWidget(profileList_, 1);
   rightStack_->addWidget(cfgPage);
-  rightStack_->addWidget(buildSupportPage(header(Ico::Layers, u8("Опоры"), nullptr)));
+  rightStack_->addWidget(buildSupportPage(header(Ico::Layers, u8("Поддержки"), nullptr)));
   v->addWidget(rightStack_, 2);
   connect(newB, &QToolButton::clicked, this, &MainWindow::profileNew);
   connect(impB, &QToolButton::clicked, this, &MainWindow::profileImport);
@@ -1121,7 +1124,7 @@ QAction* MainWindow::addCmd(QMenu* menu, const QString& group, const QString& id
 
 void MainWindow::buildCommands() {
   const QString gFile = u8("Файл"), gEdit = u8("Правка"), gModel = u8("Модель"), gView = u8("Вид"),
-                gQuick = u8("Быстрые действия"), gHelp = u8("Справка"), gSupport = u8("Опоры");
+                gQuick = u8("Быстрые действия"), gHelp = u8("Справка"), gSupport = u8("Поддержки");
   QMenu* mFile = hamburger_->addMenu(gFile);
   QMenu* mEdit = hamburger_->addMenu(gEdit);
   QMenu* mModel = hamburger_->addMenu(gModel);
@@ -1249,12 +1252,12 @@ void MainWindow::buildCommands() {
   // Supports
   auto* mSupport = new QMenu(gSupport, hamburger_);
   hamburger_->insertMenu(mView->menuAction(), mSupport);
-  addCmd(mSupport, gSupport, "support.mode", u8("Режим «Опоры»"), "", [this] { modes_->setCurrentIndex(1); });
-  addCmd(mSupport, gSupport, "support.auto", u8("Авто-опоры для выбранных (или всех) моделей"), "",
+  addCmd(mSupport, gSupport, "support.mode", u8("Режим «Поддержки»"), "", [this] { modes_->setCurrentIndex(1); });
+  addCmd(mSupport, gSupport, "support.auto", u8("Авто-поддержки для выбранных (или всех) моделей"), "",
          [this] { runAutoSupports(); });
-  addCmd(mSupport, gSupport, "support.clear", u8("Удалить опоры выбранных (или всех) моделей"), "", [this] {
+  addCmd(mSupport, gSupport, "support.clear", u8("Удалить поддержки выбранных (или всех) моделей"), "", [this] {
     const int n = scene_.clearSupports(supportTargets());
-    statusBar()->showMessage(n ? u8("Опоры удалены у моделей: %1").arg(n) : u8("Опор нет"), 4000);
+    statusBar()->showMessage(n ? u8("Поддержки удалены у моделей: %1").arg(n) : u8("Поддержек нет"), 4000);
   });
 
   // View
@@ -1282,6 +1285,28 @@ void MainWindow::buildCommands() {
 
   // Help
   addCmd(mHelp, gHelp, "help.shortcuts", u8("Горячие клавиши…"), "F1", [this] { editShortcuts(); }, false);
+  // the language takes effect on the next start (every window builds its texts once); both names stay readable
+  QMenu* mLang = mHelp->addMenu(QString::fromUtf8("Язык / Language"));
+  auto* langGroup = new QActionGroup(mLang);
+  for (const auto& [code, name] : {std::pair{"ru", "Русский"}, std::pair{"en", "English"}}) {
+    QAction* a = mLang->addAction(QString::fromUtf8(name));
+    a->setCheckable(true);
+    a->setChecked(lang::code() == code);
+    langGroup->addAction(a);
+    const QString c = QString::fromLatin1(code);
+    connect(a, &QAction::triggered, this, [this, c] {
+      if (c == lang::code()) return;
+      appSettings().setValue("ui/language", c);
+      const auto answer = QMessageBox::question(
+          this, QString::fromUtf8("Язык / Language"),
+          QString::fromUtf8("Язык сменится после перезапуска программы. Перезапустить сейчас? Модели на столе не "
+                            "сохранятся.\n\nThe language changes after a restart. Restart now? The models on the "
+                            "plate are not kept."));
+      if (answer != QMessageBox::Yes) return;
+      QProcess::startDetached(QCoreApplication::applicationFilePath(), {});
+      close();
+    });
+  }
   mHelp->addSeparator();
   addCmd(mHelp, gHelp, "help.about", u8("О программе…"), "", [this] { showAbout(); }, false);
 
@@ -2242,20 +2267,20 @@ QWidget* MainWindow::buildSupportPage(QWidget* header) {
   supIslands_->setToolTip(u8("Участки слоя, под которыми ничего нет: они висят в воздухе"));
   supOverhangs_ = new QCheckBox(u8("Нависания"));
   supStab_ = new QCheckBox(u8("Стабилизация"));
-  supStab_->setToolTip(u8("Редкие опоры на крутых поверхностях, чтобы деталь не отрывалась"));
+  supStab_->setToolTip(u8("Редкие поддержки на крутых поверхностях, чтобы деталь не отрывалась"));
   supGround_ = new QCheckBox(u8("Только от платформы"));
-  supGround_->setToolTip(u8("Не ставить опоры на саму модель: точки, откуда до платформы не дойти, пропускаются"));
+  supGround_->setToolTip(u8("Не ставить поддержки на саму модель: точки, откуда до платформы не дойти, пропускаются"));
   for (auto* c : {supIslands_, supOverhangs_, supStab_, supGround_}) f->addWidget(c);
   auto* lr = new QHBoxLayout;
   supLift_ = new QCheckBox(u8("Поднять на"));
-  supLift_->setToolTip(u8("Поднять модель над платформой, чтобы под ней поместились опоры"));
+  supLift_->setToolTip(u8("Поднять модель над платформой, чтобы под ней поместились поддержки"));
   supLiftH_ = dspin(0, 50, 0.5, 1, u8(" мм"));
   lr->addWidget(supLift_);
   lr->addWidget(supLiftH_, 1);
   f->addLayout(lr);
 
   // supports by hand
-  auto* manual = new QLabel(u8("Вручную: клик по модели ставит опору, Ctrl+клик по опоре удаляет её"));
+  auto* manual = new QLabel(u8("Вручную: клик по модели ставит поддержку, Ctrl+клик по поддержке удаляет её"));
   manual->setObjectName("muted");
   manual->setWordWrap(true);
   auto* sr = new QHBoxLayout;
@@ -2269,10 +2294,10 @@ QWidget* MainWindow::buildSupportPage(QWidget* header) {
   f->addWidget(manual);
   f->addLayout(sr);
 
-  supRun_ = new QPushButton(u8("Авто-опоры"));
+  supRun_ = new QPushButton(u8("Авто-поддержки"));
   supRun_->setObjectName("primary");
   supRun_->setMinimumHeight(34);
-  auto* clear = new QPushButton(u8("Удалить опоры"));
+  auto* clear = new QPushButton(u8("Удалить поддержки"));
   clear->setObjectName("danger");
   tips_.push_back({supRun_, "support.auto"});
   tips_.push_back({clear, "support.clear"});
@@ -2298,7 +2323,7 @@ QWidget* MainWindow::buildSupportPage(QWidget* header) {
   connect(view_, &Viewport::supportAddRequested, this, &MainWindow::addManualSupport);
   connect(view_, &Viewport::supportRemoveRequested, this, [this](int i, int k) {
     scene_.removeSupport(i, k);
-    statusBar()->showMessage(u8("Опора удалена"), 3000);
+    statusBar()->showMessage(u8("Поддержка удалена"), 3000);
   });
   const int saved = supPreset_->findData(appSettings().value("supports/preset").toString());
   {
@@ -2349,14 +2374,14 @@ void MainWindow::refreshSupportInfo() {
     }
   if (models == 0) {
     supInfo_->setText(rows.empty() ? u8("Нет моделей")
-                                   : u8("У моделей нет опор. «Авто-опоры» ставит их на выбранные модели, "
+                                   : u8("У моделей нет поддержек. «Авто-поддержки» ставит их на выбранные модели, "
                                         "а если ничего не выбрано, то на все."));
     return;
   }
   int cancelled = 0;
   for (int c : sum.cancelled) cancelled += c;
   auto made = [&](rs::SupportKind k) { return sum.made[static_cast<size_t>(k)]; };
-  QString t = u8("Опор: %1 (моделей: %2)\nострова %3 · нависания %4 · стабилизация %5 · ручные %6\n"
+  QString t = u8("Поддержек: %1 (моделей: %2)\nострова %3 · нависания %4 · стабилизация %5 · ручные %6\n"
                  "столбы %7 · с наклоном %8 · на модели %9")
                   .arg(sum.total())
                   .arg(models)
@@ -2373,7 +2398,7 @@ void MainWindow::refreshSupportInfo() {
 
 void MainWindow::runAutoSupports() {
   if (supportJob_) {
-    statusBar()->showMessage(u8("Опоры уже считаются"), 3000);
+    statusBar()->showMessage(u8("Поддержки уже считаются"), 3000);
     return;
   }
   const std::vector<int> rows = supportTargets();
@@ -2438,7 +2463,7 @@ void MainWindow::supportTick() {
   if (!job) return;
   if (job->fut.wait_for(std::chrono::seconds(0)) != std::future_status::ready) {
     const int n = static_cast<int>(job->tasks.size()), k = job->model + 1, layers = job->layers;
-    QString text = u8("Опоры: модель %1 из %2").arg(k).arg(n);
+    QString text = u8("Поддержки: модель %1 из %2").arg(k).arg(n);
     if (layers > 0) text += u8(" · слой %1 из %2").arg(job->layer.load()).arg(layers);
     showProgress(text, (k - 1) * 100 + (layers > 0 ? job->layer * 100 / layers : 0), n * 100,
                  [job] { job->ctl.cancel = true; });
@@ -2450,7 +2475,7 @@ void MainWindow::supportTick() {
   hideProgress();
   supRun_->setEnabled(true);
   if (job->ctl.cancel) {
-    statusBar()->showMessage(u8("Опоры: отменено"), 4000);
+    statusBar()->showMessage(u8("Поддержки: отменено"), 4000);
     return;
   }
   int total = 0, cancelled = 0, models = 0;
@@ -2468,7 +2493,7 @@ void MainWindow::supportTick() {
     ++models;
     scene_.setSupports(t.row, t.set);
   }
-  QString line = u8("Опоры: %1 на моделях: %2").arg(total).arg(models);
+  QString line = u8("Поддержки: %1 на моделях: %2").arg(total).arg(models);
   if (cancelled) line += u8(", не поставлено %1").arg(cancelled);
   line += u8(" · %1 с").arg(job->timer.elapsed() / 1000.0, 0, 'f', 1);
   showToast({line}, total > 0);
@@ -2478,7 +2503,7 @@ void MainWindow::supportTick() {
 void MainWindow::addManualSupport(int i, const QVector3D& point, const QVector3D& normal) {
   if (i < 0 || i >= scene_.count()) return;
   if (normal.z() > 0.2f) {
-    statusBar()->showMessage(u8("Опору ставят на поверхность, обращённую вниз или вбок"), 4000);
+    statusBar()->showMessage(u8("Поддержку ставят на поверхность, обращённую вниз или вбок"), 4000);
     return;
   }
   const rs::AutoSupportPreset* base = supportCat_.preset(supPreset_->currentData().toString().toStdString());
@@ -2493,12 +2518,12 @@ void MainWindow::addManualSupport(int i, const QVector3D& point, const QVector3D
   pt.size = *size;
   rs::Support s;
   if (!rs::buildSupport(scene_.at(i).world, pt, preset, s)) {
-    statusBar()->showMessage(u8("Сюда опору не поставить: до платформы не дойти, а опереть на модель нельзя"), 5000);
+    statusBar()->showMessage(u8("Сюда поддержку не поставить: до платформы не дойти, а опереть на модель нельзя"), 5000);
     return;
   }
   scene_.addSupport(i, s);
-  statusBar()->showMessage(s.onModel ? u8("Опора поставлена на модель")
-                                     : u8("Опора поставлена (%1 мм)").arg(s.tip.z, 0, 'f', 1), 3000);
+  statusBar()->showMessage(s.onModel ? u8("Поддержка поставлена на модель")
+                                     : u8("Поддержка поставлена (%1 мм)").arg(s.tip.z, 0, 'f', 1), 3000);
 }
 
 bool MainWindow::waitForSupports(int timeoutMs) {
