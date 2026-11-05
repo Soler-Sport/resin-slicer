@@ -27,7 +27,8 @@ class Viewport : public QOpenGLWidget, protected QOpenGLFunctions {
 
   // Sets the platform and frames all plates.
   void setPrinter(const rs::PrinterProfile& p);
-  // 0 isometric, 1 top, 2 front, 3 left, 4 back, 5 right, 6 bottom; aimed at the middle of all plates
+  // 0 default, 1 top, 2 front, 3 left, 4 back, 5 right, 6 bottom, 7 true isometric angles; aimed at the middle of
+  // all plates
   void setPreset(int preset);
   // Centres the camera on the visible models.
   void fitAll();
@@ -44,6 +45,13 @@ class Viewport : public QOpenGLWidget, protected QOpenGLFunctions {
   void setXray(bool on);
   bool xray() const { return xray_; }
   void setOrtho(bool on);
+  // How the models are drawn: lit, with their triangle edges, as a wireframe, or coloured by how much a face overhangs.
+  enum class Shading { Standard, Edges, Wire, Overhangs };
+  void setShading(Shading s);
+  Shading shading() const { return shading_; }
+  // Off: dragging the selection (mouse or gizmo) stops where its silhouette would run into another model.
+  void setFreeOverlap(bool on) { freeOverlap_ = on; }
+  bool freeOverlap() const { return freeOverlap_; }
   bool ortho() const { return ortho_; }
   // Axis scale handles scale all three axes together.
   void setUniformScale(bool on) { uniformScale_ = on; }
@@ -121,6 +129,10 @@ class Viewport : public QOpenGLWidget, protected QOpenGLFunctions {
   void rebuild();
   Gpu upload(const std::vector<float>& data);
   void draw(const Gpu& g, GLenum mode, const QVector4D& color, bool flat);
+  // Draws a solid in the current shading; `surface` is false for what the overhang colours say nothing about (supports).
+  void drawSolid(const Gpu& g, const QVector4D& color, bool surface = true);
+  // The move a drag may make towards `wanted` from `last`: all of it, or sliding along what it runs into.
+  QVector3D limitMove(const QVector3D& wanted, const QVector3D& last);
   QMatrix4x4 drawMatrix(const ModelItem& it) const;  // the placement to draw a model with, including a running drag
   const Gpu* supportGpu(const ModelItem& it) const;  // the uploaded supports of a model, if any
   QMatrix4x4 supportMatrix(const ModelItem& it) const;
@@ -156,6 +168,11 @@ class Viewport : public QOpenGLWidget, protected QOpenGLFunctions {
   bool supportEdit_ = false;
   int hoverSupModel_ = -1, hoverSup_ = -1;  // highlighted while editing supports
   Gpu hoverSupGpu_;
+  Shading shading_ = Shading::Standard;
+  void (QOPENGLF_APIENTRY* polygonMode_)(GLenum, GLenum) = nullptr;
+  bool freeOverlap_ = true;
+  std::unique_ptr<OverlapGuard> guard_;  // of the drag in progress
+  bool guardStartsClear_ = true;         // models overlapping when the drag began may be moved apart freely
   Gpu selBox_;  // corner marks of the bounding boxes of the selected models, rebuilt every frame
   std::vector<Gpu> bottomGpu_;  // per model of the current plate: its faces lying on the plate (drawn green)
   void updateModelDrag(const QPoint& pos, Qt::KeyboardModifiers mods);

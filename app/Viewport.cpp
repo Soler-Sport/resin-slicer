@@ -68,12 +68,20 @@ uniform vec4 color;
 uniform int flatColor;
 uniform vec3 lightDir;
 uniform float clipZ;
+uniform int overhangs;
 out vec4 frag;
 void main() {
   if (vZ > clipZ) discard;
   if (flatColor == 1) { frag = color; return; }
-  float l = abs(dot(normalize(vN), normalize(lightDir)));
-  frag = vec4(color.rgb * (0.28 + 0.72 * l), color.a);
+  vec3 n = normalize(vN);
+  float l = abs(dot(n, normalize(lightDir)));
+  vec3 c = color.rgb;
+  if (overhangs == 1) {  // the limits of the Default support preset: cos 50 and cos 80 degrees from straight down
+    c = vec3(0.70, 0.72, 0.75);
+    if (-n.z > 0.1736) c = vec3(0.93, 0.62, 0.22);
+    if (-n.z > 0.6428) c = vec3(0.90, 0.25, 0.22);
+  }
+  frag = vec4(c * (0.28 + 0.72 * l), color.a);
 }
 )";
 
@@ -355,6 +363,7 @@ void Viewport::setPreset(int preset) {
     case 4: setAngles(90.f, 2.f); break;     // back
     case 5: setAngles(0.f, 2.f); break;      // right
     case 6: setAngles(-90.f, -90.f); break;  // bottom
+    case 7: setAngles(-45.f, 35.2644f); break;  // true isometric: every axis equally foreshortened
     default: setAngles(-55.f, 32.f); break;
   }
   target_ = allPlatesCenter();
@@ -392,8 +401,26 @@ void Viewport::setOrtho(bool on) {
   update();
 }
 
+void Viewport::setShading(Shading s) {
+  shading_ = s;
+  update();
+}
+
+QVector3D Viewport::limitMove(const QVector3D& wanted, const QVector3D& last) {
+  if (freeOverlap_) return wanted;
+  if (!guard_) {
+    guard_ = std::make_unique<OverlapGuard>(scene_->overlapGuard());
+    guardStartsClear_ = !guard_->hits(0, 0);
+  }
+  if (!guardStartsClear_ || !guard_->hits(wanted.x(), wanted.y())) return wanted;
+  if (!guard_->hits(wanted.x(), last.y())) return QVector3D(wanted.x(), last.y(), wanted.z());
+  if (!guard_->hits(last.x(), wanted.y())) return QVector3D(last.x(), wanted.y(), wanted.z());
+  return QVector3D(last.x(), last.y(), wanted.z());
+}
+
 void Viewport::initializeGL() {
   initializeOpenGLFunctions();
+  polygonMode_ = reinterpret_cast<decltype(polygonMode_)>(context()->getProcAddress("glPolygonMode"));
   prog_.addShaderFromSourceCode(QOpenGLShader::Vertex, kVert);
   prog_.addShaderFromSourceCode(QOpenGLShader::Fragment, kFrag);
   prog_.link();
@@ -630,6 +657,29 @@ void Viewport::draw(const Gpu& g, GLenum mode, const QVector4D& color, bool flat
   g.vbo->release();
 }
 
+void Viewport::drawSolid(const Gpu& g, const QVector4D& color, bool surface) {
+  const bool lines = polygonMode_ && (shading_ == Shading::Edges || shading_ == Shading::Wire);
+  if (shading_ == Shading::Wire && lines) {
+    polygonMode_(GL_FRONT_AND_BACK, GL_LINE);
+    draw(g, GL_TRIANGLES, color, true);
+    polygonMode_(GL_FRONT_AND_BACK, GL_FILL);
+    return;
+  }
+  if (lines) {  // the faces a little behind their edges
+    glEnable(GL_POLYGON_OFFSET_FILL);
+    glPolygonOffset(1.f, 1.f);
+  }
+  if (shading_ == Shading::Overhangs && surface) prog_.setUniformValue("overhangs", 1);
+  draw(g, GL_TRIANGLES, color, false);
+  prog_.setUniformValue("overhangs", 0);
+  if (lines) {
+    glDisable(GL_POLYGON_OFFSET_FILL);
+    polygonMode_(GL_FRONT_AND_BACK, GL_LINE);
+    draw(g, GL_TRIANGLES, QVector4D(0.08f, 0.09f, 0.10f, color.w()), true);
+    polygonMode_(GL_FRONT_AND_BACK, GL_FILL);
+  }
+}
+
 void Viewport::paintGL() {
   if (!glReady_) return;
   if (dirty_) rebuild();
@@ -679,7 +729,7 @@ void Viewport::paintGL() {
       const auto gpu = baseGpu_.find(m.base.get());
       if (gpu == baseGpu_.end()) continue;
       setModel(shift * placementMatrix(m.pl));
-      draw(gpu->second.gpu, GL_TRIANGLES, QVector4D(0.55f, 0.57f, 0.60f, 1.f), false);
+      drawSolid(gpu->second.gpu, QVector4D(0.55f, 0.57f, 0.60f, 1.f));
       if (m.holes) {
         const auto hole = baseGpu_.find(m.holes.get());
         if (hole != baseGpu_.end()) draw(hole->second.gpu, GL_TRIANGLES, kHoleColor, false);
@@ -689,7 +739,7 @@ void Viewport::paintGL() {
       QMatrix4x4 at = shift;
       at.translate(static_cast<float>(m.supportShift.x), static_cast<float>(m.supportShift.y), 0.f);
       setModel(at);
-      draw(sup->second.gpu, GL_TRIANGLES, QVector4D(0.45f, 0.50f, 0.56f, 1.f), false);
+      drawSolid(sup->second.gpu, QVector4D(0.45f, 0.50f, 0.56f, 1.f), false);
     }
   }
   setModel(QMatrix4x4());
@@ -713,7 +763,7 @@ void Viewport::paintGL() {
     if (outside) col = QVector4D(0.90f, 0.35f, 0.35f, 1.f);
     if (xray_) col.setW(0.35f);
     setModel(drawMatrix(it));
-    draw(gpu->second.gpu, GL_TRIANGLES, col, false);
+    drawSolid(gpu->second.gpu, col);
     if (it.holeMesh) {
       const auto hole = baseGpu_.find(it.holeMesh.get());
       QVector4D hc = kHoleColor;
@@ -724,7 +774,7 @@ void Viewport::paintGL() {
       QVector4D sc = it.selected ? QVector4D(0.36f, 0.62f, 0.86f, 1.f) : QVector4D(0.56f, 0.62f, 0.70f, 1.f);
       if (xray_) sc.setW(0.35f);
       setModel(supportMatrix(it));
-      draw(*sup, GL_TRIANGLES, sc, false);
+      drawSolid(*sup, sc, false);
     }
   }
   if (xray_) glDepthMask(GL_TRUE);
@@ -1291,6 +1341,7 @@ void Viewport::updateDrag(const QPoint& pos, Qt::KeyboardModifiers mods) {
       delta.setZ(0);
       if (mods & Qt::ControlModifier) delta = V3(std::round(delta.x()), std::round(delta.y()), 0);
     }
+    delta = limitMove(delta, d.delta);
     d.delta = delta;
     preview_ = QMatrix4x4();
     preview_.translate(delta);
@@ -1345,6 +1396,7 @@ void Viewport::updateDrag(const QPoint& pos, Qt::KeyboardModifiers mods) {
 }
 
 void Viewport::endDrag(bool commit) {
+  guard_.reset();
   const Drag d = drag_;
   drag_ = Drag();
   preview_ = QMatrix4x4();
@@ -1444,6 +1496,7 @@ void Viewport::updateModelDrag(const QPoint& pos, Qt::KeyboardModifiers mods) {
   V3 delta = hit - mdrag_.hit0;
   delta.setZ(0);
   if (mods & Qt::ControlModifier) delta = V3(std::round(delta.x()), std::round(delta.y()), 0);
+  delta = limitMove(delta, mdrag_.delta);
   mdrag_.active = true;
   mdrag_.delta = delta;
   preview_ = QMatrix4x4();
@@ -1454,6 +1507,7 @@ void Viewport::updateModelDrag(const QPoint& pos, Qt::KeyboardModifiers mods) {
 }
 
 void Viewport::endModelDrag(bool commit) {
+  guard_.reset();
   const ModelDrag d = mdrag_;
   mdrag_ = ModelDrag();
   preview_ = QMatrix4x4();

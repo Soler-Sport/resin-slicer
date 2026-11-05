@@ -514,6 +514,25 @@ QWidget* MainWindow::buildPrinterBar() {
   plus->setToolTip(u8("Добавить принтер из каталога или создать свой"));
   h->addWidget(plus);
   connect(plus, &QToolButton::clicked, this, &MainWindow::addPrinterToList);
+  auto* barSep = separator(true);
+  barSep->setFixedHeight(20);
+  h->addSpacing(4);
+  h->addWidget(barSep);
+  h->addSpacing(4);
+  auto barButton = [&](Ico ic, const QString& tip) {
+    auto* b = new QToolButton;
+    b->setObjectName("iconBtn");
+    b->setIcon(makeIcon(ic, 16));
+    b->setIconSize(QSize(16, 16));
+    b->setFixedSize(26, 26);
+    b->setToolTip(tip);
+    h->addWidget(b);
+    return b;
+  };
+  shadingBtn_ = barButton(Ico::Shading, u8("Режим шейдера"));
+  shadingBtn_->setPopupMode(QToolButton::InstantPopup);
+  overlapBtn_ = barButton(Ico::Overlap, u8("Свободное наложение моделей: когда выключено, перетаскивание останавливается у других моделей"));
+  overlapBtn_->setCheckable(true);
   rebuildPrinterTabs();
   connect(printers_, &QTabBar::currentChanged, this, [this](int i) {
     if (i < 0) return;
@@ -717,6 +736,9 @@ void MainWindow::buildOverlays() {
   auto* vt = new QHBoxLayout(viewTools_);
   vt->setContentsMargins(0, 0, 0, 0);
   vt->setSpacing(4);
+  auto* isoBtn = viewButton(Ico::Iso, u8("Изометрический вид (Shift+I)"));
+  connect(isoBtn, &QToolButton::clicked, this, [this] { runCommand("view.iso"); });
+  vt->addWidget(isoBtn);
   orthoBtn_ = viewButton(Ico::Ortho, u8("Перспектива / ортогональная проекция (Shift+P / Shift+O)"), true);
   xrayBtn_ = viewButton(Ico::Xray, u8("Рентген (Alt+Z)"), true);
   auto* home = viewButton(Ico::Home, u8("Вид по умолчанию (Shift+V)"));
@@ -1374,6 +1396,58 @@ void MainWindow::buildCommands() {
     view_->setOrtho(true);
     syncView();
   });
+  addCmd(mView, gView, "view.iso", u8("Изометрия"), "Shift+I", [this, syncView] {
+    view_->setPreset(7);
+    view_->setOrtho(true);
+    syncView();
+  }, false);
+  {
+    // the shader: the same actions in the View menu and on the button of the printer bar
+    mView->addSeparator();
+    auto* menu = new QMenu(shadingBtn_);
+    auto* group = new QActionGroup(this);
+    const struct {
+      const char* id;
+      const char* title;
+      Viewport::Shading mode;
+    } modes[] = {{"view.shade.standard", "Шейдер: обычный", Viewport::Shading::Standard},
+                 {"view.shade.edges", "Шейдер: с рёбрами", Viewport::Shading::Edges},
+                 {"view.shade.wire", "Шейдер: каркас", Viewport::Shading::Wire},
+                 {"view.shade.overhangs", "Шейдер: нависания", Viewport::Shading::Overhangs}};
+    const int saved = appSettings().value("view/shading", 0).toInt();
+    for (const auto& m : modes) {
+      const auto mode = m.mode;
+      QAction* a = addCmd(mView, gView, m.id, u8(m.title), "", [this, mode] {
+        view_->setShading(mode);
+        appSettings().setValue("view/shading", static_cast<int>(mode));
+        if (mode == Viewport::Shading::Overhangs)
+          statusBar()->showMessage(u8("Нависания: красное положе 50° к горизонту, оранжевое положе 80°"), 6000);
+      }, false, true);
+      group->addAction(a);
+      menu->addAction(a);
+      if (static_cast<int>(mode) == saved) {
+        a->setChecked(true);
+        view_->setShading(mode);
+      }
+    }
+    shadingBtn_->setMenu(menu);
+
+    const bool free = appSettings().value("view/freeOverlap", true).toBool();
+    view_->setFreeOverlap(free);
+    overlapBtn_->setChecked(free);
+    QAction* overlap = addCmd(mView, gView, "view.overlap", u8("Свободное наложение моделей"), "", [this] {
+      const bool on = !view_->freeOverlap();
+      view_->setFreeOverlap(on);
+      overlapBtn_->setChecked(on);
+      for (const Cmd& c : cmds_)
+        if (c.id == "view.overlap") c.act->setChecked(on);
+      appSettings().setValue("view/freeOverlap", on);
+      showToast({on ? u8("Наложение моделей: свободное") : u8("Наложение моделей: перетаскивание останавливается у других моделей")});
+    }, false, true);
+    overlap->setChecked(free);
+    connect(overlapBtn_, &QToolButton::clicked, this, [this] { runCommand("view.overlap"); });
+    mView->addSeparator();
+  }
   addCmd(mView, gView, "view.xray", u8("Рентген (прозрачные модели)"), "Alt+Z", [this, syncView] {
     view_->setXray(!view_->xray());
     syncView();

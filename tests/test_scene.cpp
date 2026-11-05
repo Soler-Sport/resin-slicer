@@ -365,6 +365,38 @@ TEST(supports_follow_their_model) {
   CHECK(s.plateWorld(0).t.size() == modelTris + set->mesh->t.size());
 }
 
+TEST(overlap_guard_follows_silhouettes) {
+  Scene s;
+  // an L: a 40 x 10 foot and a 10 x 30 stem, its bounding box 40 x 40 with an empty corner
+  rs::Mesh l = rs::Mesh::makeBox(40, 10, 5);
+  l.translate({20, 5, 0});
+  rs::Mesh stem = rs::Mesh::makeBox(10, 30, 5);
+  stem.translate({5, 25, 0});
+  l.append(stem);
+  const int a = s.add("L", l);
+  const int b = addBox(s, 10);
+  s.at(a).pl.position = {0, 0, 0};  // the foot: y -20..-10; the stem: x -20..-10; x > -10, y > -10 is empty
+  s.touch(a);
+  s.at(b).pl.position = {60, 10, 0};  // the box: x 55..65, y 5..15
+  s.touch(b);
+  s.select(b);
+  const OverlapGuard g = s.overlapGuard();
+  CHECK(!g.hits(0, 0));
+  CHECK(g.hits(-60, -30));  // onto the foot
+  CHECK(g.hits(-75, 0));    // onto the stem
+  CHECK(!g.hits(-50, 0));   // inside the bounding box of the L, in its empty corner
+  CHECK(!g.hits(-55, -10));
+  CHECK(g.hits(-55, -20));  // from the corner down onto the foot
+  // nothing else on the plate: never in the way
+  s.setSelection({a, b});
+  CHECK(!s.overlapGuard().hits(-60, -30));
+  // hidden models don't count
+  s.select(b);
+  s.at(a).visible = false;
+  s.touch(a);
+  CHECK(!s.overlapGuard().hits(-60, -30));
+}
+
 TEST(supports_by_hand) {
   Scene s;
   const int i = addBox(s, 10);

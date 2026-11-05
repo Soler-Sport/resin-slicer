@@ -45,6 +45,21 @@ struct ModelItem {
   rs::Box box;                     // bounds of `world`
 };
 
+// The silhouettes, seen from above on a 0.5 mm grid, of the selected models (supports included) and of the other
+// visible models of the plate: says whether moving the selection by (dx, dy) makes the two touch. Heights are not
+// compared: a resin plate has nothing standing over anything else.
+class OverlapGuard {
+ public:
+  bool hits(double dx, double dy) const;
+
+ private:
+  friend class Scene;
+  double x0_ = 0, y0_ = 0;
+  int w_ = 0, h_ = 0;
+  std::vector<uint8_t> others_;
+  std::vector<rs::Vec2> moving_;  // centres of the cells of the selection
+};
+
 class Scene : public QObject {
   Q_OBJECT
  public:
@@ -127,6 +142,9 @@ class Scene : public QObject {
   // Loading replaces all plates and starts a new undo history; on failure the scene stays as it was.
   bool saveProject(const QString& path, const QJsonObject& extra, QString* err = nullptr) const;
   bool loadProject(const QString& path, QJsonObject* extra = nullptr, QString* err = nullptr);
+
+  // For a drag: built once when it starts, the scene must not change while it is used.
+  OverlapGuard overlapGuard() const;
 
   rs::Mesh combinedWorld() const;  // visible models with their supports
   rs::Box combinedBox() const;

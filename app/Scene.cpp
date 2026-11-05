@@ -650,6 +650,97 @@ void Scene::scaleSelected(const rs::Vec3& f, const rs::Vec3& pivot) {
   notify(true, false);
 }
 
+namespace {
+
+constexpr double kOverlapCell = 0.5;  // mm
+
+// Marks the cells of the grid that the triangles of `m` cover seen from above (half a cell of margin), and the cells of
+// their corners, so that thin parts are not lost between the cell centres.
+void markSilhouette(const rs::Mesh& m, double x0, double y0, int w, int h, std::vector<uint8_t>& grid) {
+  auto cellX = [&](double x) { return static_cast<int>(std::floor((x - x0) / kOverlapCell)); };
+  auto cellY = [&](double y) { return static_cast<int>(std::floor((y - y0) / kOverlapCell)); };
+  auto mark = [&](int x, int y) {
+    if (x >= 0 && y >= 0 && x < w && y < h) grid[static_cast<size_t>(y) * w + x] = 1;
+  };
+  for (const rs::Tri& t : m.t) {
+    const rs::Vec3* v[3] = {&m.v[t.a], &m.v[t.b], &m.v[t.c]};
+    for (const rs::Vec3* p : v) mark(cellX(p->x), cellY(p->y));
+    const double area = (v[1]->x - v[0]->x) * (v[2]->y - v[0]->y) - (v[2]->x - v[0]->x) * (v[1]->y - v[0]->y);
+    if (std::fabs(area) < 1e-9) continue;  // a wall: its corners are marked, the faces above and below cover the rest
+    const double sign = area > 0 ? 1 : -1;
+    const int cx0 = cellX(std::min({v[0]->x, v[1]->x, v[2]->x})), cx1 = cellX(std::max({v[0]->x, v[1]->x, v[2]->x}));
+    const int cy0 = cellY(std::min({v[0]->y, v[1]->y, v[2]->y})), cy1 = cellY(std::max({v[0]->y, v[1]->y, v[2]->y}));
+    for (int y = std::max(cy0, 0); y <= std::min(cy1, h - 1); ++y)
+      for (int x = std::max(cx0, 0); x <= std::min(cx1, w - 1); ++x) {
+        const double px = x0 + (x + 0.5) * kOverlapCell, py = y0 + (y + 0.5) * kOverlapCell;
+        bool in = true;
+        for (int e = 0; e < 3 && in; ++e) {
+          const rs::Vec3 &a = *v[e], &b = *v[(e + 1) % 3];
+          const double ex = b.x - a.x, ey = b.y - a.y, len = std::hypot(ex, ey);
+          in = len > 0 && sign * (ex * (py - a.y) - ey * (px - a.x)) / len >= -kOverlapCell / 2;
+        }
+        if (in) mark(x, y);
+      }
+  }
+}
+
+}  // namespace
+
+bool OverlapGuard::hits(double dx, double dy) const {
+  if (others_.empty()) return false;
+  for (const rs::Vec2& c : moving_) {
+    const int x = static_cast<int>(std::floor((c.x + dx - x0_) / kOverlapCell));
+    const int y = static_cast<int>(std::floor((c.y + dy - y0_) / kOverlapCell));
+    if (x >= 0 && y >= 0 && x < w_ && y < h_ && others_[static_cast<size_t>(y) * w_ + x]) return true;
+  }
+  return false;
+}
+
+OverlapGuard Scene::overlapGuard() const {
+  OverlapGuard g;
+  rs::Box still, moving;
+  std::vector<rs::Mesh> stillMeshes, movingMeshes;
+  for (int i = 0; i < count(); ++i) {
+    const ModelItem& m = items_[static_cast<size_t>(i)];
+    if (!m.visible) continue;
+    rs::Mesh sup = supportWorld(i);
+    rs::Box box = m.box;
+    box.add(sup.bounds());
+    (m.selected ? moving : still).add(box);
+    (m.selected ? movingMeshes : stillMeshes).push_back(std::move(sup));
+  }
+  if (!still.valid() || !moving.valid()) return g;
+  auto gridOf = [](const rs::Box& b, double& x0, double& y0, int& w, int& h) {
+    x0 = b.mn.x - kOverlapCell;
+    y0 = b.mn.y - kOverlapCell;
+    w = static_cast<int>((b.mx.x - x0) / kOverlapCell) + 2;
+    h = static_cast<int>((b.mx.y - y0) / kOverlapCell) + 2;
+  };
+  gridOf(still, g.x0_, g.y0_, g.w_, g.h_);
+  g.others_.assign(static_cast<size_t>(g.w_) * g.h_, 0);
+  double mx0, my0;
+  int mw, mh;
+  gridOf(moving, mx0, my0, mw, mh);
+  std::vector<uint8_t> sel(static_cast<size_t>(mw) * mh, 0);
+  size_t a = 0, b = 0;
+  for (int i = 0; i < count(); ++i) {
+    const ModelItem& m = items_[static_cast<size_t>(i)];
+    if (!m.visible) continue;
+    if (m.selected) {
+      markSilhouette(m.world, mx0, my0, mw, mh, sel);
+      markSilhouette(movingMeshes[a++], mx0, my0, mw, mh, sel);
+    } else {
+      markSilhouette(m.world, g.x0_, g.y0_, g.w_, g.h_, g.others_);
+      markSilhouette(stillMeshes[b++], g.x0_, g.y0_, g.w_, g.h_, g.others_);
+    }
+  }
+  for (int y = 0; y < mh; ++y)
+    for (int x = 0; x < mw; ++x)
+      if (sel[static_cast<size_t>(y) * mw + x])
+        g.moving_.push_back({mx0 + (x + 0.5) * kOverlapCell, my0 + (y + 0.5) * kOverlapCell});
+  return g;
+}
+
 rs::Mesh Scene::combinedWorld() const {
   rs::Mesh all;
   for (int i = 0; i < count(); ++i)
