@@ -82,6 +82,7 @@ bool sliceToFile(const SliceJobInput& in, const std::string& outPath, JobControl
   const double h = in.print.layerHeight;
   const int layerCount = MeshSlicer::layerCountFor(box.mx.z, h);
   const MeshSlicer slicer(in.mesh, h, layerCount);
+  const std::unique_ptr<MeshSlicer> cutSlicer = in.cuts.empty() ? nullptr : std::make_unique<MeshSlicer>(in.cuts, h, layerCount);
 
   RasterSpec spec;
   spec.width = pr.xres;
@@ -118,7 +119,7 @@ bool sliceToFile(const SliceJobInput& in, const std::string& outPath, JobControl
   threads = std::max(1, std::min(threads, layerCount));
 
   auto worker = [&] {
-    std::vector<Contour> contours;
+    std::vector<Contour> contours, cuts;
     for (;;) {
       if (failed || (ctl && ctl->cancel)) return;
       const int i = nextLayer++;
@@ -126,6 +127,7 @@ bool sliceToFile(const SliceJobInput& in, const std::string& outPath, JobControl
       SliceStats st;
       slicer.slice(i, contours, &st);
       openChains += st.openChains;
+      if (cutSlicer) cutSlicer->slice(i, cuts);
 
       std::vector<std::unique_ptr<RunEncoder>> encs;
       std::vector<RunEncoder*> ptrs;
@@ -135,7 +137,7 @@ bool sliceToFile(const SliceJobInput& in, const std::string& outPath, JobControl
         for (int p = 0; p < pr.partitions; ++p) encs.push_back(std::make_unique<VufEncoder>(pr.pixelBitWidth));
       }
       for (auto& e : encs) ptrs.push_back(e.get());
-      const RasterStats rs = rasterizeToEncoders(contours, spec, ptrs);
+      const RasterStats rs = rasterizeToEncoders(contours, spec, ptrs, cutSlicer ? &cuts : nullptr);
       areaSum += rs.levelSum;
 
       for (auto& e : encs) {

@@ -99,6 +99,10 @@ int main(int argc, char** argv) {
   parser.addOption(primOpt);
   QCommandLineOption cmdOpt("cmd", "Run commands by id (comma separated, e.g. edit.selectAll,tf.hide)", "ids");
   parser.addOption(cmdOpt);
+  QCommandLineOption saveProjectOpt("save-project", "After the --cmd commands, save the project into this file", "rsproj");
+  parser.addOption(saveProjectOpt);
+  QCommandLineOption holeOpt("hole", "Add a drain hole to a model: model,x,y,z,nx,ny,nz,diameter,depth (world coordinates, n: surface normal)", "spec");
+  parser.addOption(holeOpt);
   parser.addOption(selectOpt);
   parser.addOption(toolOpt);
   parser.addOption(dragOpt);
@@ -191,6 +195,7 @@ int main(int argc, char** argv) {
     // Smoke runs must not steal the keyboard or mouse: show the window without activating it, off screen.
     w.setAttribute(Qt::WA_ShowWithoutActivating);
     w.move(-20000, -20000);
+    w.setScripted();
   }
   w.show();
   if (parser.isSet(printerId)) w.selectPrinter(parser.value(printerId).toStdString());
@@ -223,10 +228,18 @@ int main(int argc, char** argv) {
     if (c.size() == 4 && c[0].toInt() >= 0 && c[0].toInt() < rs::kPrimitiveKindCount)
       w.addPrimitiveSized(static_cast<rs::PrimitiveKind>(c[0].toInt()), c[1].toDouble(), c[2].toDouble(), c[3].toDouble());
   }
+  for (const QString& spec : parser.values(holeOpt)) {
+    const QStringList c = spec.split(',');
+    if (c.size() == 9)
+      w.scene().addHole(c[0].toInt(), {c[1].toDouble(), c[2].toDouble(), c[3].toDouble()},
+                        {-c[4].toDouble(), -c[5].toDouble(), -c[6].toDouble()}, c[7].toDouble() / 2, c[8].toDouble());
+  }
   if (parser.isSet(sliceAllOut)) {  // --select and --cmd first, to spread the models over the plates
     if (parser.isSet(selectOpt)) w.scene().select(parser.value(selectOpt).toInt());
-    for (const QString& id : parser.value(cmdOpt).split(',', Qt::SkipEmptyParts)) w.runCommand(id);
-    w.waitForSupports();
+    for (const QString& id : parser.value(cmdOpt).split(',', Qt::SkipEmptyParts)) {
+      w.runCommand(id);
+      w.waitForSupports();  // what a command starts in the background ends before the next one
+    }
     w.showSlicePage();
     QObject::connect(w.slicePage(), &SlicePage::finished, &app, [&app, &w](bool ok, const QString&) {
       if (!ok || !w.slicePage()->slicingAll()) app.exit(ok ? 0 : 1);
@@ -254,9 +267,11 @@ int main(int argc, char** argv) {
   if (parser.isSet(selectOpt)) w.scene().select(parser.value(selectOpt).toInt());
   if (parser.isSet(toolOpt)) w.setTransformTab(parser.value(toolOpt).toInt());
   if (parser.isSet(cmdOpt))
-    for (const QString& id : parser.value(cmdOpt).split(',', Qt::SkipEmptyParts))
+    for (const QString& id : parser.value(cmdOpt).split(',', Qt::SkipEmptyParts)) {
       if (!w.runCommand(id)) qWarning("unknown or disabled command: %s", qPrintable(id));
-  w.waitForSupports();  // "support.auto" works in the background
+      w.waitForSupports();  // "support.auto", repair and hollowing work in the background
+    }
+  if (parser.isSet(saveProjectOpt) && !w.saveProjectTo(parser.value(saveProjectOpt))) return 1;
   if (parser.isSet(dragOpt)) {
     const QStringList c = parser.value(dragOpt).split(',');
     if (c.size() == 4 || c.size() == 5) {

@@ -18,6 +18,7 @@ add_library(rs_core STATIC
   src/json.cpp
   src/catalog.cpp
   src/supports.cpp
+  src/meshtools.cpp
 )
 target_include_directories(rs_core PUBLIC include)
 target_link_libraries(rs_core PUBLIC Threads::Threads)

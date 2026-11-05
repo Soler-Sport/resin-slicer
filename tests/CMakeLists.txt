@@ -5,11 +5,15 @@ target_include_directories(rs_tests PRIVATE ${CMAKE_SOURCE_DIR}/core/src)
 target_compile_definitions(rs_tests PRIVATE RS_SAMPLE_DIR="${CMAKE_SOURCE_DIR}/.." RS_DATA_DIR="${CMAKE_SOURCE_DIR}/data")
 add_test(NAME rs_tests COMMAND rs_tests)
 
+# Timing of the heavy stages on a large model, run by hand (not part of the tests).
+add_executable(rs_bench bench.cpp)
+target_link_libraries(rs_bench PRIVATE rs_core)
+
 # The scene model of the GUI (selection, undo, gizmo transformations) is tested without any widgets.
 if(RS_BUILD_APP)
   find_package(Qt6 COMPONENTS Core QUIET)
   if(Qt6_FOUND)
-    add_executable(rs_scene_tests test_scene.cpp ${CMAKE_SOURCE_DIR}/app/Scene.cpp)
+    add_executable(rs_scene_tests test_scene.cpp ${CMAKE_SOURCE_DIR}/app/Scene.cpp ${CMAKE_SOURCE_DIR}/app/ProjectFile.cpp)
     set_target_properties(rs_scene_tests PROPERTIES AUTOMOC ON)
     target_link_libraries(rs_scene_tests PRIVATE rs_core Qt6::Core)
     target_include_directories(rs_scene_tests PRIVATE ${CMAKE_SOURCE_DIR}/app)

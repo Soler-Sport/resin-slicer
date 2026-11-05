@@ -11,14 +11,39 @@
 #include <QWheelEvent>
 #include <algorithm>
 #include <cmath>
+#include <mutex>
+
+#include "rs/parallel.h"
 
 namespace {
 
 constexpr float kDeg = 3.14159265f / 180.f;
 constexpr float kFov = 24.f;  // narrow field of view keeps verticals nearly parallel
 constexpr double kPi = 3.14159265358979323846;
+const QVector4D kHoleColor(0.95f, 0.55f, 0.15f, 1.f);  // drain holes are cut when slicing: the view marks them
 
 using V3 = QVector3D;
+
+// Whether the ray from o along d can reach the box closer than maxT (slab test, with a little room around the box).
+bool rayMeetsBox(const rs::Vec3& o, const rs::Vec3& d, const rs::Box& b, double maxT) {
+  if (!b.valid()) return false;
+  constexpr double kRoom = 1e-3;
+  double t0 = 0, t1 = maxT;
+  const double origin[3] = {o.x, o.y, o.z}, dir[3] = {d.x, d.y, d.z};
+  const double lo[3] = {b.mn.x - kRoom, b.mn.y - kRoom, b.mn.z - kRoom}, hi[3] = {b.mx.x + kRoom, b.mx.y + kRoom, b.mx.z + kRoom};
+  for (int a = 0; a < 3; ++a) {
+    if (std::fabs(dir[a]) < 1e-12) {
+      if (origin[a] < lo[a] || origin[a] > hi[a]) return false;
+      continue;
+    }
+    double enter = (lo[a] - origin[a]) / dir[a], leave = (hi[a] - origin[a]) / dir[a];
+    if (enter > leave) std::swap(enter, leave);
+    t0 = std::max(t0, enter);
+    t1 = std::min(t1, leave);
+    if (t0 > t1) return false;
+  }
+  return true;
+}
 
 const char* kVert = R"(#version 330 core
 layout(location=0) in vec3 pos;
@@ -472,6 +497,7 @@ void Viewport::rebuild() {
     for (const Scene::PlacedModel& m : scene_->plateModels(p)) {
       bases.push_back(m.base);
       if (m.supports) bases.push_back(m.supports);
+      if (m.holes) bases.push_back(m.holes);
     }
   for (const std::shared_ptr<rs::Mesh>& base : bases) {
     if (!base || next.count(base.get())) continue;
@@ -654,6 +680,10 @@ void Viewport::paintGL() {
       if (gpu == baseGpu_.end()) continue;
       setModel(shift * placementMatrix(m.pl));
       draw(gpu->second.gpu, GL_TRIANGLES, QVector4D(0.55f, 0.57f, 0.60f, 1.f), false);
+      if (m.holes) {
+        const auto hole = baseGpu_.find(m.holes.get());
+        if (hole != baseGpu_.end()) draw(hole->second.gpu, GL_TRIANGLES, kHoleColor, false);
+      }
       const auto sup = m.supports ? baseGpu_.find(m.supports.get()) : baseGpu_.end();
       if (sup == baseGpu_.end()) continue;
       QMatrix4x4 at = shift;
@@ -684,6 +714,12 @@ void Viewport::paintGL() {
     if (xray_) col.setW(0.35f);
     setModel(drawMatrix(it));
     draw(gpu->second.gpu, GL_TRIANGLES, col, false);
+    if (it.holeMesh) {
+      const auto hole = baseGpu_.find(it.holeMesh.get());
+      QVector4D hc = kHoleColor;
+      if (xray_) hc.setW(0.45f);  // nothing writes depth in this view: an opaque cylinder would show its far side
+      if (hole != baseGpu_.end()) draw(hole->second.gpu, GL_TRIANGLES, hc, false);
+    }
     if (const auto sup = supportGpu(it); sup) {
       QVector4D sc = it.selected ? QVector4D(0.36f, 0.62f, 0.86f, 1.f) : QVector4D(0.56f, 0.62f, 0.70f, 1.f);
       if (xray_) sc.setW(0.35f);
@@ -799,6 +835,38 @@ void Viewport::paintGL() {
     plane.translate(0.f, 0.f, clipZ_ - 0.002f);
     setModel(plane);
     draw(cap_, GL_TRIANGLES, QVector4D(0.93f, 0.62f, 0.27f, 1.f), true);
+
+    // the same count for the drain holes: where one crosses the cut, the section is open
+    glClear(GL_STENCIL_BUFFER_BIT);
+    glEnable(GL_CULL_FACE);
+    glDisable(GL_DEPTH_TEST);
+    glDepthMask(GL_FALSE);
+    glColorMask(GL_FALSE, GL_FALSE, GL_FALSE, GL_FALSE);
+    glStencilFunc(GL_ALWAYS, 0, 0xFF);
+    prog_.setUniformValue("clipZ", clipZ_);
+    for (int pass = 0; pass < 2; ++pass) {
+      glCullFace(pass == 0 ? GL_FRONT : GL_BACK);
+      glStencilOp(GL_KEEP, GL_KEEP, pass == 0 ? GL_INCR_WRAP : GL_DECR_WRAP);
+      for (int i = 0; i < scene_->count(); ++i) {
+        const ModelItem& it = scene_->at(i);
+        if (!it.visible || !it.holeMesh) continue;
+        const auto hole = baseGpu_.find(it.holeMesh.get());
+        if (hole == baseGpu_.end()) continue;
+        setModel(drawMatrix(it));
+        draw(hole->second.gpu, GL_TRIANGLES, QVector4D(1, 1, 1, 1), true);
+      }
+    }
+    glDisable(GL_CULL_FACE);
+    glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+    glDepthMask(GL_TRUE);
+    glEnable(GL_DEPTH_TEST);
+    glStencilFunc(GL_NOTEQUAL, 0, 0xFF);
+    glStencilOp(GL_KEEP, GL_KEEP, GL_KEEP);
+    prog_.setUniformValue("clipZ", 1e9f);
+    plane.setToIdentity();
+    plane.translate(0.f, 0.f, clipZ_ - 0.001f);
+    setModel(plane);
+    draw(cap_, GL_TRIANGLES, QVector4D(0.16f, 0.16f, 0.17f, 1.f), true);
     glDisable(GL_STENCIL_TEST);
     setModel(QMatrix4x4());
   }
@@ -920,6 +988,33 @@ void Viewport::setSupportEdit(bool on) {
   update();
 }
 
+void Viewport::setHoleEdit(bool on) {
+  if (on == holeEdit_) return;
+  holeEdit_ = on;
+  setCursor(Qt::ArrowCursor);
+}
+
+bool Viewport::pickHole(const QPoint& p, int& model, int& index) const {
+  const QMatrix4x4 vp = projMatrix() * viewMatrix();
+  double best = 14;  // pixels
+  model = index = -1;
+  for (int i = 0; i < scene_->count(); ++i) {
+    const ModelItem& it = scene_->at(i);
+    if (!it.visible) continue;
+    for (int k = 0; k < static_cast<int>(it.holes.size()); ++k) {
+      const rs::Vec3 c = scene_->holeCenterWorld(i, k);
+      const QPointF q = project(vp, V3(static_cast<float>(c.x), static_cast<float>(c.y), static_cast<float>(c.z)));
+      const double d = std::hypot(q.x() - p.x(), q.y() - p.y());
+      if (d < best) {
+        best = d;
+        model = i;
+        index = k;
+      }
+    }
+  }
+  return model >= 0;
+}
+
 bool Viewport::pickSupport(const QPoint& p, int& model, int& index) const {
   const QMatrix4x4 vp = projMatrix() * viewMatrix();
   const QVector3D eye = eyePos();
@@ -958,35 +1053,52 @@ bool Viewport::pickSupport(const QPoint& p, int& model, int& index) const {
 
 int Viewport::pickHit(const QPoint& p, QVector3D* hit, QVector3D* normal) const {
   const Ray r = rayAt(p);
+  const rs::Vec3 o{r.origin.x(), r.origin.y(), r.origin.z()}, d{r.dir.x(), r.dir.y(), r.dir.z()};
   int best = -1;
   double bestT = 1e300;
+  rs::Vec3 bestN;
   for (int i = 0; i < scene_->count(); ++i) {
     const ModelItem& it = scene_->at(i);
-    if (!it.visible) continue;
-    for (const rs::Tri& t : it.world.t) {
-      const rs::Vec3 &a = it.world.v[t.a], &b = it.world.v[t.b], &c = it.world.v[t.c];
-      const rs::Vec3 e1 = b - a, e2 = c - a;
-      const rs::Vec3 d{r.dir.x(), r.dir.y(), r.dir.z()};
-      const rs::Vec3 pv = rs::cross(d, e2);
-      const double det = rs::dot(e1, pv);
-      if (std::fabs(det) < 1e-12) continue;
-      const rs::Vec3 tv = rs::Vec3{r.origin.x(), r.origin.y(), r.origin.z()} - a;
-      const double u = rs::dot(tv, pv) / det;
-      if (u < 0 || u > 1) continue;
-      const rs::Vec3 qv = rs::cross(tv, e1);
-      const double v = rs::dot(d, qv) / det;
-      if (v < 0 || u + v > 1) continue;
-      const double tt = rs::dot(e2, qv) / det;
-      if (tt > 0 && tt < bestT) {
-        bestT = tt;
-        best = i;
-        if (normal) {
-          const rs::Vec3 n = rs::cross(e1, e2);
-          *normal = QVector3D(static_cast<float>(n.x), static_cast<float>(n.y), static_cast<float>(n.z)).normalized();
+    if (!it.visible || !rayMeetsBox(o, d, it.box, bestT)) continue;  // this runs on every mouse move
+    double modelT = bestT;
+    rs::Vec3 modelN;
+    std::mutex found;
+    rs::parallelFor(it.world.t.size(), 50000, [&](size_t begin, size_t end) {
+      double localT = bestT;
+      rs::Vec3 localN;
+      for (size_t k = begin; k < end; ++k) {
+        const rs::Tri& t = it.world.t[k];
+        const rs::Vec3 &a = it.world.v[t.a], &b = it.world.v[t.b], &c = it.world.v[t.c];
+        const rs::Vec3 e1 = b - a, e2 = c - a;
+        const rs::Vec3 pv = rs::cross(d, e2);
+        const double det = rs::dot(e1, pv);
+        if (std::fabs(det) < 1e-12) continue;
+        const rs::Vec3 tv = o - a;
+        const double u = rs::dot(tv, pv) / det;
+        if (u < 0 || u > 1) continue;
+        const rs::Vec3 qv = rs::cross(tv, e1);
+        const double v = rs::dot(d, qv) / det;
+        if (v < 0 || u + v > 1) continue;
+        const double tt = rs::dot(e2, qv) / det;
+        if (tt > 0 && tt < localT) {
+          localT = tt;
+          localN = rs::cross(e1, e2);
         }
       }
+      std::lock_guard<std::mutex> lock(found);
+      if (localT < modelT) {
+        modelT = localT;
+        modelN = localN;
+      }
+    });
+    if (modelT < bestT) {
+      bestT = modelT;
+      bestN = modelN;
+      best = i;
     }
   }
+  if (best >= 0 && normal)
+    *normal = QVector3D(static_cast<float>(bestN.x), static_cast<float>(bestN.y), static_cast<float>(bestN.z)).normalized();
   if (best >= 0 && hit) *hit = r.origin + r.dir * static_cast<float>(bestT);
   return best;
 }
@@ -1264,6 +1376,19 @@ void Viewport::mousePressEvent(QMouseEvent* e) {
     return;
   }
   if (e->button() != Qt::LeftButton) return;
+  if (holeEdit_) {
+    int m = -1, k = -1;
+    if (e->modifiers() & Qt::ControlModifier) {
+      if (pickHole(e->pos(), m, k)) emit holeRemoveRequested(m, k);
+      return;
+    }
+    QVector3D hit, n;
+    const int i = pickHit(e->pos(), &hit, &n);
+    if (i >= 0) {
+      emit holeAddRequested(i, hit, n);
+      return;
+    }
+  }
   if (supportEdit_) {
     int m = -1, k = -1;
     if (e->modifiers() & Qt::ControlModifier) {
@@ -1401,6 +1526,10 @@ void Viewport::mouseMoveEvent(QMouseEvent* e) {
     const QVector3D right = QVector3D::crossProduct(-eyeDir_, up_).normalized();
     target_ += -right * (d.x() * k) + up_ * (d.y() * k);
     update();
+  } else if (!e->buttons() && holeEdit_) {
+    int m = -1, k = -1;
+    if (e->modifiers() & Qt::ControlModifier) setCursor(pickHole(e->pos(), m, k) ? Qt::PointingHandCursor : Qt::ArrowCursor);
+    else setCursor(pick(e->pos()) >= 0 ? Qt::CrossCursor : Qt::ArrowCursor);
   } else if (!e->buttons() && supportEdit_) {
     int m = -1, k = -1;
     const bool remove = e->modifiers() & Qt::ControlModifier;

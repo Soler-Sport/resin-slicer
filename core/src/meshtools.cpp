@@ -1,0 +1,854 @@
+#include "rs/meshtools.h"
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstddef>
+#include <cstdint>
+#include <limits>
+#include <numeric>
+#include <unordered_map>
+#include <utility>
+
+#include "rs/parallel.h"
+
+namespace rs {
+
+namespace {
+
+constexpr double kPi = 3.14159265358979323846;
+constexpr uint32_t kNoIndex = std::numeric_limits<uint32_t>::max();
+constexpr size_t kTrianglesAlone = 20000;  // fewer triangles than this are not worth starting threads
+
+uint64_t edgeKey(uint32_t a, uint32_t b) {
+  return (static_cast<uint64_t>(std::min(a, b)) << 32) | std::max(a, b);
+}
+
+Mesh welded(const Mesh& m) {
+  std::vector<Vec3> soup;
+  soup.reserve(m.t.size() * 3);
+  for (const Tri& t : m.t) {
+    soup.push_back(m.v[t.a]);
+    soup.push_back(m.v[t.b]);
+    soup.push_back(m.v[t.c]);
+  }
+  return Mesh::fromSoup(soup);
+}
+
+struct Dsu {
+  std::vector<uint32_t> p;
+  explicit Dsu(size_t n) : p(n) { std::iota(p.begin(), p.end(), 0u); }
+  uint32_t find(uint32_t x) {
+    while (p[x] != x) x = p[x] = p[p[x]];
+    return x;
+  }
+  void unite(uint32_t a, uint32_t b) { p[find(a)] = find(b); }
+};
+
+struct EdgeUse {
+  uint32_t fwd = 0, rev = 0;  // triangles running along it from the lower vertex id, and the other way
+  uint32_t tri[2] = {0, 0};   // the first two of them
+  uint32_t count() const { return fwd + rev; }
+};
+
+// Every edge once, ordered by its vertices.
+using EdgeMap = std::vector<std::pair<uint64_t, EdgeUse>>;
+
+EdgeMap edgesOf(const Mesh& m) {
+  // all three sides of all triangles, sorted: the sides of one edge end up next to each other
+  struct Side {
+    uint64_t key;
+    uint32_t tri, forward;
+  };
+  std::vector<Side> sides(m.t.size() * 3);
+  parallelFor(m.t.size(), kTrianglesAlone, [&](size_t begin, size_t end) {
+    for (size_t i = begin; i < end; ++i) {
+      const Tri& t = m.t[i];
+      const uint32_t vs[3] = {t.a, t.b, t.c};
+      for (size_t k = 0; k < 3; ++k) {
+        const uint32_t a = vs[k], b = vs[(k + 1) % 3];
+        sides[i * 3 + k] = {edgeKey(a, b), static_cast<uint32_t>(i), a < b ? 1u : 0u};
+      }
+    }
+  });
+  parallelSort(sides, [](const Side& a, const Side& b) {
+    return a.key != b.key ? a.key < b.key : a.tri != b.tri ? a.tri < b.tri : a.forward < b.forward;
+  });
+  EdgeMap edges;
+  edges.reserve(m.t.size() * 3 / 2 + 1);
+  for (const Side& s : sides) {
+    if (edges.empty() || edges.back().first != s.key) edges.push_back({s.key, EdgeUse{}});
+    EdgeUse& e = edges.back().second;
+    if (e.count() < 2) e.tri[e.count()] = s.tri;
+    (s.forward ? e.fwd : e.rev)++;
+  }
+  return edges;
+}
+
+// Closed loops of open edges, each listed in the direction its triangles run along it.
+std::vector<std::vector<uint32_t>> boundaryLoops(const EdgeMap& edges) {
+  std::unordered_map<uint32_t, std::vector<uint32_t>> out;  // vertex -> where its open edges lead
+  for (const auto& [key, e] : edges) {
+    if (e.count() != 1) continue;
+    const uint32_t lo = static_cast<uint32_t>(key >> 32), hi = static_cast<uint32_t>(key & 0xFFFFFFFFu);
+    if (e.fwd) out[lo].push_back(hi);
+    else out[hi].push_back(lo);
+  }
+  std::vector<uint32_t> starts;
+  starts.reserve(out.size());
+  for (const auto& kv : out) starts.push_back(kv.first);
+  std::sort(starts.begin(), starts.end());  // the same mesh always gives the same result
+
+  std::vector<std::vector<uint32_t>> loops;
+  std::unordered_map<uint32_t, size_t> onPath;
+  for (uint32_t s : starts) {
+    while (!out[s].empty()) {
+      std::vector<uint32_t> path{s};
+      onPath.clear();
+      onPath[s] = 0;
+      uint32_t cur = s;
+      for (;;) {
+        std::vector<uint32_t>& next = out[cur];
+        if (next.empty()) break;  // the walk has run out of open edges
+        const uint32_t to = next.back();
+        next.pop_back();
+        const auto seen = onPath.find(to);
+        if (seen != onPath.end()) {  // a loop closed: take it off the path, the rest may go on
+          const size_t from = seen->second;
+          std::vector<uint32_t> loop(path.begin() + static_cast<std::ptrdiff_t>(from), path.end());
+          for (size_t i = from + 1; i < path.size(); ++i) onPath.erase(path[i]);
+          path.resize(from + 1);
+          if (loop.size() >= 3) loops.push_back(std::move(loop));
+        } else {
+          onPath[to] = path.size();
+          path.push_back(to);
+        }
+        cur = to;
+      }
+    }
+  }
+  return loops;
+}
+
+// Closes a loop whose triangles run along it, so the new ones run the other way. A flat, simple loop is cut into
+// ears; anything else gets a fan around a new middle vertex.
+void fillLoop(Mesh& m, const std::vector<uint32_t>& loop) {
+  Vec3 normal;
+  for (size_t i = 0; i < loop.size(); ++i) normal = normal + cross(m.v[loop[i]], m.v[loop[(i + 1) % loop.size()]]);
+  const double nl = length(normal);
+  std::vector<uint32_t> poly = loop;
+  if (nl > 1e-12 && poly.size() <= 4000) {
+    normal = normal * (1.0 / nl);
+    const Vec3 ref = std::fabs(normal.x) < 0.8 ? Vec3{1, 0, 0} : Vec3{0, 1, 0};
+    Vec3 u = cross(normal, ref);
+    u = u * (1.0 / length(u));
+    const Vec3 w = cross(normal, u);
+    auto flat = [&](uint32_t id) { return Vec2{dot(m.v[id], u), dot(m.v[id], w)}; };
+    auto cross2 = [](const Vec2& a, const Vec2& b, const Vec2& c) {
+      return (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x);
+    };
+    while (poly.size() > 3) {
+      bool cut = false;
+      const size_t n = poly.size();
+      for (size_t i = 0; i < n; ++i) {
+        const uint32_t ia = poly[(i + n - 1) % n], ib = poly[i], ic = poly[(i + 1) % n];
+        const Vec2 a = flat(ia), b = flat(ib), c = flat(ic);
+        if (cross2(a, b, c) <= 1e-12) continue;
+        bool empty = true;
+        for (size_t j = 0; j < n && empty; ++j) {
+          const uint32_t id = poly[j];
+          if (id == ia || id == ib || id == ic) continue;
+          const Vec2 p = flat(id);
+          if (cross2(a, b, p) >= 0 && cross2(b, c, p) >= 0 && cross2(c, a, p) >= 0) empty = false;
+        }
+        if (!empty) continue;
+        m.t.push_back({ia, ic, ib});
+        poly.erase(poly.begin() + static_cast<std::ptrdiff_t>(i));
+        cut = true;
+        break;
+      }
+      if (!cut) break;
+    }
+  }
+  if (poly.size() == 3) {
+    m.t.push_back({poly[0], poly[2], poly[1]});
+    return;
+  }
+  Vec3 mid;
+  for (uint32_t id : poly) mid = mid + m.v[id];
+  mid = mid * (1.0 / static_cast<double>(poly.size()));
+  const uint32_t c = static_cast<uint32_t>(m.v.size());
+  m.v.push_back(mid);
+  for (size_t i = 0; i < poly.size(); ++i) m.t.push_back({poly[(i + 1) % poly.size()], poly[i], c});
+}
+
+// Where the vertical line through (x, y) crosses a triangle. Two triangles sharing an edge never both claim, or
+// both miss, a line through that edge: the edge is always evaluated in the same vertex order and a tie goes to one
+// side of it. sign is +1 when the line enters the solid going up, -1 when it leaves.
+bool columnHit(const Vec3& a, const Vec3& b, const Vec3& c, double x, double y, double& z, int& sign) {
+  auto side = [&](const Vec3& p, const Vec3& q) {
+    const bool swapped = q.x < p.x || (q.x == p.x && q.y < p.y);
+    const Vec3& s = swapped ? q : p;
+    const Vec3& e = swapped ? p : q;
+    const bool left = (e.x - s.x) * (y - s.y) - (e.y - s.y) * (x - s.x) >= 0;
+    return swapped ? !left : left;
+  };
+  const bool s1 = side(a, b), s2 = side(b, c), s3 = side(c, a);
+  if (s1 != s2 || s2 != s3) return false;
+  const double det = (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x);
+  if (det == 0) return false;  // standing on edge in this view
+  const double u = ((x - a.x) * (c.y - a.y) - (y - a.y) * (c.x - a.x)) / det;
+  const double w = ((b.x - a.x) * (y - a.y) - (b.y - a.y) * (x - a.x)) / det;
+  z = a.z + u * (b.z - a.z) + w * (c.z - a.z);
+  sign = det > 0 ? -1 : 1;
+  return true;
+}
+
+// Closest point on a triangle (Ericson, Real-Time Collision Detection): the squared distance to it.
+double pointTriangle2(const Vec3& p, const Vec3& a, const Vec3& b, const Vec3& c) {
+  const Vec3 ab = b - a, ac = c - a, ap = p - a;
+  const double d1 = dot(ab, ap), d2 = dot(ac, ap);
+  auto len2 = [](const Vec3& v) { return dot(v, v); };
+  if (d1 <= 0 && d2 <= 0) return len2(ap);
+  const Vec3 bp = p - b;
+  const double d3 = dot(ab, bp), d4 = dot(ac, bp);
+  if (d3 >= 0 && d4 <= d3) return len2(bp);
+  const double vc = d1 * d4 - d3 * d2;
+  if (vc <= 0 && d1 >= 0 && d3 <= 0) return len2(ap - ab * (d1 / (d1 - d3)));
+  const Vec3 cp = p - c;
+  const double d5 = dot(ab, cp), d6 = dot(ac, cp);
+  if (d6 >= 0 && d5 <= d6) return len2(cp);
+  const double vb = d5 * d2 - d1 * d6;
+  if (vb <= 0 && d2 >= 0 && d6 <= 0) return len2(ap - ac * (d2 / (d2 - d6)));
+  const double va = d3 * d6 - d5 * d4;
+  if (va <= 0 && (d4 - d3) >= 0 && (d5 - d6) >= 0) return len2(bp - (c - b) * ((d4 - d3) / ((d4 - d3) + (d5 - d6))));
+  const double den = 1.0 / (va + vb + vc);
+  return len2(ap - ab * (vb * den) - ac * (vc * den));
+}
+
+// The connected parts of a mesh: the part (a triangle number) of every triangle.
+struct Parts {
+  Dsu dsu;
+  std::unordered_map<uint32_t, double> volume;
+  std::unordered_map<uint32_t, std::vector<uint32_t>> vertices;  // up to 32 of each part, spread over it
+  explicit Parts(const Mesh& m) : dsu(m.t.size()) {
+    for (const auto& kv : edgesOf(m))
+      if (kv.second.count() >= 2) dsu.unite(kv.second.tri[0], kv.second.tri[1]);
+    std::unordered_map<uint32_t, uint32_t> sizes;
+    for (uint32_t i = 0; i < m.t.size(); ++i) {
+      const Tri& t = m.t[i];
+      const uint32_t root = dsu.find(i);
+      volume[root] += dot(m.v[t.a], cross(m.v[t.b], m.v[t.c])) / 6.0;
+      ++sizes[root];
+    }
+    std::unordered_map<uint32_t, uint32_t> seen;
+    for (uint32_t i = 0; i < m.t.size(); ++i) {
+      const uint32_t root = dsu.find(i);
+      const uint32_t step = std::max(1u, sizes[root] / 32u);
+      if (seen[root]++ % step == 0) vertices[root].push_back(m.t[i].a);
+    }
+  }
+};
+
+constexpr int kMostPartsToTest = 256;  // telling what lies inside what walks all triangles for each part
+
+// The winding number of the other parts around a point of a part: not zero means the point is inside one of them.
+int windingOfOthers(const Mesh& m, Parts& parts, uint32_t root, const Vec3& p) {
+  int wind = 0;
+  for (uint32_t i = 0; i < m.t.size(); ++i) {
+    if (parts.dsu.find(i) == root) continue;
+    const Tri& t = m.t[i];
+    double z;
+    int sign;
+    if (columnHit(m.v[t.a], m.v[t.b], m.v[t.c], p.x, p.y, z, sign) && z > p.z) wind -= sign;
+  }
+  return wind;
+}
+
+// Faces outwards and has all its tested points inside other parts.
+bool isExcess(const Mesh& m, Parts& parts, uint32_t root) {
+  if (parts.volume[root] <= 0) return false;
+  for (uint32_t v : parts.vertices[root])
+    if (windingOfOthers(m, parts, root, m.v[v]) == 0) return false;
+  return true;
+}
+
+// A triangle with its vertices in rising order, and its place in the mesh.
+struct SortedTri {
+  std::array<uint32_t, 3> ids;
+  uint32_t index;
+  bool operator<(const SortedTri& o) const { return ids != o.ids ? ids < o.ids : index < o.index; }
+};
+
+std::vector<SortedTri> sortedTriangles(const Mesh& m) {
+  std::vector<SortedTri> all(m.t.size());
+  parallelFor(m.t.size(), kTrianglesAlone, [&](size_t begin, size_t end) {
+    for (size_t i = begin; i < end; ++i) {
+      const Tri& t = m.t[i];
+      all[i].ids = {t.a, t.b, t.c};
+      std::sort(all[i].ids.begin(), all[i].ids.end());
+      all[i].index = static_cast<uint32_t>(i);
+    }
+  });
+  parallelSort(all, [](const SortedTri& a, const SortedTri& b) { return a < b; });
+  return all;
+}
+
+}  // namespace
+
+MeshCheck checkMesh(const Mesh& input) {
+  const Mesh m = welded(input);
+  MeshCheck c;
+  c.triangles = static_cast<int>(m.t.size());
+  const std::vector<SortedTri> sorted = sortedTriangles(m);
+  for (size_t i = 1; i < sorted.size(); ++i) c.duplicates += sorted[i].ids == sorted[i - 1].ids ? 1 : 0;
+  const EdgeMap edges = edgesOf(m);
+  Dsu parts(m.t.size());
+  for (const auto& kv : edges) {
+    const EdgeUse& e = kv.second;
+    if (e.count() == 1) ++c.openEdges;
+    else if (e.count() > 2) ++c.badEdges;
+    else if (e.fwd != 1) ++c.flippedEdges;
+    if (e.count() >= 2) parts.unite(e.tri[0], e.tri[1]);
+  }
+  c.holes = static_cast<int>(boundaryLoops(edges).size());
+  for (uint32_t i = 0; i < m.t.size(); ++i) c.shells += parts.find(i) == i ? 1 : 0;
+  if (c.shells > 1 && c.shells <= kMostPartsToTest) {
+    Parts info(m);
+    std::vector<uint32_t> roots;
+    for (const auto& kv : info.volume) roots.push_back(kv.first);
+    for (uint32_t root : roots) c.excessShells += isExcess(m, info, root) ? 1 : 0;
+  }
+  return c;
+}
+
+Mesh repairMesh(const Mesh& input, RepairReport* report, const RepairOptions& o) {
+  RepairReport rep;
+  rep.before = checkMesh(input);
+  Mesh m = welded(input);
+
+  // repeated triangles: one is enough, and a pair facing each other is a skin without any thickness
+  {
+    const std::vector<SortedTri> sorted = sortedTriangles(m);
+    std::vector<char> keep(m.t.size(), 0);
+    for (size_t g = 0; g < sorted.size();) {
+      int even = 0, odd = 0;  // the two ways round
+      uint32_t firstEven = 0, firstOdd = 0;
+      size_t e = g;
+      for (; e < sorted.size() && sorted[e].ids == sorted[g].ids; ++e) {
+        const Tri& t = m.t[sorted[e].index];
+        const std::array<uint32_t, 3>& k = sorted[e].ids;
+        // the vertex after the lowest id tells which way round it runs
+        const uint32_t second = t.a == k[0] ? t.b : t.b == k[0] ? t.c : t.a;
+        if (second == k[1]) {
+          if (even++ == 0) firstEven = sorted[e].index;
+        } else if (odd++ == 0) {
+          firstOdd = sorted[e].index;
+        }
+      }
+      if (even > odd) keep[firstEven] = 1;
+      else if (odd > even) keep[firstOdd] = 1;
+      g = e;
+    }
+    std::vector<Tri> kept;
+    kept.reserve(m.t.size());
+    for (uint32_t i = 0; i < m.t.size(); ++i)
+      if (keep[i]) kept.push_back(m.t[i]);
+    rep.duplicatesRemoved = static_cast<int>(m.t.size() - kept.size());
+    m.t = std::move(kept);
+  }
+
+  const bool orient = o.orient || o.closeHoles;
+
+  // every part faces one way: a neighbour must run along the shared edge in the other direction
+  if (orient) {
+    const EdgeMap edges = edgesOf(m);
+    std::vector<std::array<uint32_t, 3>> next(m.t.size(), {kNoIndex, kNoIndex, kNoIndex});
+    auto link = [&next](uint32_t from, uint32_t to) {
+      for (uint32_t& n : next[from])
+        if (n == kNoIndex) {
+          n = to;
+          return;
+        }
+    };
+    for (const auto& kv : edges)
+      if (kv.second.count() == 2) {
+        link(kv.second.tri[0], kv.second.tri[1]);
+        link(kv.second.tri[1], kv.second.tri[0]);
+      }
+    auto runsAlong = [](const Tri& t, uint32_t a, uint32_t b) {
+      return (t.a == a && t.b == b) || (t.b == a && t.c == b) || (t.c == a && t.a == b);
+    };
+    auto sharedEdge = [](const Tri& p, const Tri& q, uint32_t& a, uint32_t& b) {
+      const uint32_t vs[3] = {p.a, p.b, p.c};
+      for (int k = 0; k < 3; ++k) {
+        const uint32_t x = vs[k], y = vs[(k + 1) % 3];
+        if ((q.a == x || q.b == x || q.c == x) && (q.a == y || q.b == y || q.c == y)) {
+          a = x;
+          b = y;
+          return true;
+        }
+      }
+      return false;
+    };
+    std::vector<char> visited(m.t.size(), 0);
+    std::vector<uint32_t> stack;
+    for (uint32_t s = 0; s < m.t.size(); ++s) {
+      if (visited[s]) continue;
+      visited[s] = 1;
+      stack.assign(1, s);
+      int flipped = 0, partSize = 0;
+      while (!stack.empty()) {
+        const uint32_t cur = stack.back();
+        stack.pop_back();
+        ++partSize;
+        for (uint32_t other : next[cur]) {
+          if (other == kNoIndex || visited[other]) continue;
+          visited[other] = 1;
+          uint32_t a = 0, b = 0;
+          if (sharedEdge(m.t[cur], m.t[other], a, b) && runsAlong(m.t[other], a, b)) {
+            std::swap(m.t[other].b, m.t[other].c);
+            ++flipped;
+          }
+          stack.push_back(other);
+        }
+      }
+      // when most of a part had to turn, the seed was the odd one out
+      rep.facesFlipped += std::min(flipped, partSize - flipped);
+    }
+  }
+
+  // close the holes
+  if (o.closeHoles)
+    for (const std::vector<uint32_t>& loop : boundaryLoops(edgesOf(m))) {
+      fillLoop(m, loop);
+      ++rep.holesFilled;
+    }
+
+  // a part inside out as a whole is turned, unless it lies inside another part: that is a cavity
+  if (orient) {
+    Parts parts(m);
+    int asked = 0;
+    for (const auto& [root, vol] : parts.volume) {
+      if (vol >= 0 || ++asked > kMostPartsToTest) continue;
+      const Tri& seed = m.t[root];
+      if (windingOfOthers(m, parts, root, (m.v[seed.a] + m.v[seed.b] + m.v[seed.c]) * (1.0 / 3.0)) != 0) continue;
+      for (uint32_t i = 0; i < m.t.size(); ++i)
+        if (parts.dsu.find(i) == root) std::swap(m.t[i].b, m.t[i].c);
+      ++rep.shellsTurned;
+    }
+  }
+
+  // what lies wholly inside another part goes, and with it the vertices only it used
+  if (o.removeExcess) {
+    Parts parts(m);
+    if (parts.volume.size() > 1 && parts.volume.size() <= static_cast<size_t>(kMostPartsToTest)) {
+      std::vector<uint32_t> roots;
+      for (const auto& kv : parts.volume) roots.push_back(kv.first);
+      std::unordered_map<uint32_t, bool> drop;
+      for (uint32_t root : roots) {
+        drop[root] = isExcess(m, parts, root);
+        rep.shellsRemoved += drop[root] ? 1 : 0;
+      }
+      if (rep.shellsRemoved > 0) {
+        Mesh kept;
+        std::vector<uint32_t> remap(m.v.size(), kNoIndex);
+        for (uint32_t i = 0; i < m.t.size(); ++i) {
+          if (drop[parts.dsu.find(i)]) continue;
+          Tri r = m.t[i];
+          for (uint32_t* idx : {&r.a, &r.b, &r.c}) {
+            if (remap[*idx] == kNoIndex) {
+              remap[*idx] = static_cast<uint32_t>(kept.v.size());
+              kept.v.push_back(m.v[*idx]);
+            }
+            *idx = remap[*idx];
+          }
+          kept.t.push_back(r);
+        }
+        m = std::move(kept);
+      }
+    }
+  }
+
+  rep.after = checkMesh(m);
+  if (report) *report = rep;
+  return m;
+}
+
+Mesh hollowShell(const Mesh& solid, const HollowOptions& o, HollowReport* report, HollowControl* ctl) {
+  if (solid.empty() || o.wall <= 0) return {};
+  auto cancelled = [ctl] { return ctl && ctl->cancel; };
+  auto progress = [ctl](int pct) {
+    if (ctl) ctl->percent = pct;
+  };
+
+  // the grid: two free cells around the model; the small shift keeps its points off flat, axis-parallel faces
+  const Box box = solid.bounds();
+  const Vec3 sz = box.size();
+  double h = o.voxel > 0 ? o.voxel : o.wall / 3.0;
+  const double cells = (sz.x / h + 5) * (sz.y / h + 5) * (sz.z / h + 5);
+  if (cells > static_cast<double>(o.maxCells)) h *= std::cbrt(cells / static_cast<double>(o.maxCells)) * 1.02;
+  const int nx = static_cast<int>(std::ceil(sz.x / h)) + 5, ny = static_cast<int>(std::ceil(sz.y / h)) + 5,
+            nz = static_cast<int>(std::ceil(sz.z / h)) + 5;
+  const Vec3 org{box.mn.x - 2 * h + 0.137 * h, box.mn.y - 2 * h + 0.211 * h, box.mn.z - 2 * h + 0.173 * h};
+  const size_t row = static_cast<size_t>(nx), plane = row * static_cast<size_t>(ny);
+  const size_t total = plane * static_cast<size_t>(nz);
+  auto at = [row, plane](int i, int j, int k) {
+    return static_cast<size_t>(i) + row * static_cast<size_t>(j) + plane * static_cast<size_t>(k);
+  };
+  auto point = [&](int i, int j, int k) { return Vec3{org.x + i * h, org.y + j * h, org.z + k * h}; };
+
+  // Every worker owns a band of rows of the grid and writes only there, so they never need to wait for each other.
+  const int workers = total < 200000 ? 1 : std::clamp(maxThreads(), 1, std::max(1, ny / 2));
+  auto firstRow = [ny, workers](int w) { return static_cast<int>(static_cast<long long>(ny) * w / workers); };
+  std::vector<int> ownerOfRow(static_cast<size_t>(ny));
+  for (int w = 0; w < workers; ++w)
+    for (int j = firstRow(w); j < firstRow(w + 1); ++j) ownerOfRow[static_cast<size_t>(j)] = w;
+  auto ownerOf = [&](size_t id) { return ownerOfRow[(id % plane) / row]; };
+
+  // inside: walk up every grid column, counting the surfaces crossed
+  std::vector<int16_t> inside(total, 0);
+  runWorkers(workers, [&](int w) {
+    const int ja = firstRow(w), jb = firstRow(w + 1);
+    for (size_t ti = 0; ti < solid.t.size(); ++ti) {
+      if ((ti & 0xFFF) == 0) {
+        if (cancelled()) return;
+        if (w == 0) progress(static_cast<int>(20.0 * static_cast<double>(ti) / static_cast<double>(solid.t.size())));
+      }
+      const Tri& t = solid.t[ti];
+      const Vec3 &a = solid.v[t.a], &b = solid.v[t.b], &c = solid.v[t.c];
+      const int j0 = std::max(ja, static_cast<int>(std::floor((std::min({a.y, b.y, c.y}) - org.y) / h)));
+      const int j1 = std::min(jb - 1, static_cast<int>(std::ceil((std::max({a.y, b.y, c.y}) - org.y) / h)));
+      if (j0 > j1) continue;
+      const int i0 = std::max(0, static_cast<int>(std::floor((std::min({a.x, b.x, c.x}) - org.x) / h)));
+      const int i1 = std::min(nx - 1, static_cast<int>(std::ceil((std::max({a.x, b.x, c.x}) - org.x) / h)));
+      for (int j = j0; j <= j1; ++j)
+        for (int i = i0; i <= i1; ++i) {
+          double z;
+          int sign;
+          const Vec3 p = point(i, j, 0);
+          if (!columnHit(a, b, c, p.x, p.y, z, sign)) continue;
+          const int k = std::max(0, static_cast<int>(std::ceil((z - org.z) / h)));
+          if (k < nz) inside[at(i, j, k)] = static_cast<int16_t>(inside[at(i, j, k)] + sign);
+        }
+    }
+    for (int j = ja; j < jb; ++j)
+      for (int i = 0; i < nx; ++i) {
+        int sum = 0;
+        for (int k = 0; k < nz; ++k) {
+          sum += inside[at(i, j, k)];
+          inside[at(i, j, k)] = sum != 0 ? 1 : 0;
+        }
+      }
+  });
+  if (cancelled()) return {};
+
+  // the exact distance to the surface, up to just past the wall: the grid points next to the surface get it from
+  // the triangles there, then every point passes its nearest triangle on to its neighbours
+  const float kFar = std::numeric_limits<float>::max();
+  std::vector<float> dist(total, kFar);
+  std::vector<uint32_t> nearest(total, kNoIndex);
+  std::vector<std::vector<uint32_t>> fronts(static_cast<size_t>(workers)), nextFronts(static_cast<size_t>(workers));
+  const double limit = o.wall + 1.5 * h;
+  auto distTo = [&](size_t id, uint32_t ti) {
+    const int k = static_cast<int>(id / plane);
+    const size_t rest = id - static_cast<size_t>(k) * plane;
+    const Vec3 p = point(static_cast<int>(rest % row), static_cast<int>(rest / row), k);
+    const Tri& t = solid.t[ti];
+    return std::sqrt(pointTriangle2(p, solid.v[t.a], solid.v[t.b], solid.v[t.c]));
+  };
+  const int dims[3] = {nx, ny, nz};
+  const double origin[3] = {org.x, org.y, org.z};
+  runWorkers(workers, [&](int worker) {
+    const int ja = firstRow(worker), jb = firstRow(worker + 1);
+    std::vector<uint32_t>& front = fronts[static_cast<size_t>(worker)];
+    for (uint32_t ti = 0; ti < solid.t.size(); ++ti) {
+      if ((ti & 0xFFF) == 0) {
+        if (cancelled()) return;
+        if (worker == 0) progress(20 + static_cast<int>(30.0 * ti / static_cast<double>(solid.t.size())));
+      }
+      const Tri& t = solid.t[ti];
+      const Vec3 &a = solid.v[t.a], &b = solid.v[t.b], &c = solid.v[t.c];
+      const double pa[3] = {a.x, a.y, a.z}, pb[3] = {b.x, b.y, b.z}, pc[3] = {c.x, c.y, c.z};
+      auto lowCell = [&](int ax) {
+        return std::max(0, static_cast<int>(std::floor((std::min({pa[ax], pb[ax], pc[ax]}) - origin[ax]) / h)) - 2);
+      };
+      auto highCell = [&](int ax) {
+        return std::min(dims[ax] - 1, static_cast<int>(std::ceil((std::max({pa[ax], pb[ax], pc[ax]}) - origin[ax]) / h)) + 2);
+      };
+      if (highCell(1) < ja || lowCell(1) >= jb) continue;  // none of its grid points are in this band
+      const Vec3 n = cross(b - a, c - a);
+      if (length(n) <= 0) continue;
+      // walk the two axes the triangle spreads over most; along the third it stays within a few cells of its plane
+      const double anx = std::fabs(n.x), any = std::fabs(n.y), anz = std::fabs(n.z);
+      const int axis = anx >= any && anx >= anz ? 0 : any >= anz ? 1 : 2;
+      const int ua = axis == 0 ? 1 : 0, va = axis == 2 ? 1 : 2;
+      const double nv[3] = {n.x, n.y, n.z};
+      const int u0 = lowCell(ua), u1 = highCell(ua), v0 = lowCell(va), v1 = highCell(va), w0 = lowCell(axis), w1 = highCell(axis);
+      for (int v = v0; v <= v1; ++v)
+        for (int u = u0; u <= u1; ++u) {
+          const double pu = origin[ua] + u * h, pv = origin[va] + v * h;
+          const double wc = pa[axis] - (nv[ua] * (pu - pa[ua]) + nv[va] * (pv - pa[va])) / nv[axis];
+          const int cw = static_cast<int>(std::lround((wc - origin[axis]) / h));
+          for (int w = std::max(w0, cw - 3); w <= std::min(w1, cw + 3); ++w) {
+            int ijk[3];
+            ijk[ua] = u;
+            ijk[va] = v;
+            ijk[axis] = w;
+            if (ijk[1] < ja || ijk[1] >= jb) continue;
+            const size_t id = at(ijk[0], ijk[1], ijk[2]);
+            if (!inside[id]) continue;
+            const double d = distTo(id, ti);
+            const float stored = static_cast<float>(d);
+            if (d > 2.0 * h || stored >= dist[id]) continue;
+            if (nearest[id] == kNoIndex) front.push_back(static_cast<uint32_t>(id));
+            dist[id] = stored;
+            nearest[id] = ti;
+          }
+        }
+    }
+  });
+  if (cancelled()) return {};
+  // One step of the walk per round. A neighbour in another worker's band is handed over as an offer, which its owner
+  // takes when all have finished the step.
+  struct Offer {
+    uint32_t to, tri;
+  };
+  std::vector<std::vector<std::vector<Offer>>> outbox(static_cast<size_t>(workers),
+                                                      std::vector<std::vector<Offer>>(static_cast<size_t>(workers)));
+  const std::ptrdiff_t steps[6] = {1, -1, static_cast<std::ptrdiff_t>(row), -static_cast<std::ptrdiff_t>(row),
+                                   static_cast<std::ptrdiff_t>(plane), -static_cast<std::ptrdiff_t>(plane)};
+  auto take = [&](int worker, size_t to, uint32_t ti) {
+    if (nearest[to] == ti) return;
+    const double d = distTo(to, ti);
+    // compared as stored: otherwise two triangles at the same distance could take a point from each other for ever
+    const float stored = static_cast<float>(d);
+    if (stored >= dist[to] || d > limit) return;
+    dist[to] = stored;
+    nearest[to] = ti;
+    nextFronts[static_cast<size_t>(worker)].push_back(static_cast<uint32_t>(to));
+  };
+  auto anyFront = [&fronts] {
+    return std::any_of(fronts.begin(), fronts.end(), [](const std::vector<uint32_t>& f) { return !f.empty(); });
+  };
+  int rounds = 0;
+  while (anyFront()) {
+    if (cancelled()) return {};
+    progress(std::min(70, 50 + ++rounds));
+    runWorkers(workers, [&](int w) {
+      nextFronts[static_cast<size_t>(w)].clear();
+      for (uint32_t id : fronts[static_cast<size_t>(w)]) {
+        const uint32_t ti = nearest[id];
+        for (std::ptrdiff_t st : steps) {
+          const size_t to = static_cast<size_t>(static_cast<std::ptrdiff_t>(id) + st);
+          if (to >= total || !inside[to]) continue;  // the free cells around stop every walk
+          const int owner = ownerOf(to);
+          if (owner == w) take(w, to, ti);
+          else outbox[static_cast<size_t>(w)][static_cast<size_t>(owner)].push_back({static_cast<uint32_t>(to), ti});
+        }
+      }
+    });
+    if (workers > 1)
+      runWorkers(workers, [&](int w) {
+        for (int from = 0; from < workers; ++from) {
+          std::vector<Offer>& box = outbox[static_cast<size_t>(from)][static_cast<size_t>(w)];
+          for (const Offer& offer : box) take(w, offer.to, offer.tri);
+          box.clear();
+        }
+      });
+    fronts.swap(nextFronts);
+  }
+  std::vector<uint32_t>().swap(nearest);
+
+  // the wall ends where the distance equals its thickness: positive inside the cavity. Never exactly zero, so
+  // that every crossing lies strictly inside its edge.
+  auto phi = [&](size_t id) -> float {
+    if (!inside[id]) return static_cast<float>(-o.wall);
+    const float f = dist[id] == kFar ? static_cast<float>(limit - o.wall) : static_cast<float>(dist[id] - o.wall);
+    const float eps = static_cast<float>(1e-4 * h);
+    return std::fabs(f) < eps ? eps : f;
+  };
+
+  // marching tetrahedra: six per cell, around its main diagonal. Neighbouring cells split their common face the
+  // same way, so the surface closes without any table of cases. A vertex is named by the grid edge it lies on: each
+  // grid layer is worked out on its own, and the names join them afterwards.
+  static const int kTets[6][4] = {{0, 1, 3, 7}, {0, 3, 2, 7}, {0, 2, 6, 7}, {0, 6, 4, 7}, {0, 4, 5, 7}, {0, 5, 1, 7}};
+  struct NamedVertex {
+    uint64_t name;
+    Vec3 p;
+  };
+  struct NamedTri {
+    uint64_t a, b, c;
+  };
+  struct LayerSurface {
+    std::vector<NamedVertex> vertices;
+    std::vector<NamedTri> tris;
+  };
+  std::vector<LayerSurface> surface(static_cast<size_t>(std::max(0, nz - 1)));
+  std::atomic<int> layersDone{0};
+  parallelFor(surface.size(), workers > 1 ? 4 : surface.size() + 1, [&](size_t layerBegin, size_t layerEnd) {
+    for (size_t layer = layerBegin; layer < layerEnd; ++layer) {
+      if (cancelled()) return;
+      const int k = static_cast<int>(layer);
+      LayerSurface& out = surface[layer];
+      for (int j = 0; j + 1 < ny; ++j)
+        for (int i = 0; i + 1 < nx; ++i) {
+          size_t ids[8];
+          float f[8];
+          int pos = 0;
+          for (int c = 0; c < 8; ++c) {
+            ids[c] = at(i + (c & 1), j + ((c >> 1) & 1), k + ((c >> 2) & 1));
+            f[c] = phi(ids[c]);
+            pos += f[c] > 0 ? 1 : 0;
+          }
+          if (pos == 0 || pos == 8) continue;
+          Vec3 pts[8];
+          for (int c = 0; c < 8; ++c) pts[c] = point(i + (c & 1), j + ((c >> 1) & 1), k + ((c >> 2) & 1));
+          auto vertex = [&](int a, int b) {
+            // always from the lower corner, so that the cell on the other side computes the same numbers
+            const int from = ids[a] < ids[b] ? a : b, to = from == a ? b : a;
+            const uint64_t name = static_cast<uint64_t>(ids[from]) * static_cast<uint64_t>(total) + ids[to];
+            const double s = f[from] / static_cast<double>(f[from] - f[to]);
+            out.vertices.push_back({name, pts[from] + (pts[to] - pts[from]) * s});
+            return name;
+          };
+          for (const auto& tet : kTets) {
+            int in[4], outside[4], ni = 0, no = 0;
+            for (int c : tet) {
+              if (f[c] > 0) in[ni++] = c;
+              else outside[no++] = c;
+            }
+            if (ni == 0 || no == 0) continue;
+            // the side the surface must face: towards the cavity. The direction comes from the midpoints of the
+            // edges, which never collapse the way the crossings can.
+            Vec3 ci, co;
+            for (int q = 0; q < ni; ++q) ci = ci + pts[in[q]];
+            for (int q = 0; q < no; ++q) co = co + pts[outside[q]];
+            const Vec3 towards = ci * (1.0 / ni) - co * (1.0 / no);
+            using Ends = std::pair<int, int>;
+            auto mid = [&](const Ends& e) { return (pts[e.first] + pts[e.second]) * 0.5; };
+            auto emit = [&](Ends e0, Ends e1, Ends e2) {
+              if (dot(cross(mid(e1) - mid(e0), mid(e2) - mid(e0)), towards) < 0) std::swap(e1, e2);
+              const uint64_t v0 = vertex(e0.first, e0.second), v1 = vertex(e1.first, e1.second), v2 = vertex(e2.first, e2.second);
+              out.tris.push_back({v0, v1, v2});
+            };
+            if (ni == 1) {
+              emit({in[0], outside[0]}, {in[0], outside[1]}, {in[0], outside[2]});
+            } else if (ni == 3) {
+              emit({outside[0], in[0]}, {outside[0], in[1]}, {outside[0], in[2]});
+            } else {
+              emit({in[0], outside[0]}, {in[0], outside[1]}, {in[1], outside[1]});
+              emit({in[0], outside[0]}, {in[1], outside[1]}, {in[1], outside[0]});
+            }
+          }
+        }
+      progress(70 + 25 * ++layersDone / std::max(1, nz - 1));
+    }
+  });
+  if (cancelled()) return {};
+  std::vector<int16_t>().swap(inside);
+  std::vector<float>().swap(dist);
+
+  // one vertex per name, in the order of the names: the mesh does not depend on the number of threads
+  Mesh shell;
+  {
+    size_t namedCount = 0, triCount = 0;
+    for (const LayerSurface& s : surface) {
+      namedCount += s.vertices.size();
+      triCount += s.tris.size();
+    }
+    std::vector<NamedVertex> named;
+    named.reserve(namedCount);
+    std::vector<NamedTri> tris;
+    tris.reserve(triCount);
+    for (LayerSurface& s : surface) {
+      named.insert(named.end(), s.vertices.begin(), s.vertices.end());
+      tris.insert(tris.end(), s.tris.begin(), s.tris.end());
+      s = LayerSurface{};
+    }
+    parallelSort(named, [](const NamedVertex& a, const NamedVertex& b) { return a.name < b.name; });
+    named.erase(std::unique(named.begin(), named.end(), [](const NamedVertex& a, const NamedVertex& b) { return a.name == b.name; }),
+                named.end());
+    shell.v.resize(named.size());
+    for (size_t i = 0; i < named.size(); ++i) shell.v[i] = named[i].p;
+    shell.t.resize(tris.size());
+    auto indexOf = [&named](uint64_t name) {
+      return static_cast<uint32_t>(std::lower_bound(named.begin(), named.end(), name, [](const NamedVertex& v, uint64_t n) { return v.name < n; }) -
+                                   named.begin());
+    };
+    parallelFor(tris.size(), kTrianglesAlone, [&](size_t begin, size_t end) {
+      for (size_t i = begin; i < end; ++i) shell.t[i] = {indexOf(tris[i].a), indexOf(tris[i].b), indexOf(tris[i].c)};
+    });
+  }
+  progress(96);
+
+  // tiny pockets are not worth a cavity: they could not be drained, and they only cost triangles
+  HollowReport rep;
+  rep.voxel = h;
+  Mesh packed;
+  if (!shell.t.empty()) {
+    Dsu parts(shell.v.size());
+    for (const Tri& t : shell.t) {
+      parts.unite(t.a, t.b);
+      parts.unite(t.b, t.c);
+    }
+    std::unordered_map<uint32_t, double> volume;
+    for (const Tri& t : shell.t) volume[parts.find(t.a)] += dot(shell.v[t.a], cross(shell.v[t.b], shell.v[t.c])) / 6.0;
+    const double smallest = 8 * h * h * h;
+    for (const auto& kv : volume)
+      if (std::fabs(kv.second) >= smallest) {
+        ++rep.cavities;
+        rep.cavityVolume += std::fabs(kv.second);
+      }
+    std::vector<uint32_t> remap(shell.v.size(), kNoIndex);
+    packed.t.reserve(shell.t.size());
+    for (const Tri& t : shell.t) {
+      if (std::fabs(volume[parts.find(t.a)]) < smallest) continue;
+      Tri r = t;
+      for (uint32_t* idx : {&r.a, &r.b, &r.c}) {
+        if (remap[*idx] == kNoIndex) {
+          remap[*idx] = static_cast<uint32_t>(packed.v.size());
+          packed.v.push_back(shell.v[*idx]);
+        }
+        *idx = remap[*idx];
+      }
+      packed.t.push_back(r);
+    }
+  }
+  if (report) *report = rep;
+  progress(100);
+  return packed;
+}
+
+Mesh holeCutter(const DrainHole& hole) {
+  constexpr uint32_t kSides = 32;
+  const double al = length(hole.axis);
+  const Vec3 axis = al > 0 ? hole.axis * (1.0 / al) : Vec3{0, 0, 1};
+  const Vec3 ref = std::fabs(axis.x) < 0.8 ? Vec3{1, 0, 0} : Vec3{0, 1, 0};
+  Vec3 u = cross(axis, ref);
+  u = u * (1.0 / length(u));
+  const Vec3 v = cross(axis, u);
+  // the outside end sits past the bulge a curved surface can have under the circle
+  const Vec3 start = hole.center - axis * std::max(0.5, hole.radius);
+  const Vec3 end = hole.center + axis * hole.depth;
+  Mesh m;
+  for (const Vec3& c : {start, end})
+    for (uint32_t i = 0; i < kSides; ++i) {
+      const double a = 2 * kPi * i / kSides;
+      m.v.push_back(c + u * (hole.radius * std::cos(a)) + v * (hole.radius * std::sin(a)));
+    }
+  m.v.push_back(start);
+  m.v.push_back(end);
+  const uint32_t cs = 2 * kSides, ce = cs + 1;
+  for (uint32_t i = 0; i < kSides; ++i) {
+    const uint32_t j = (i + 1) % kSides;
+    // u x v = axis: the rising angle runs counter-clockwise seen from the far end of the axis
+    m.t.push_back({i, j, j + kSides});
+    m.t.push_back({i, j + kSides, i + kSides});
+    m.t.push_back({cs, j, i});
+    m.t.push_back({ce, i + kSides, j + kSides});
+  }
+  return m;
+}
+
+}  // namespace rs

@@ -114,8 +114,8 @@ class SlicePage : public QWidget {
   bool pendingSend_ = false;  // send the slice as soon as the running job has saved it
   bool stale_ = true;         // the scene or the profile changed since the file was written
 
-  rs::Mesh mesh_;
-  std::unique_ptr<rs::MeshSlicer> slicer_;
+  rs::Mesh mesh_, cuts_;
+  std::unique_ptr<rs::MeshSlicer> slicer_, cutSlicer_;
   int layerCount_ = 0;
   bool updating_ = false;
 

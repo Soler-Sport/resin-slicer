@@ -11,8 +11,11 @@
 #include <vector>
 
 #include "rs/mesh.h"
+#include "rs/meshtools.h"
 #include "rs/profile.h"
 #include "rs/supports.h"
+
+class QJsonObject;
 
 // Supports made for a model. They stay valid while its rotation, scale and height stay as they were; moving the
 // model over the plate carries them along.
@@ -34,6 +37,10 @@ struct ModelItem {
   bool visible = true;
   bool selected = false;
   std::shared_ptr<const SupportSet> supports;
+  std::shared_ptr<rs::Mesh> solid; // the mesh before hollowing (`base` then has the cavity too); null when not hollow
+  double wall = 0;                 // the wall it was hollowed with, mm
+  std::vector<rs::DrainHole> holes;     // in the coordinates of `base`
+  std::shared_ptr<rs::Mesh> holeMesh;   // their cylinders, null when there are none
   rs::Mesh world;                  // base with `pl` applied
   rs::Box box;                     // bounds of `world`
 };
@@ -100,6 +107,27 @@ class Scene : public QObject {
   void removeSupport(int i, int k);
   rs::Mesh supportWorld(int i) const;
 
+  // --- the solid itself: repair and hollowing replace the mesh of a model (and of nobody else: copies keep theirs
+  // unless they are changed too). Not undo steps by themselves (call pushUndo first).
+  void setBase(int i, std::shared_ptr<rs::Mesh> base, std::shared_ptr<rs::Mesh> solid = nullptr, double wall = 0);
+
+  // --- drain holes. addHole takes the point and the inward direction in world coordinates of now, and the size in
+  // mm; afterwards a hole is part of its model and turns, moves and scales with it. One undo step each.
+  void addHole(int i, const rs::Vec3& point, const rs::Vec3& inward, double radius, double depth);
+  void removeHole(int i, int k);
+  // Removes the holes of the given models (one undo step); returns how many models had some.
+  int clearHoles(const std::vector<int>& rows);
+  // Where the hole k of model i is now, in world coordinates.
+  rs::Vec3 holeCenterWorld(int i, int k) const;
+  // The holes of the visible models in world coordinates: closed solids taken out of the layers.
+  rs::Mesh combinedCuts() const;
+  rs::Mesh plateCuts(int p) const;
+
+  // --- project files. `extra` is stored with the project and handed back (the window keeps its printer in it).
+  // Loading replaces all plates and starts a new undo history; on failure the scene stays as it was.
+  bool saveProject(const QString& path, const QJsonObject& extra, QString* err = nullptr) const;
+  bool loadProject(const QString& path, QJsonObject* extra = nullptr, QString* err = nullptr);
+
   rs::Mesh combinedWorld() const;  // visible models with their supports
   rs::Box combinedBox() const;
   void arrange(const rs::PrinterProfile& printer, double gap, std::vector<std::string>* warnings = nullptr);
@@ -135,6 +163,7 @@ class Scene : public QObject {
     bool visible = true;
     std::shared_ptr<rs::Mesh> supports;  // drawn shifted by supportShift
     rs::Vec3 supportShift;
+    std::shared_ptr<rs::Mesh> holes;     // drawn with the placement of the model
   };
   std::vector<PlacedModel> plateModels(int p) const;
   // The visible models of plate p in world coordinates, and their names (the file names with `fileNames`).
@@ -154,6 +183,10 @@ class Scene : public QObject {
     double lift = 0;
     bool visible = true, selected = false;
     std::shared_ptr<const SupportSet> supports;
+    std::shared_ptr<rs::Mesh> solid;
+    double wall = 0;
+    std::vector<rs::DrainHole> holes;
+    std::shared_ptr<rs::Mesh> holeMesh;
   };
   struct Plate {
     QString name;

@@ -17,6 +17,8 @@
 #include "rs/job.h"
 #include "rs/md5.h"
 #include "rs/mesh_io.h"
+#include "rs/meshtools.h"
+#include "rs/parallel.h"
 #include "rs/primitives.h"
 #include "rs/raster.h"
 #include "rs/slicer.h"
@@ -472,6 +474,43 @@ TEST(catalog_builtin_and_override) {
   CHECK(!cat.loadText("{ not json", err));
 }
 
+// The rows of a Saturn image run from the front of the plate to its back (checked against a CHITUBOX slice of the same
+// model: 98 % overlap with the rows reversed, 32 % without). Written the other way round, every print comes out mirrored.
+TEST(saturn_rows_run_from_front_to_back) {
+  Catalog cat = shippedCatalog();
+  for (const char* id : {"elegoo-saturn-4-ultra", "elegoo-saturn-4-ultra-16k"}) {
+    const CatalogEntry* e = cat.find(id);
+    CHECK(e && !e->printer.flipImageX && e->printer.flipImageY);
+  }
+  SliceJobInput in;
+  in.mesh = Mesh::makeBox(10, 10, 1);
+  in.mesh.translate({40, 30, 0});  // right and to the back of the plate, seen from the front
+  in.printer = cat.find("elegoo-saturn-4-ultra-16k")->printer;
+  in.printer.xres = 1512;
+  in.printer.yres = 623;
+  in.print = cat.find("elegoo-saturn-4-ultra-16k")->print;
+  in.resin = cat.find("elegoo-saturn-4-ultra-16k")->resin;
+  const std::string path = tempPath("rows.ctb");
+  std::string err;
+  SliceReport rep;
+  CHECK(sliceToFile(in, path, nullptr, &rep, err));
+  CtbInfo info;
+  CHECK(readCtbInfo(path, info, err));
+  std::vector<uint8_t> lv;
+  CHECK(readCtbLayer(path, info, 20, lv, err));
+  int minRow = 1 << 30, maxRow = -1, minCol = 1 << 30, maxCol = -1;
+  for (int y = 0; y < 623; ++y)
+    for (int x = 0; x < 1512; ++x)
+      if (lv[static_cast<size_t>(y) * 1512 + x]) {
+        minRow = std::min(minRow, y);
+        maxRow = std::max(maxRow, y);
+        minCol = std::min(minCol, x);
+        maxCol = std::max(maxCol, x);
+      }
+  CHECK(std::abs((minRow + maxRow) / 2 - (311 + 158)) <= 2);  // +30 mm is 158 rows past the middle row
+  CHECK(std::abs((minCol + maxCol) / 2 - (756 + 286)) <= 2);  // +40 mm is 286 columns past the middle column
+}
+
 TEST(ctb_end_to_end_small_printer) {
   Catalog cat = shippedCatalog();
   SliceJobInput in;
@@ -763,11 +802,323 @@ TEST(supports_bridge_and_support_on_model) {
     }
 }
 
+namespace {
+
+// The cured area of the layer through height z, in mm²; 10 pixels per mm.
+double layerArea(const Mesh& m, const Mesh* cuts, double z, int aa = 1) {
+  const double h = 1.0;
+  const int layers = 60, layer = static_cast<int>(z);
+  const MeshSlicer slicer(m, h, layers);
+  std::vector<Contour> contours, cutContours;
+  slicer.slice(layer, contours);
+  if (cuts) MeshSlicer(*cuts, h, layers).slice(layer, cutContours);
+  RasterSpec spec;
+  spec.width = spec.height = 800;
+  spec.pxPerMmX = spec.pxPerMmY = 10;
+  spec.maxLevel = 255;
+  spec.aa = aa;
+  std::vector<uint8_t> img;
+  const uint64_t sum = rasterizeToBitmap(contours, spec, img, cuts ? &cutContours : nullptr);
+  return static_cast<double>(sum) / 255.0 / 100.0;
+}
+
+}  // namespace
+
+TEST(check_finds_what_is_wrong) {
+  CHECK(checkMesh(Mesh::makeBox(10, 10, 10)).ok());
+  CHECK(checkMesh(Mesh::makeBox(10, 10, 10)).shells == 1);
+  Mesh open = Mesh::makeBox(10, 10, 10);
+  open.t.pop_back();
+  const MeshCheck c = checkMesh(open);
+  CHECK(!c.ok() && c.openEdges == 3 && c.holes == 1);
+  Mesh twice = Mesh::makeBox(10, 10, 10);
+  twice.t.push_back(twice.t[0]);
+  CHECK(checkMesh(twice).duplicates == 1);
+}
+
+TEST(repair_closes_holes_and_turns_faces) {
+  Mesh m = Mesh::makeBox(20, 20, 20);
+  m.t.erase(m.t.begin() + 2, m.t.begin() + 4);  // a whole side is missing
+  std::swap(m.t[5].b, m.t[5].c);                // a face looks the wrong way
+  m.t.push_back(m.t[0]);                        // a triangle is there twice
+  RepairReport rep;
+  const Mesh fixed = repairMesh(m, &rep);
+  CHECK(!rep.before.ok());
+  CHECK(rep.after.ok());
+  CHECK(rep.holesFilled == 1 && rep.facesFlipped == 1 && rep.duplicatesRemoved == 1);
+  CHECK(std::fabs(fixed.volume() - 8000) < 1e-6);
+}
+
+TEST(repair_fills_a_concave_hole) {
+  // an L-shaped opening in a flat top: a fan from its middle would fold over itself
+  const std::vector<Vec2> ring = {{0, 0}, {20, 0}, {20, 10}, {10, 10}, {10, 20}, {0, 20}};
+  Mesh m;
+  for (const Vec2& p : ring) m.v.push_back({p.x, p.y, 0});
+  for (const Vec2& p : ring) m.v.push_back({p.x, p.y, 10});
+  const uint32_t n = static_cast<uint32_t>(ring.size());
+  for (uint32_t i = 0; i < n; ++i) {
+    const uint32_t j = (i + 1) % n;
+    m.t.push_back({i, j, j + n});
+    m.t.push_back({i, j + n, i + n});
+  }
+  m.t.push_back({0, 2, 1});
+  m.t.push_back({0, 3, 2});
+  m.t.push_back({0, 5, 3});
+  m.t.push_back({3, 5, 4});
+  RepairReport rep;
+  const Mesh fixed = repairMesh(m, &rep);
+  CHECK(rep.holesFilled == 1 && rep.after.ok());
+  CHECK(std::fabs(fixed.volume() - 3000) < 1e-6);
+}
+
+TEST(repair_turns_inside_out_parts_but_keeps_cavities) {
+  Mesh inverted = Mesh::makeBox(10, 10, 10);
+  inverted.flipWinding();
+  RepairReport rep;
+  CHECK(std::fabs(repairMesh(inverted, &rep).volume() - 1000) < 1e-6);
+  CHECK(rep.shellsTurned == 1);
+
+  Mesh cavity = Mesh::makeBox(10, 10, 10);
+  cavity.flipWinding();
+  cavity.translate({0, 0, 5});
+  Mesh hollow = Mesh::makeBox(20, 20, 20);
+  hollow.append(cavity);
+  RepairReport rep2;
+  CHECK(std::fabs(repairMesh(hollow, &rep2).volume() - 7000) < 1e-6);
+  CHECK(rep2.shellsTurned == 0);
+}
+
+TEST(repair_does_only_what_is_asked) {
+  Mesh inner = Mesh::makeBox(4, 4, 4);
+  inner.translate({0, 0, 8});
+  Mesh m = Mesh::makeBox(20, 20, 20);
+  m.append(inner);
+  CHECK(checkMesh(m).excessShells == 1 && checkMesh(m).shells == 2);
+
+  RepairOptions shellsOnly;
+  shellsOnly.orient = shellsOnly.closeHoles = false;
+  shellsOnly.removeExcess = true;
+  RepairReport rep;
+  const Mesh cleaned = repairMesh(m, &rep, shellsOnly);
+  CHECK(rep.shellsRemoved == 1 && rep.after.shells == 1 && rep.after.excessShells == 0);
+  CHECK(std::fabs(cleaned.volume() - 8000) < 1e-6);
+
+  // a part only partly inside stays: it adds to the print
+  Mesh poking = Mesh::makeBox(4, 4, 30);
+  Mesh both = Mesh::makeBox(20, 20, 20);
+  both.append(poking);
+  CHECK(checkMesh(both).excessShells == 0);
+
+  Mesh open = Mesh::makeBox(20, 20, 20);
+  open.t.pop_back();
+  RepairOptions orientOnly;
+  orientOnly.closeHoles = false;
+  RepairReport rep2;
+  repairMesh(open, &rep2, orientOnly);
+  CHECK(rep2.holesFilled == 0 && rep2.after.holes == 1);
+}
+
+TEST(hollow_box_has_the_asked_wall) {
+  const Mesh box = Mesh::makeBox(20, 20, 20);
+  HollowOptions o;
+  o.wall = 2;
+  HollowReport rep;
+  const Mesh shell = hollowShell(box, o, &rep);
+  CHECK(rep.cavities == 1);
+  CHECK(std::fabs(rep.cavityVolume - 4096) < 4096 * 0.02);
+  CHECK(shell.volume() < 0);  // it faces into the cavity
+  const MeshCheck c = checkMesh(shell);
+  CHECK(c.openEdges == 0 && c.badEdges == 0 && c.flippedEdges == 0);
+
+  Mesh all = box;
+  all.append(shell);
+  CHECK(std::fabs(layerArea(all, nullptr, 0.5) - 400) < 4);  // the floor is solid
+  CHECK(std::fabs(layerArea(all, nullptr, 10.5) - 144) < 144 * 0.05);  // a ring, 2 mm wide
+  CHECK(std::fabs(layerArea(all, nullptr, 19.5) - 400) < 4);  // the roof too
+}
+
+TEST(hollow_sphere_matches_the_formula) {
+  const Mesh ball = makePrimitive(PrimitiveKind::Sphere, 40, 40, 40);
+  HollowOptions o;
+  o.wall = 3;
+  HollowReport rep;
+  const Mesh shell = hollowShell(ball, o, &rep);
+  const double expected = 4.0 / 3.0 * 3.14159265358979 * 17 * 17 * 17;
+  CHECK(rep.cavities == 1);
+  CHECK(std::fabs(rep.cavityVolume - expected) < expected * 0.03);
+  CHECK(checkMesh(shell).openEdges == 0);
+}
+
+TEST(hollow_needs_room_for_a_cavity) {
+  HollowOptions o;
+  o.wall = 2;
+  HollowReport rep;
+  CHECK(hollowShell(Mesh::makeBox(3, 3, 3), o, &rep).empty());
+  CHECK(rep.cavities == 0);
+}
+
+TEST(hollow_grid_stays_within_its_limit) {
+  HollowOptions o;
+  o.wall = 1;
+  o.maxCells = 100000;
+  HollowReport rep;
+  const Mesh shell = hollowShell(Mesh::makeBox(100, 100, 100), o, &rep);
+  CHECK(rep.voxel > 1.0 / 3.0);
+  CHECK(checkMesh(shell).openEdges == 0);
+  CHECK(rep.cavities == 1);
+}
+
+TEST(hole_is_cut_out_of_the_layers) {
+  const Mesh box = Mesh::makeBox(20, 20, 20);
+  DrainHole hole;
+  hole.center = {0, 0, 20};
+  hole.axis = {0, 0, -1};
+  hole.radius = 3;
+  hole.depth = 5;
+  const Mesh cutter = holeCutter(hole);
+  CHECK(checkMesh(cutter).ok());
+  CHECK(cutter.volume() > 0);
+  const double circle = 3.14159265358979 * 9;
+  for (int aa : {1, 8}) {
+    CHECK(std::fabs(layerArea(box, &cutter, 18.5, aa) - (400 - circle)) < 1.0);
+    CHECK(std::fabs(layerArea(box, &cutter, 10.5, aa) - 400) < 1.0);  // deeper than the hole
+  }
+}
+
+TEST(hole_opens_the_wall_and_does_not_fill_the_cavity) {
+  const Mesh box = Mesh::makeBox(20, 20, 20);
+  HollowOptions o;
+  o.wall = 2;
+  Mesh all = box;
+  all.append(hollowShell(box, o));
+  DrainHole hole;
+  hole.center = {0, 0, 20};
+  hole.axis = {0, 0, -1};
+  hole.radius = 3;
+  hole.depth = 8;  // through the roof and on into the cavity
+  const Mesh cutter = holeCutter(hole);
+  const double circle = 3.14159265358979 * 9;
+  CHECK(std::fabs(layerArea(all, &cutter, 19.5) - (400 - circle)) < 2.0);
+  CHECK(std::fabs(layerArea(all, &cutter, 15.5) - 144) < 144 * 0.05);
+}
+
+namespace {
+
+// A closed lumpy ball, dense enough for the stages to really use threads (rows * rows * 4 triangles).
+Mesh denseBall(int rows) {
+  constexpr double kPi = 3.14159265358979323846;
+  const int cols = rows * 2;
+  Mesh m;
+  auto at = [](double th, double ph) {
+    const double r = 20 * (1 + 0.1 * std::sin(7 * th) * std::cos(9 * ph));
+    return Vec3{r * std::sin(th) * std::cos(ph), r * std::sin(th) * std::sin(ph), r * std::cos(th) + 30};
+  };
+  m.v.push_back(at(0, 0));
+  for (int i = 1; i < rows; ++i)
+    for (int j = 0; j < cols; ++j) m.v.push_back(at(kPi * i / rows, 2 * kPi * j / cols));
+  m.v.push_back(at(kPi, 0));
+  const uint32_t bottom = static_cast<uint32_t>(m.v.size() - 1);
+  auto id = [&](int i, int j) { return 1 + static_cast<uint32_t>((i - 1) * cols + (j % cols)); };
+  for (int j = 0; j < cols; ++j) {
+    m.t.push_back({0, id(1, j), id(1, j + 1)});
+    m.t.push_back({bottom, id(rows - 1, j + 1), id(rows - 1, j)});
+  }
+  for (int i = 1; i + 1 < rows; ++i)
+    for (int j = 0; j < cols; ++j) {
+      m.t.push_back({id(i, j), id(i + 1, j), id(i + 1, j + 1)});
+      m.t.push_back({id(i, j), id(i + 1, j + 1), id(i, j + 1)});
+    }
+  return m;
+}
+
+// Runs f with one thread and with eight, for a comparison of the two results.
+template <typename F>
+auto oneAndEight(F&& f) {
+  setMaxThreads(1);
+  auto one = f();
+  setMaxThreads(8);
+  auto eight = f();
+  setMaxThreads(0);
+  return std::make_pair(std::move(one), std::move(eight));
+}
+
+}  // namespace
+
+TEST(parallel_helpers_cover_everything) {
+  setMaxThreads(8);
+  std::vector<int> seen(1000000, 0);
+  parallelFor(seen.size(), 1000, [&](size_t begin, size_t end) {
+    for (size_t i = begin; i < end; ++i) ++seen[i];
+  });
+  CHECK(std::all_of(seen.begin(), seen.end(), [](int n) { return n == 1; }));
+
+  std::vector<uint32_t> values(1000000);
+  uint32_t x = 12345;
+  for (uint32_t& v : values) v = x = x * 1664525u + 1013904223u;
+  std::vector<uint32_t> expected = values;
+  std::sort(expected.begin(), expected.end());
+  parallelSort(values, [](uint32_t a, uint32_t b) { return a < b; });
+  CHECK(values == expected);
+
+  bool thrown = false;
+  try {
+    runWorkers(4, [](int w) {
+      if (w == 2) throw 7;
+    });
+  } catch (int) {
+    thrown = true;
+  }
+  CHECK(thrown);
+  setMaxThreads(0);
+}
+
+TEST(repair_gives_the_same_on_any_number_of_threads) {
+  Mesh m = denseBall(150);
+  m.t.erase(m.t.begin() + 1000, m.t.begin() + 1003);
+  std::swap(m.t[5000].b, m.t[5000].c);
+  const auto r = oneAndEight([&] { return repairMesh(m); });
+  CHECK(checkMesh(r.first).ok());
+  CHECK(r.first.t.size() == r.second.t.size() && r.first.v.size() == r.second.v.size());
+  bool same = r.first.t.size() == r.second.t.size();
+  for (size_t i = 0; same && i < r.first.t.size(); ++i)
+    same = r.first.t[i].a == r.second.t[i].a && r.first.t[i].b == r.second.t[i].b && r.first.t[i].c == r.second.t[i].c;
+  CHECK(same);
+}
+
+TEST(hollow_gives_the_same_on_any_number_of_threads) {
+  const Mesh m = denseBall(150);
+  HollowOptions o;
+  o.wall = 2;
+  o.voxel = 0.25;
+  const auto r = oneAndEight([&] { return hollowShell(m, o); });
+  CHECK(!r.first.empty());
+  CHECK(r.first.t.size() == r.second.t.size() && r.first.v.size() == r.second.v.size());
+  const MeshCheck c = checkMesh(r.second);
+  CHECK(c.openEdges == 0 && c.badEdges == 0 && c.flippedEdges == 0);
+  CHECK(std::fabs(r.first.volume() - r.second.volume()) < std::fabs(r.first.volume()) * 1e-6);
+}
+
+TEST(supports_give_the_same_on_any_number_of_threads) {
+  const Mesh m = denseBall(150);
+  const SupportCatalog cat = defaultSupportCatalog();
+  const AutoSupportPreset preset = cat.presets.front();
+  const auto r = oneAndEight([&] { return autoSupport(m, preset, cat, 0.25); });
+  CHECK(!r.first.empty());
+  CHECK(r.first.size() == r.second.size());
+  bool same = r.first.size() == r.second.size();
+  for (size_t i = 0; same && i < r.first.size(); ++i)
+    same = r.first[i].tip.x == r.second[i].tip.x && r.first[i].tip.y == r.second[i].tip.y &&
+           r.first[i].tip.z == r.second[i].tip.z && r.first[i].knee.x == r.second[i].knee.x &&
+           r.first[i].knee.y == r.second[i].knee.y && r.first[i].base.z == r.second[i].base.z;
+  CHECK(same);
+}
+
 int main() {
   int ran = 0;
   for (const TestCase& t : testRegistry()) {
     const int before = testFailures();
     std::printf("[ RUN  ] %s\n", t.name);
+    std::fflush(stdout);  // a test that never ends is still named
     t.fn();
     std::printf("[ %s ] %s\n", testFailures() == before ? " OK " : "FAIL", t.name);
     ++ran;

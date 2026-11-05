@@ -6,6 +6,7 @@ qt_add_executable(resin_slicer WIN32
   main.cpp
   AppState.cpp
   Scene.cpp
+  ProjectFile.cpp
   Viewport.cpp
   LayerView.cpp
   SlicePage.cpp

@@ -26,12 +26,14 @@ struct RasterStats {
   uint64_t nonzero = 0;    // pixels with level > 0
 };
 
-// Streams the layer into `enc` (one encoder per partition, owned by the caller).
+// Streams the layer into `enc` (one encoder per partition, owned by the caller). What `cuts` cover (drain holes)
+// is taken out of the layer.
 RasterStats rasterizeToEncoders(const std::vector<Contour>& contours, const RasterSpec& spec,
-                                const std::vector<RunEncoder*>& enc);
+                                const std::vector<RunEncoder*>& enc, const std::vector<Contour>* cuts = nullptr);
 
 // Renders into `out` (width*height levels, row major). Intended for previews and tests.
 // Returns the sum of all levels.
-uint64_t rasterizeToBitmap(const std::vector<Contour>& contours, const RasterSpec& spec, std::vector<uint8_t>& out);
+uint64_t rasterizeToBitmap(const std::vector<Contour>& contours, const RasterSpec& spec, std::vector<uint8_t>& out,
+                           const std::vector<Contour>* cuts = nullptr);
 
 }  // namespace rs

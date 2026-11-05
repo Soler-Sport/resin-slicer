@@ -244,6 +244,75 @@ void scan(const std::vector<Contour>& contours, const RasterSpec& s, RowSink& si
   else scanBinary(edges, s, sink);
 }
 
+// The rows of what is cut out of a layer, kept only where there is something.
+class CutMask : public RowSink {
+ public:
+  struct Row {
+    int x0 = 0;
+    std::vector<uint8_t> levels;
+  };
+  explicit CutMask(int height) : rows(static_cast<size_t>(height)) {}
+  std::vector<Row> rows;
+  void emptyRows(int count) override { y_ += count; }
+  void row(int x0, int x1, const uint8_t* lv) override {
+    Row& r = rows[static_cast<size_t>(y_++)];
+    r.x0 = x0;
+    r.levels.assign(lv + x0, lv + x1 + 1);
+  }
+
+ private:
+  int y_ = 0;
+};
+
+// Passes the rows of a layer on with the mask taken out of them.
+class CutSink : public RowSink {
+ public:
+  CutSink(const RasterSpec& s, const CutMask& mask, RowSink& out)
+      : s_(s), mask_(mask), out_(out), levels_(static_cast<size_t>(s.width), 0) {}
+  void emptyRows(int count) override {
+    out_.emptyRows(count);
+    y_ += count;
+  }
+  void row(int x0, int x1, const uint8_t* lv) override {
+    const CutMask::Row& m = mask_.rows[static_cast<size_t>(y_++)];
+    if (m.levels.empty()) {
+      out_.row(x0, x1, lv);
+      return;
+    }
+    int first = -1, last = -1;
+    const int mx0 = m.x0, mx1 = m.x0 + static_cast<int>(m.levels.size()) - 1;
+    for (int x = x0; x <= x1; ++x) {
+      int l = lv[x];
+      if (x >= mx0 && x <= mx1) l = l * (s_.maxLevel - m.levels[static_cast<size_t>(x - mx0)]) / s_.maxLevel;
+      levels_[static_cast<size_t>(x)] = static_cast<uint8_t>(l);
+      if (l) {
+        if (first < 0) first = x;
+        last = x;
+      }
+    }
+    if (first < 0) out_.emptyRows(1);
+    else out_.row(first, last, levels_.data());
+  }
+
+ private:
+  const RasterSpec& s_;
+  const CutMask& mask_;
+  RowSink& out_;
+  std::vector<uint8_t> levels_;
+  int y_ = 0;
+};
+
+void scanCut(const std::vector<Contour>& contours, const std::vector<Contour>* cuts, const RasterSpec& s, RowSink& sink) {
+  if (!cuts || cuts->empty()) {
+    scan(contours, s, sink);
+    return;
+  }
+  CutMask mask(s.height);
+  scan(*cuts, s, mask);
+  CutSink cut(s, mask, sink);
+  scan(contours, s, cut);
+}
+
 class EncoderSink : public RowSink {
  public:
   EncoderSink(const RasterSpec& s, const std::vector<RunEncoder*>& e) : s_(s), enc_(e), partW_(s.width / s.partitions) {}
@@ -304,15 +373,16 @@ class BitmapSink : public RowSink {
 }  // namespace
 
 RasterStats rasterizeToEncoders(const std::vector<Contour>& contours, const RasterSpec& spec,
-                                const std::vector<RunEncoder*>& enc) {
+                                const std::vector<RunEncoder*>& enc, const std::vector<Contour>* cuts) {
   EncoderSink sink(spec, enc);
-  scan(contours, spec, sink);
+  scanCut(contours, cuts, spec, sink);
   return sink.stats;
 }
 
-uint64_t rasterizeToBitmap(const std::vector<Contour>& contours, const RasterSpec& spec, std::vector<uint8_t>& out) {
+uint64_t rasterizeToBitmap(const std::vector<Contour>& contours, const RasterSpec& spec, std::vector<uint8_t>& out,
+                           const std::vector<Contour>* cuts) {
   BitmapSink sink(spec, out);
-  scan(contours, spec, sink);
+  scanCut(contours, cuts, spec, sink);
   return sink.area;
 }
 

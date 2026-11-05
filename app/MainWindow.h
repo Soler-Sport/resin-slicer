@@ -18,6 +18,7 @@
 #include <QTimer>
 #include <QToolButton>
 #include <functional>
+#include <map>
 #include <memory>
 #include <vector>
 
@@ -45,8 +46,15 @@ class MainWindow : public QMainWindow {
   // threads while the window stays responsive and shows the progress; the models are arranged once at the end
   // and selected together. Returns the number of files queued.
   int loadModels(const QStringList& paths);
-  // Spins the event loop until the supports being made are done (for scripted runs); false on timeout.
+  // Spins the event loop until the supports being made and the repair or hollowing under way are done (for scripted
+  // runs); false on timeout.
   bool waitForSupports(int timeoutMs = 600000);
+  // Opens a project file, asking first about unsaved work; false when it was not opened.
+  bool openProject(const QString& path);
+  // Saves the project into this file, which becomes the project's file; false (after saying why) on failure.
+  bool saveProjectTo(const QString& path);
+  // A scripted run has nobody to answer "save before closing?". (Quitting the application closes the window too.)
+  void setScripted() { skipClosePrompt_ = true; }
   // Spins the event loop until loading has finished (for scripted runs); false on timeout.
   bool waitForLoading(int timeoutMs = 600000);
   // Adds a primitive solid with the given bounding-box size (mm) without asking.
@@ -76,6 +84,7 @@ class MainWindow : public QMainWindow {
  protected:
   void dragEnterEvent(QDragEnterEvent* e) override;
   void dropEvent(QDropEvent* e) override;
+  void closeEvent(QCloseEvent* e) override;
   bool eventFilter(QObject* o, QEvent* e) override;
   void resizeEvent(QResizeEvent* e) override;
   void moveEvent(QMoveEvent* e) override;
@@ -170,6 +179,27 @@ class MainWindow : public QMainWindow {
   void supportTick();
   void refreshSupportInfo();
 
+  // the solid itself: the "Ремонт" mode and the hollow and hole panels of the toolbar
+  enum class ToolPanel { None, Hollow, Hole };
+  enum class MeshAction { Check, Repair, Hollow };
+  QWidget* buildRepairToolbar();
+  QWidget* buildRepairPage(QWidget* header);
+  QWidget* buildHollowPage();
+  QWidget* buildHolePage();
+  void setPanel(ToolPanel p);
+  void togglePanel(ToolPanel p);
+  void showToolPage(int page, const QString& title);
+  void refreshToolPanels();
+  void refreshRepairPanel();
+  void runMeshJob(MeshAction action, const rs::RepairOptions& options = {});
+  void meshTick();
+  void removeHollow();
+  void addHoleAt(int i, const QVector3D& point, const QVector3D& normal);
+
+  // project files
+  bool saveProject(bool askPath);
+  bool confirmDiscard();  // false when the person chose to stay with the unsaved work
+
   // progress in the status bar (loading, slicing)
   void showProgress(const QString& text, int value, int maximum, std::function<void()> cancel = {});
   void hideProgress();
@@ -209,6 +239,20 @@ class MainWindow : public QMainWindow {
   QDoubleSpinBox* supLiftH_ = nullptr;
   QPushButton* supRun_ = nullptr;
   QLabel* supInfo_ = nullptr;
+
+  struct MeshJob;
+  std::shared_ptr<MeshJob> meshJob_;
+  ToolPanel panel_ = ToolPanel::None;
+  QStackedWidget* toolbars_ = nullptr;
+  QDoubleSpinBox *hollowWall_ = nullptr, *holeDiameter_ = nullptr, *holeDepth_ = nullptr;
+  QComboBox* hollowDetail_ = nullptr;
+  QLabel *hollowInfo_ = nullptr, *holeInfo_ = nullptr, *repairInfo_ = nullptr;
+  // What the last check found, by mesh; a mesh changed since then has no entry.
+  std::map<const rs::Mesh*, std::pair<std::shared_ptr<rs::Mesh>, rs::MeshCheck>> checks_;
+
+  QString projectPath_;
+  bool dirty_ = false;            // changed since the project was last saved or opened
+  bool skipClosePrompt_ = false;  // the person has already agreed to lose the models (restart for a language)
 
   Viewport* view_ = nullptr;
   ViewCube* cube_ = nullptr;

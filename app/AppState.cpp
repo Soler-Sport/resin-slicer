@@ -176,6 +176,34 @@ void writeUserPrinter(const rs::CatalogEntry& e) {
   writeObject(printersPath(), root);
 }
 
+// Files saved before the rows of the Saturn images were corrected carry flip [false, false], which overrides the
+// fixed shipped entry and prints mirrored. Once, such entries take the flip of the shipped printer of the same machine
+// type; a choice made in the settings after that stays.
+void repairSavedFlips(const rs::Catalog& shipped) {
+  QSettings s = makeSettings();
+  if (s.value("printers/flipsRepaired").toBool()) return;
+  s.setValue("printers/flipsRepaired", true);
+  QJsonObject root = readObject(printersPath());
+  QJsonArray arr = root.value("printers").toArray();
+  bool changed = false;
+  for (int i = 0; i < arr.size(); ++i) {
+    QJsonObject o = arr[i].toObject();
+    const QJsonArray flip = o.value("flip").toArray();
+    if (flip.size() >= 2 && (flip[0].toBool() || flip[1].toBool())) continue;  // set by hand
+    for (const rs::CatalogEntry& e : shipped.entries())
+      if (e.printer.machineType == o.value("machineType").toString().toStdString() &&
+          (e.printer.flipImageX || e.printer.flipImageY)) {
+        o["flip"] = QJsonArray{e.printer.flipImageX, e.printer.flipImageY};
+        arr[i] = o;
+        changed = true;
+        break;
+      }
+  }
+  if (!changed) return;
+  root["printers"] = arr;
+  writeObject(printersPath(), root);
+}
+
 void eraseUserPrinter(const std::string& id) {
   QJsonObject root = readObject(printersPath());
   QJsonArray kept;
@@ -443,6 +471,7 @@ void AppState::load() {
   if (!shipped.loadDirectory(dir.toStdString(), err))
     startupError = lang::tr("Каталог принтеров: %1").arg(QString::fromStdString(err).trimmed());
   catalog = shipped;
+  repairSavedFlips(shipped);
   for (const QString& d : {QCoreApplication::applicationDirPath(), dataDir()}) {
     const QString f = QDir(d).filePath("printers.json");
     std::string fileErr;

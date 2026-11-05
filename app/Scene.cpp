@@ -58,6 +58,10 @@ Scene::ItemState Scene::stateOf(const ModelItem& m) {
   s.visible = m.visible;
   s.selected = m.selected;
   s.supports = m.supports;
+  s.solid = m.solid;
+  s.wall = m.wall;
+  s.holes = m.holes;
+  s.holeMesh = m.holeMesh;
   return s;
 }
 
@@ -71,6 +75,10 @@ ModelItem Scene::itemOf(const ItemState& s) {
   m.visible = s.visible;
   m.selected = s.selected;
   m.supports = s.supports;
+  m.solid = s.solid;
+  m.wall = s.wall;
+  m.holes = s.holes;
+  m.holeMesh = s.holeMesh;
   return m;
 }
 
@@ -186,7 +194,7 @@ std::vector<Scene::PlacedModel> Scene::plateModels(int p) const {
   for (const ItemState& st : plateItems(p)) {
     const SupportSet* sup = st.supports.get();
     r.push_back({st.base, st.pl, st.visible, sup ? sup->mesh : nullptr,
-                 sup ? rs::Vec3{st.pl.position.x - sup->x, st.pl.position.y - sup->y, 0} : rs::Vec3{}});
+                 sup ? rs::Vec3{st.pl.position.x - sup->x, st.pl.position.y - sup->y, 0} : rs::Vec3{}, st.holeMesh});
   }
   return r;
 }
@@ -734,6 +742,103 @@ rs::Mesh Scene::supportWorld(int i) const {
   rs::Mesh sup = *m.supports->mesh;
   sup.translate(supportShift(m));
   return sup;
+}
+
+// --- the solid itself
+
+void Scene::setBase(int i, std::shared_ptr<rs::Mesh> base, std::shared_ptr<rs::Mesh> solid, double wall) {
+  if (i < 0 || i >= count() || !base) return;
+  ModelItem& m = items_[static_cast<size_t>(i)];
+  m.base = std::move(base);
+  m.solid = std::move(solid);
+  m.wall = m.solid ? wall : 0;
+  recompute(i);
+  notify(true, false);
+}
+
+namespace {
+
+// Rebuilds the cylinders of a model from its list of holes.
+std::shared_ptr<rs::Mesh> holeMeshOf(const std::vector<rs::DrainHole>& holes) {
+  if (holes.empty()) return nullptr;
+  auto m = std::make_shared<rs::Mesh>();
+  for (const rs::DrainHole& h : holes) m->append(rs::holeCutter(h));
+  return m;
+}
+
+// World -> model coordinates: the inverse of p' = R * (S * p) + position, without the position.
+rs::Vec3 intoModel(const rs::Placement& pl, const rs::Vec3& w) {
+  const rs::Mat3 r = rs::Mat3::rotationXYZ(pl.rotationDeg.x, pl.rotationDeg.y, pl.rotationDeg.z);
+  const double* m = r.m;
+  const rs::Vec3 p{m[0] * w.x + m[3] * w.y + m[6] * w.z, m[1] * w.x + m[4] * w.y + m[7] * w.z,
+                   m[2] * w.x + m[5] * w.y + m[8] * w.z};
+  return {p.x / pl.scale.x, p.y / pl.scale.y, p.z / pl.scale.z};
+}
+
+}  // namespace
+
+void Scene::addHole(int i, const rs::Vec3& point, const rs::Vec3& inward, double radius, double depth) {
+  if (i < 0 || i >= count()) return;
+  pushUndo();
+  ModelItem& m = items_[static_cast<size_t>(i)];
+  const rs::Vec3 pos{m.pl.position.x, m.pl.position.y, m.pl.position.z};
+  rs::DrainHole h;
+  h.center = intoModel(m.pl, point - pos);
+  const rs::Vec3 axis = intoModel(m.pl, inward);
+  const double stretch = rs::length(axis);
+  h.axis = axis * (1.0 / stretch);
+  h.depth = depth * stretch;
+  h.radius = radius * 3.0 / (std::fabs(m.pl.scale.x) + std::fabs(m.pl.scale.y) + std::fabs(m.pl.scale.z));
+  m.holes.push_back(h);
+  m.holeMesh = holeMeshOf(m.holes);
+  notify(true, false);
+}
+
+void Scene::removeHole(int i, int k) {
+  if (i < 0 || i >= count()) return;
+  ModelItem& m = items_[static_cast<size_t>(i)];
+  if (k < 0 || k >= static_cast<int>(m.holes.size())) return;
+  pushUndo();
+  m.holes.erase(m.holes.begin() + k);
+  m.holeMesh = holeMeshOf(m.holes);
+  notify(true, false);
+}
+
+int Scene::clearHoles(const std::vector<int>& rows) {
+  int n = 0;
+  for (int i : rows)
+    if (i >= 0 && i < count() && !items_[static_cast<size_t>(i)].holes.empty()) ++n;
+  if (n == 0) return 0;
+  pushUndo();
+  for (int i : rows)
+    if (i >= 0 && i < count()) {
+      items_[static_cast<size_t>(i)].holes.clear();
+      items_[static_cast<size_t>(i)].holeMesh.reset();
+    }
+  notify(true, false);
+  return n;
+}
+
+rs::Vec3 Scene::holeCenterWorld(int i, int k) const {
+  const ModelItem& m = items_[static_cast<size_t>(i)];
+  rs::Mesh point;
+  point.v.push_back(m.holes[static_cast<size_t>(k)].center);
+  return point.placed(m.pl).v[0];
+}
+
+rs::Mesh Scene::combinedCuts() const { return plateCuts(plate_); }
+
+rs::Mesh Scene::plateCuts(int p) const {
+  rs::Mesh all;
+  if (p < 0 || p >= plateCount()) return all;
+  for (const ItemState& st : plateItems(p))
+    if (st.visible && st.holeMesh) {
+      // the height of a model on another plate is not kept up to date: work it out as for drawing it
+      ModelItem m = itemOf(st);
+      placeItem(m);
+      all.append(st.holeMesh->placed(m.pl));
+    }
+  return all;
 }
 
 rs::Box Scene::combinedBox() const {

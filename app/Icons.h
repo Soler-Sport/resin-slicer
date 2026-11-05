@@ -12,7 +12,7 @@
 enum class Ico {
   Select, Move, Rotate, Scale, Mirror, Bolt, Menu, Undo, Redo, Open, Folder, Export, Copy, Cube, Layout, Drop,
   Printer, Gear, Trash, Layers, List, Plus, Home, Fit, Xray, Persp, Ortho, Import, Reset, Edit,
-  Minimize, Maximize, Restore, Close, Plate
+  Minimize, Maximize, Restore, Close, Plate, Save, Hollow, Hole, CloseHoles, Orient, Shells
 };
 
 namespace icons_detail {
@@ -87,6 +87,18 @@ inline const char* body(Ico k) {
       return R"(<rect x="4" y="9" width="11" height="11" rx="1"/><path d="M9 9V5a1 1 0 0 1 1-1h9a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1h-4"/>)";
     case Ico::Close:
       return R"(<line x1="6" y1="6" x2="18" y2="18"/><line x1="18" y1="6" x2="6" y2="18"/>)";
+    case Ico::Save:
+      return R"(<path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"/><polyline points="17 21 17 13 7 13 7 21"/><polyline points="7 3 7 8 15 8"/>)";
+    case Ico::Hollow:  // a can, open at the top
+      return R"(<ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v14c0 1.66 3.58 3 8 3s8-1.34 8-3V5"/>)";
+    case Ico::Hole:  // a solid with a round opening
+      return R"(<rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="12" cy="12" r="4"/>)";
+    case Ico::CloseHoles:  // a cube with a patch
+      return R"(<path d="M21 16V8l-9-5-9 5v8l9 5 9-5z"/><line x1="12" y1="9" x2="12" y2="15"/><line x1="9" y1="12" x2="15" y2="12"/>)";
+    case Ico::Orient:  // a surface with its outward arrow
+      return R"(<path d="M3 20h18"/><line x1="12" y1="20" x2="12" y2="6"/><polyline points="7 11 12 6 17 11"/>)";
+    case Ico::Shells:  // one body inside another
+      return R"(<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="4" stroke-dasharray="2 2"/>)";
     case Ico::Plate:  // a build plate with a plus
       return R"(<path d="M5 8h14l3 10H2z"/><line x1="12" y1="10.5" x2="12" y2="15.5"/><line x1="9.5" y1="13" x2="14.5" y2="13"/>)";
   }

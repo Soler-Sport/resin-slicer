@@ -13,6 +13,7 @@ namespace rs {
 
 struct SliceJobInput {
   Mesh mesh;  // world coordinates: XY centred on the platform origin, z >= 0
+  Mesh cuts;  // closed solids taken out of every layer (drain holes), world coordinates
   PrinterProfile printer;
   PrintProfile print;
   ResinProfile resin;

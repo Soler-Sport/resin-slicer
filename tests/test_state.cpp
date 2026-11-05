@@ -3,6 +3,7 @@
 // instead of the registry, so the user's real settings are never touched.
 #include <QCoreApplication>
 #include <QDir>
+#include <QFile>
 #include <QSettings>
 #include <QTemporaryDir>
 #include <cstdio>
@@ -116,6 +117,36 @@ TEST(printer_edits_are_shared_and_survive_restart) {
   AppState third;
   third.load();
   CHECK(third.printer.xres == xres);  // the override is gone
+}
+
+TEST(saved_printers_get_the_corrected_image_flip_once) {
+  Sandbox sb;
+  QDir().mkpath(sb.dir.path() + "/user");
+  QFile f(sb.dir.path() + "/user/printers.json");
+  CHECK(f.open(QIODevice::WriteOnly));
+  // a copy saved before the correction, one flipped by hand, and a printer whose shipped entry has no flip
+  f.write(R"({"printers":[
+    {"id":"elegoo-saturn-4-ultra-16k","name":"S16","machineType":"ELEGOO Saturn 4 Ultra 16K","format":"ctb5","resolution":[15120,6230],
+     "size":[211.68,118.37,220],"partitions":1,"pixelBits":7,"flip":[false,false]},
+    {"id":"elegoo-saturn-4-ultra","name":"S12","machineType":"ELEGOO Saturn 4 Ultra","format":"ctb5","resolution":[11520,5120],
+     "size":[218.88,122.88,220],"partitions":1,"pixelBits":7,"flip":[true,false]},
+    {"id":"elegoo-jupiter-2","name":"J2","machineType":"ELEGOO Jupiter 2","format":"goo5.1","resolution":[15120,6230],
+     "size":[302.4,161.98,300],"partitions":2,"pixelBits":3,"flip":[false,false]}]})");
+  f.close();
+  AppState s;
+  s.load();
+  CHECK(s.catalog.find("elegoo-saturn-4-ultra-16k")->printer.flipImageY);
+  const rs::PrinterProfile& hand = s.catalog.find("elegoo-saturn-4-ultra")->printer;
+  CHECK(hand.flipImageX && !hand.flipImageY);
+  CHECK(!s.catalog.find("elegoo-jupiter-2")->printer.flipImageY);
+
+  // only once: turning it off afterwards stays off
+  s.selectPrinter("elegoo-saturn-4-ultra-16k");
+  s.printer.flipImageY = false;
+  s.saveCurrentPrinter();
+  AppState again;
+  again.load();
+  CHECK(!again.catalog.find("elegoo-saturn-4-ultra-16k")->printer.flipImageY);
 }
 
 TEST(custom_printers_can_be_added_and_removed) {

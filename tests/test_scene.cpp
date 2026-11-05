@@ -1,4 +1,7 @@
 // Tests of the GUI scene model (selection, undo, gizmo transformations) without any widgets.
+#include <QDir>
+#include <QFile>
+#include <QJsonObject>
 #include <cmath>
 #include <cstdio>
 
@@ -407,6 +410,145 @@ TEST(supports_by_hand) {
   roof.translate({0, 0, 5});
   shelf.append(roof);
   CHECK(!rs::buildSupport(shelf, pt, ground, sup));
+}
+
+TEST(hollowing_is_undone_and_copied_with_the_model) {
+  Scene s;
+  addBox(s);
+  const auto solid = s.at(0).base;
+  rs::HollowOptions o;
+  rs::Mesh hollow = *solid;
+  hollow.append(rs::hollowShell(*solid, o));
+  s.pushUndo();
+  s.setBase(0, std::make_shared<rs::Mesh>(hollow), solid, o.wall);
+  CHECK(s.at(0).world.volume() < 8000 * 0.8);
+  CHECK(s.at(0).solid == solid && s.at(0).wall == 2.0);
+  const int copy = s.duplicate(0);
+  CHECK(s.at(copy).base == s.at(0).base && s.at(copy).solid == solid);
+  s.undo();
+  s.undo();
+  CHECK(s.count() == 1 && s.at(0).base == solid && !s.at(0).solid);
+  CHECK(std::fabs(s.at(0).world.volume() - 8000) < 1e-6);
+}
+
+TEST(holes_stay_on_their_model) {
+  Scene s;
+  addBox(s);  // 20 x 20 x 20, centred, on the plate
+  s.at(0).pl.position.x = 30;
+  s.touch(0);
+  s.addHole(0, {35, 0, 20}, {0, 0, -1}, 2, 5);
+  CHECK(s.at(0).holes.size() == 1 && s.at(0).holeMesh);
+  CHECK(dist(s.holeCenterWorld(0, 0), {35, 0, 20}) < 1e-9);
+
+  s.select(0);
+  s.translateSelected({-10, 5, 0});
+  CHECK(dist(s.holeCenterWorld(0, 0), {25, 5, 20}) < 1e-9);
+  const rs::Box cut = s.combinedCuts().bounds();
+  CHECK(std::fabs(cut.center().x - 25) < 1e-9 && std::fabs(cut.mn.z - 15) < 1e-9);
+
+  // it turns with the model: a quarter turn about X takes the top to the side
+  s.rotateSelected(rs::Mat3::rotationX(90), s.at(0).box.center());
+  const rs::Vec3 axis = s.combinedCuts().bounds().size();
+  CHECK(axis.y > axis.z);  // the cylinder now lies along Y
+
+  // a model scaled twice as large gets the size asked for, in mm
+  Scene big;
+  addBox(big);
+  big.at(0).pl.scale = {2, 2, 2};
+  big.touch(0);
+  big.addHole(0, {0, 0, 40}, {0, 0, -1}, 3, 5);
+  const rs::Vec3 size = big.combinedCuts().bounds().size();
+  CHECK(std::fabs(size.x - 6) < 0.05 && std::fabs(size.y - 6) < 0.05);
+
+  CHECK(s.undo());  // the turn
+  CHECK(s.at(0).holes.size() == 1);
+  s.removeHole(0, 0);
+  CHECK(s.at(0).holes.empty() && !s.at(0).holeMesh && s.combinedCuts().empty());
+  s.undo();
+  CHECK(s.at(0).holes.size() == 1);
+  CHECK(s.clearHoles({0}) == 1);
+  CHECK(s.at(0).holes.empty());
+  CHECK(s.clearHoles({0}) == 0);
+}
+
+TEST(hidden_models_have_no_cuts_and_other_plates_keep_theirs) {
+  Scene s;
+  addBox(s);
+  s.addHole(0, {0, 0, 20}, {0, 0, -1}, 2, 5);
+  s.select(0);
+  s.setSelectedVisible(false);
+  CHECK(s.combinedCuts().empty());
+  s.showAll();
+  CHECK(!s.combinedCuts().empty());
+  s.addPlate();
+  CHECK(s.combinedCuts().empty());
+  CHECK(!s.plateCuts(0).empty());
+}
+
+TEST(project_file_brings_everything_back) {
+  const QString path = QDir(QDir::tempPath()).filePath("rs_scene_test_project.rsproj");
+  Scene s;
+  addBox(s);
+  addBox(s, 10);
+  s.at(1).pl.position = {25, -5, 0};
+  s.at(1).pl.rotationDeg = {0, 0, 30};
+  s.at(1).pl.scale = {1.5, 1.5, 1.5};
+  s.at(1).lift = 3;
+  s.touch(1);
+  s.select(0);
+  const int copy = s.duplicate(0);  // shares the mesh of model 0
+  rs::Mesh hollow = *s.at(0).base;
+  rs::HollowOptions o;
+  hollow.append(rs::hollowShell(*s.at(0).base, o));
+  const auto solid = s.at(0).base;
+  s.setBase(0, std::make_shared<rs::Mesh>(hollow), solid, o.wall);
+  s.setBase(copy, s.at(0).base, solid, o.wall);
+  s.addHole(0, {0, 0, 20}, {0, 0, -1}, 2, 5);
+  rs::Support sup;
+  sup.tip = {1, 2, 3};
+  sup.tipJoin = {1, 2, 2};
+  sup.knee = {1, 2, 2};
+  sup.base = {1, 2, 0};
+  s.addSupport(1, sup);
+  s.addPlate();
+  addBox(s, 5);
+  s.setCurrentPlate(0);
+  s.select(1);
+
+  const QJsonObject extra{{"printer", "test-printer"}};
+  QString err;
+  CHECK(s.saveProject(path, extra, &err));
+
+  Scene r;
+  addBox(r);  // whatever was on the plate goes
+  QJsonObject back;
+  CHECK(r.loadProject(path, &back, &err));
+  CHECK(back["printer"].toString() == "test-printer");
+  CHECK(!r.canUndo() && !r.canRedo());
+  CHECK(r.plateCount() == 2 && r.currentPlate() == 0 && r.count() == 3 && r.plateModelCount(1) == 1);
+  CHECK(r.selectedCount() == 1 && r.selected() == 1);
+  CHECK(r.at(0).name == s.at(0).name && r.at(0).fileName == s.at(0).fileName);
+  CHECK(r.at(0).base == r.at(copy).base);  // copies share their mesh again
+  CHECK(r.at(0).solid == r.at(copy).solid && r.at(0).solid && r.at(0).wall == 2.0);
+  CHECK(r.at(0).base->t.size() == s.at(0).base->t.size());
+  CHECK(std::fabs(r.at(0).world.volume() - s.at(0).world.volume()) < 1e-6);
+  CHECK(r.at(0).holes.size() == 1 && r.at(0).holeMesh);
+  CHECK(dist(r.holeCenterWorld(0, 0), s.holeCenterWorld(0, 0)) < 1e-9);
+  CHECK(r.at(1).lift == 3 && r.at(1).pl.rotationDeg.z == 30 && r.at(1).pl.scale.x == 1.5);
+  CHECK(dist(r.at(1).box.mn, s.at(1).box.mn) < 1e-9);
+  CHECK(r.at(1).supports && r.at(1).supports->supports.size() == 1 && r.at(1).supports->mesh);
+  CHECK(dist(r.at(1).supports->supports[0].tip, sup.tip) < 1e-9);
+  CHECK(r.plateCuts(1).empty() && r.plateModelNames(1).size() == 1);
+
+  // what cannot be read leaves the scene alone
+  QFile bad(path);
+  CHECK(bad.open(QIODevice::WriteOnly));
+  bad.write("this is not a project");
+  bad.close();
+  CHECK(!r.loadProject(path, &back, &err) && !err.isEmpty());
+  CHECK(r.count() == 3);
+  QFile::remove(path);
+  CHECK(!r.loadProject(path, &back, &err));
 }
 
 int main() {

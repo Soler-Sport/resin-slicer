@@ -38,6 +38,9 @@ class Viewport : public QOpenGLWidget, protected QOpenGLFunctions {
   // to remove it; the camera works as always. With Ctrl held the support under the cursor is highlighted.
   void setSupportEdit(bool on);
   bool supportEdit() const { return supportEdit_; }
+  // Drain holes: a left click on a model asks for a hole there, Ctrl+click on a hole asks to remove it.
+  void setHoleEdit(bool on);
+  bool holeEdit() const { return holeEdit_; }
   void setXray(bool on);
   bool xray() const { return xray_; }
   void setOrtho(bool on);
@@ -62,6 +65,8 @@ class Viewport : public QOpenGLWidget, protected QOpenGLFunctions {
   // Support editing: a click on model `index` at `point` (world) whose surface faces `normal`.
   void supportAddRequested(int index, const QVector3D& point, const QVector3D& normal);
   void supportRemoveRequested(int index, int support);
+  void holeAddRequested(int index, const QVector3D& point, const QVector3D& normal);
+  void holeRemoveRequested(int index, int hole);
   // Live readout while a gizmo handle is dragged; empty when the drag ends.
   void gizmoInfo(const QString& text);
 
@@ -145,6 +150,9 @@ class Viewport : public QOpenGLWidget, protected QOpenGLFunctions {
   int pickHit(const QPoint& p, QVector3D* hit, QVector3D* normal = nullptr) const;
   // The support of the current plate drawn nearest under the cursor: model and index in its list; false if none.
   bool pickSupport(const QPoint& p, int& model, int& index) const;
+  // The hole of the current plate whose centre is nearest the cursor on screen; false if none is close.
+  bool pickHole(const QPoint& p, int& model, int& index) const;
+  bool holeEdit_ = false;
   bool supportEdit_ = false;
   int hoverSupModel_ = -1, hoverSup_ = -1;  // highlighted while editing supports
   Gpu hoverSupGpu_;

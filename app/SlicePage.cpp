@@ -479,12 +479,15 @@ void SlicePage::refresh() {
   updating_ = false;
 
   mesh_ = scene_->combinedWorld();
+  cuts_ = scene_->combinedCuts();
   slicer_.reset();
+  cutSlicer_.reset();
   layerCount_ = 0;
   if (!mesh_.empty()) {
     const rs::Box b = mesh_.bounds();
     layerCount_ = rs::MeshSlicer::layerCountFor(b.mx.z, p.layerHeight);
     slicer_ = std::make_unique<rs::MeshSlicer>(mesh_, p.layerHeight, layerCount_);
+    if (!cuts_.empty()) cutSlicer_ = std::make_unique<rs::MeshSlicer>(cuts_, p.layerHeight, layerCount_);
   }
   updating_ = true;
   const int cur = slider_->value();
@@ -554,8 +557,9 @@ void SlicePage::renderLayer(int layer1) {
     return;
   }
   const int idx = std::clamp(layer1, 1, layerCount_) - 1;
-  std::vector<rs::Contour> cs;
+  std::vector<rs::Contour> cs, cut;
   slicer_->slice(idx, cs);
+  if (cutSlicer_) cutSlicer_->slice(idx, cut);
   rs::RasterSpec spec;
   spec.width = std::max(1000, std::min(3000, pr.xres));  // enough pixels to look at an enlarged layer
   spec.pxPerMmX = spec.width / pr.sizeX;
@@ -565,10 +569,9 @@ void SlicePage::renderLayer(int layer1) {
   spec.maxLevel = 255;
   spec.aa = state_->print.antiAlias;  // the gray edges the printer will get
   spec.grayLevels = state_->print.grayLevels;
-  spec.flipX = pr.flipImageX;
-  spec.flipY = pr.flipImageY;
+  // no flips: the preview shows the layer as the 3D view does from above, however the file orders its pixels
   std::vector<uint8_t> bmp;
-  const uint64_t area = rs::rasterizeToBitmap(cs, spec, bmp);
+  const uint64_t area = rs::rasterizeToBitmap(cs, spec, bmp, &cut);
   QImage img(spec.width, spec.height, QImage::Format_Grayscale8);
   for (int y = 0; y < spec.height; ++y) std::memcpy(img.scanLine(y), &bmp[static_cast<size_t>(y) * spec.width], static_cast<size_t>(spec.width));
   view_->setImage(img);
@@ -609,6 +612,7 @@ void SlicePage::runJob(const QString& out, bool forSending) {
 
   rs::SliceJobInput in;
   in.mesh = mesh_;
+  in.cuts = cuts_;
   in.printer = state_->printer;
   in.print = state_->print;
   in.resin = state_->resin;

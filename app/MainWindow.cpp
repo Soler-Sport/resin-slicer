@@ -8,6 +8,7 @@
 #include <QDoubleSpinBox>
 #include <QCoreApplication>
 #include <QDialog>
+#include <QCloseEvent>
 #include <QDialogButtonBox>
 #include <QDir>
 #include <QDragEnterEvent>
@@ -26,6 +27,7 @@
 #include <QGridLayout>
 #include <QHBoxLayout>
 #include <QInputDialog>
+#include <QJsonObject>
 #include <QMenu>
 #include <QMessageBox>
 #include <QMimeData>
@@ -50,6 +52,11 @@
 #include "rs/mesh_io.h"
 
 namespace {
+
+// The tabs at the top.
+constexpr int kModePrepare = 0, kModeSupports = 1, kModeRepair = 2, kModeSlice = 3;
+// The pages of the floating tool window after the move, turn and scale ones.
+constexpr int kPageHollow = 3, kPageHole = 4;
 
 QDoubleSpinBox* dspin(double lo, double hi, double step, int dec = 2, const QString& suffix = {}) {
   auto* s = new QDoubleSpinBox;
@@ -155,10 +162,14 @@ MainWindow::MainWindow() {
   buildUi();
   view_->setPrinter(state_.printer);
   connect(&scene_, &Scene::changed, this, [this] {
+    dirty_ = true;
     refreshList();
     refreshFields();
     refreshStatus();
+    refreshToolPanels();
+    refreshRepairPanel();
   });
+  connect(&scene_, &Scene::platesChanged, this, [this] { dirty_ = true; });
   connect(&scene_, &Scene::selectionChanged, this, [this] {
     updatingList_ = true;
     list_->blockSignals(true);
@@ -168,7 +179,10 @@ MainWindow::MainWindow() {
     refreshFields();
     refreshStatus();
     updateFloatPanel();
+    refreshToolPanels();
+    refreshRepairPanel();
   });
+  dirty_ = false;
   refreshStatus();
   if (!quickError.isEmpty()) statusBar()->showMessage(quickError + u8(" — использованы значения по умолчанию"), 10000);
   if (!state_.startupError.isEmpty()) {
@@ -242,7 +256,7 @@ QWidget* MainWindow::buildTopBar() {
   modes_ = new QTabBar;
   modes_->setObjectName("modes");
   modes_->setDrawBase(false);
-  for (const char* t : {"Подготовка", "Поддержки", "Нарезка"}) modes_->addTab(u8(t));
+  for (const char* t : {"Подготовка", "Поддержки", "Ремонт", "Нарезка"}) modes_->addTab(u8(t));
   h->addWidget(modes_);
   h->addStretch(1);
   setProjectName({});
@@ -327,6 +341,7 @@ QWidget* MainWindow::buildToolbar() {
   h->addWidget(toolbarButton(u8("Открыть"), Ico::Open, "file.open"));
   h->addWidget(toolbarButton(u8("Папка"), Ico::Folder, "file.openFolder"));
   h->addWidget(toolbarButton(u8("Экспорт"), Ico::Export, "file.export"));
+  h->addWidget(toolbarButton(u8("Сохранить"), Ico::Save, "file.save"));
   vsep();
   h->addWidget(toolbarButton(u8("Копия"), Ico::Copy, "edit.copyDialog"));
   auto* prim = toolbarButton(u8("Примитив"), Ico::Cube, {});
@@ -342,7 +357,24 @@ QWidget* MainWindow::buildToolbar() {
   h->addWidget(toolbarButton(u8("Раскладка"), Ico::Layout, "tf.arrange"));
   h->addWidget(toolbarButton(u8("К платформе"), Ico::Drop, "tf.align"));
   vsep();
+  h->addWidget(toolbarButton(u8("Полость"), Ico::Hollow, "hollow.panel"));
+  h->addWidget(toolbarButton(u8("Отверстие"), Ico::Hole, "hole.panel"));
+  vsep();
   h->addWidget(toolbarButton(u8("Стол"), Ico::Plate, "plate.add"));
+  h->addStretch(1);
+  return tb;
+}
+
+QWidget* MainWindow::buildRepairToolbar() {
+  auto* tb = new QWidget;
+  tb->setObjectName("toolbar");
+  tb->setFixedHeight(62);
+  auto* h = new QHBoxLayout(tb);
+  h->setContentsMargins(12, 4, 12, 4);
+  h->setSpacing(2);
+  h->addWidget(toolbarButton(u8("Закрыть дыры"), Ico::CloseHoles, "repair.holes"));
+  h->addWidget(toolbarButton(u8("Ориентация"), Ico::Orient, "repair.orient"));
+  h->addWidget(toolbarButton(u8("Лишние оболочки"), Ico::Shells, "repair.shells"));
   h->addStretch(1);
   return tb;
 }
@@ -427,6 +459,7 @@ QWidget* MainWindow::buildRightPanel() {
   cv->addWidget(profileList_, 1);
   rightStack_->addWidget(cfgPage);
   rightStack_->addWidget(buildSupportPage(header(Ico::Layers, u8("Поддержки"), nullptr)));
+  rightStack_->addWidget(buildRepairPage(header(Ico::List, u8("Список ошибок"), nullptr)));
   v->addWidget(rightStack_, 2);
   connect(newB, &QToolButton::clicked, this, &MainWindow::profileNew);
   connect(impB, &QToolButton::clicked, this, &MainWindow::profileImport);
@@ -454,7 +487,7 @@ QWidget* MainWindow::buildRightPanel() {
   sr->setContentsMargins(12, 4, 12, 14);
   sr->addWidget(sliceBtn_);
   v->addLayout(sr);
-  connect(sliceBtn_, &QPushButton::clicked, this, [this] { modes_->setCurrentIndex(2); });
+  connect(sliceBtn_, &QPushButton::clicked, this, [this] { modes_->setCurrentIndex(kModeSlice); });
   return panel;
 }
 
@@ -629,6 +662,8 @@ QWidget* MainWindow::buildTransformPages() {
       }
       applyFields();
     });
+  transformPages_->addWidget(buildHollowPage());
+  transformPages_->addWidget(buildHolePage());
   return transformPages_;
 }
 
@@ -800,7 +835,11 @@ void MainWindow::buildUi() {
   auto* cv = new QVBoxLayout(center);
   cv->setContentsMargins(0, 0, 0, 0);
   cv->setSpacing(0);
-  cv->addWidget(buildToolbar());
+  toolbars_ = new QStackedWidget;
+  toolbars_->setFixedHeight(62);
+  toolbars_->addWidget(buildToolbar());
+  toolbars_->addWidget(buildRepairToolbar());
+  cv->addWidget(toolbars_);
   view_ = new Viewport(&scene_);
   cv->addWidget(view_, 1);
   cv->addWidget(buildPrinterBar());
@@ -845,10 +884,13 @@ void MainWindow::buildUi() {
 
   // wiring
   connect(modes_, &QTabBar::currentChanged, this, [this](int i) {
-    rightStack_->setCurrentIndex(i == 1 ? 1 : 0);
-    view_->setSupportEdit(i == 1);
-    if (i == 2) showSlicePage();
+    rightStack_->setCurrentIndex(i == kModeSupports ? 1 : i == kModeRepair ? 2 : 0);
+    toolbars_->setCurrentIndex(i == kModeRepair ? 1 : 0);
+    view_->setSupportEdit(i == kModeSupports);
+    if (i != kModePrepare && panel_ != ToolPanel::None) setPanel(ToolPanel::None);
+    if (i == kModeSlice) showSlicePage();
     else stack_->setCurrentIndex(0);
+    refreshRepairPanel();
   });
   connect(stack_, &QStackedWidget::currentChanged, this, [this](int) { updatePrepareActions(); });
   updatePrepareActions();
@@ -894,6 +936,8 @@ void MainWindow::setProjectName(const QString& name) {
 
 void MainWindow::setTool(Viewport::Tool t) {
   tool_ = t;
+  panel_ = ToolPanel::None;
+  view_->setHoleEdit(false);
   view_->setTool(t);
   // the buttons form an exclusive group: checking one unchecks the others
   (t == Viewport::Tool::Move     ? moveBtn_
@@ -902,19 +946,36 @@ void MainWindow::setTool(Viewport::Tool t) {
                                  : selectBtn_)
       ->setChecked(true);
   const int page = t == Viewport::Tool::Move ? 0 : t == Viewport::Tool::Rotate ? 1 : t == Viewport::Tool::Scale ? 2 : -1;
-  if (page >= 0) {
-    transformPages_->setCurrentIndex(page);
-    // only the visible page sizes the floating window
-    for (int i = 0; i < transformPages_->count(); ++i)
-      transformPages_->widget(i)->setSizePolicy(i == page ? QSizePolicy::Preferred : QSizePolicy::Ignored,
-                                                i == page ? QSizePolicy::Preferred : QSizePolicy::Ignored);
-    floatTitle_->setText(page == 0 ? u8("Перемещение") : page == 1 ? u8("Поворот") : u8("Масштаб"));
-  }
+  if (page >= 0) showToolPage(page, page == 0 ? u8("Перемещение") : page == 1 ? u8("Поворот") : u8("Масштаб"));
   updateFloatPanel();
 }
 
+void MainWindow::showToolPage(int page, const QString& title) {
+  transformPages_->setCurrentIndex(page);
+  // only the visible page sizes the floating window
+  for (int i = 0; i < transformPages_->count(); ++i)
+    transformPages_->widget(i)->setSizePolicy(i == page ? QSizePolicy::Preferred : QSizePolicy::Ignored,
+                                              i == page ? QSizePolicy::Preferred : QSizePolicy::Ignored);
+  floatTitle_->setText(title);
+}
+
+void MainWindow::setPanel(ToolPanel p) {
+  setTool(Viewport::Tool::None);
+  panel_ = p;
+  view_->setHoleEdit(p == ToolPanel::Hole);
+  if (p == ToolPanel::Hollow) showToolPage(kPageHollow, u8("Полость"));
+  if (p == ToolPanel::Hole) showToolPage(kPageHole, u8("Отверстие"));
+  refreshToolPanels();
+  updateFloatPanel();
+}
+
+void MainWindow::togglePanel(ToolPanel p) {
+  if (modes_->currentIndex() != kModePrepare) modes_->setCurrentIndex(kModePrepare);
+  setPanel(panel_ == p ? ToolPanel::None : p);
+}
+
 void MainWindow::updateFloatPanel() {
-  const bool show = tool_ != Viewport::Tool::None && scene_.selectedCount() > 0;
+  const bool show = panel_ != ToolPanel::None || (tool_ != Viewport::Tool::None && scene_.selectedCount() > 0);
   floatPanel_->setVisible(show);
   if (show) floatPanel_->adjustSize();
   layoutOverlays();
@@ -1146,6 +1207,13 @@ void MainWindow::buildCommands() {
 
   // File
   addCmd(mFile, gFile, "file.new", u8("Новый проект"), "Ctrl+N", [this] { newProject(); });
+  addCmd(mFile, gFile, "file.openProject", u8("Открыть проект…"), "", [this] {
+    const QString p = QFileDialog::getOpenFileName(this, u8("Открыть проект"), state_.lastDir, u8("Проект (*.rsproj)"));
+    if (!p.isEmpty()) openProject(p);
+  }, false);
+  addCmd(mFile, gFile, "file.save", u8("Сохранить проект"), "Ctrl+S", [this] { saveProject(false); }, false);
+  addCmd(mFile, gFile, "file.saveAs", u8("Сохранить проект как…"), "", [this] { saveProject(true); }, false);
+  mFile->addSeparator();
   addCmd(mFile, gFile, "file.open", u8("Открыть модели…"), "Ctrl+O", [this] { openFiles(); });
   addCmd(mFile, gFile, "file.openFolder", u8("Открыть папку с моделями…"), "Ctrl+Shift+O", [this] { openFolder(); });
   addCmd(mFile, gFile, "file.export", u8("Экспорт STL…"), "Ctrl+E", [this] { exportStl(); });
@@ -1157,7 +1225,7 @@ void MainWindow::buildCommands() {
   }, false);
   addCmd(mFile, gFile, "file.slice", u8("Нарезка"), "Ctrl+Shift+S",
          [this] {
-           if (stack_->currentWidget() != slicePage_) modes_->setCurrentIndex(2);
+           if (stack_->currentWidget() != slicePage_) modes_->setCurrentIndex(kModeSlice);
            else if (!slicePage_->running()) slicePage_->startSlice();
          },
          false);
@@ -1252,12 +1320,41 @@ void MainWindow::buildCommands() {
   // Supports
   auto* mSupport = new QMenu(gSupport, hamburger_);
   hamburger_->insertMenu(mView->menuAction(), mSupport);
-  addCmd(mSupport, gSupport, "support.mode", u8("Режим «Поддержки»"), "", [this] { modes_->setCurrentIndex(1); });
+  addCmd(mSupport, gSupport, "support.mode", u8("Режим «Поддержки»"), "", [this] { modes_->setCurrentIndex(kModeSupports); });
   addCmd(mSupport, gSupport, "support.auto", u8("Авто-поддержки для выбранных (или всех) моделей"), "",
          [this] { runAutoSupports(); });
   addCmd(mSupport, gSupport, "support.clear", u8("Удалить поддержки выбранных (или всех) моделей"), "", [this] {
     const int n = scene_.clearSupports(supportTargets());
     statusBar()->showMessage(n ? u8("Поддержки удалены у моделей: %1").arg(n) : u8("Поддержек нет"), 4000);
+  });
+
+  // Repair, hollowing, drain holes
+  const QString gTools = u8("Ремонт и полость");
+  auto* mTools = new QMenu(gTools, hamburger_);
+  hamburger_->insertMenu(mView->menuAction(), mTools);
+  rs::RepairOptions holesOnly, orientOnly, shellsOnly;
+  orientOnly.closeHoles = false;
+  shellsOnly.orient = shellsOnly.closeHoles = false;
+  shellsOnly.removeExcess = true;
+  addCmd(mTools, gTools, "repair.mode", u8("Режим «Ремонт»"), "", [this] { modes_->setCurrentIndex(kModeRepair); });
+  addCmd(mTools, gTools, "repair.detect", u8("Найти ошибки выбранных (или всех) моделей"), "",
+         [this] { runMeshJob(MeshAction::Check); });
+  addCmd(mTools, gTools, "repair.basic", u8("Базовый ремонт выбранных (или всех) моделей"), "",
+         [this] { runMeshJob(MeshAction::Repair); });
+  addCmd(mTools, gTools, "repair.holes", u8("Закрыть все дыры"), "", [this, holesOnly] { runMeshJob(MeshAction::Repair, holesOnly); });
+  addCmd(mTools, gTools, "repair.orient", u8("Исправить ориентацию граней"), "",
+         [this, orientOnly] { runMeshJob(MeshAction::Repair, orientOnly); });
+  addCmd(mTools, gTools, "repair.shells", u8("Убрать лишние оболочки"), "",
+         [this, shellsOnly] { runMeshJob(MeshAction::Repair, shellsOnly); });
+  mTools->addSeparator();
+  addCmd(mTools, gTools, "hollow.panel", u8("Полость…"), "", [this] { togglePanel(ToolPanel::Hollow); });
+  addCmd(mTools, gTools, "hollow.run", u8("Сделать полость в выбранных (или всех) моделях"), "",
+         [this] { runMeshJob(MeshAction::Hollow); });
+  addCmd(mTools, gTools, "hollow.remove", u8("Убрать полость"), "", [this] { removeHollow(); });
+  addCmd(mTools, gTools, "hole.panel", u8("Отверстие…"), "", [this] { togglePanel(ToolPanel::Hole); });
+  addCmd(mTools, gTools, "hole.clear", u8("Убрать отверстия выбранных (или всех) моделей"), "", [this] {
+    const int n = scene_.clearHoles(supportTargets());
+    statusBar()->showMessage(n ? u8("Отверстия убраны у моделей: %1").arg(n) : u8("Отверстий нет"), 4000);
   });
 
   // View
@@ -1303,6 +1400,7 @@ void MainWindow::buildCommands() {
                             "сохранятся.\n\nThe language changes after a restart. Restart now? The models on the "
                             "plate are not kept."));
       if (answer != QMessageBox::Yes) return;
+      skipClosePrompt_ = true;
       QProcess::startDetached(QCoreApplication::applicationFilePath(), {});
       close();
     });
@@ -1375,7 +1473,8 @@ void MainWindow::centerSelection() {
 void MainWindow::newProject() {
   scene_.clearAll();
   setProjectName({});
-  if (stack_->currentIndex() != 0) modes_->setCurrentIndex(0);
+  projectPath_.clear();
+  if (stack_->currentIndex() != 0) modes_->setCurrentIndex(kModePrepare);
   statusBar()->showMessage(u8("Проект очищен. Ctrl+Z вернёт модели"), 5000);
 }
 
@@ -2052,7 +2151,14 @@ bool MainWindow::waitForLoading(int timeoutMs) {
   return !load_;
 }
 
-int MainWindow::loadModels(const QStringList& paths) {
+int MainWindow::loadModels(const QStringList& given) {
+  // a project among the files opens as a project
+  QStringList paths;
+  for (const QString& p : given) {
+    if (p.endsWith(".rsproj", Qt::CaseInsensitive)) openProject(p);
+    else paths << p;
+  }
+  if (paths.isEmpty()) return 0;
   const QStringList files = expandPaths(paths);
   if (files.isEmpty()) {
     statusBar()->showMessage(u8("Модели не найдены (STL, OBJ, 3MF, PLY)"), 5000);
@@ -2147,7 +2253,8 @@ void MainWindow::finishLoading() {
 
 void MainWindow::openFiles() {
   const QStringList files = QFileDialog::getOpenFileNames(
-      this, u8("Открыть модели"), state_.lastDir, u8("Модели (*.stl *.obj *.3mf *.ply);;Все файлы (*)"));
+      this, u8("Открыть модели"), state_.lastDir,
+      u8("Модели и проекты (*.stl *.obj *.3mf *.ply *.rsproj);;Все файлы (*)"));
   if (files.isEmpty()) return;
   loadModels(files);
   state_.save();
@@ -2170,6 +2277,8 @@ void MainWindow::exportStl() {
   if (p.isEmpty()) return;
   std::string err;
   if (!rs::saveSTL(p.toStdString(), m, err)) QMessageBox::warning(this, "STL", QString::fromStdString(err));
+  else if (!scene_.combinedCuts().empty())
+    statusBar()->showMessage(u8("Отверстия вырезаются только при нарезке: в этом STL их нет"), 8000);
 }
 
 void MainWindow::autoArrange() {
@@ -2198,7 +2307,7 @@ void MainWindow::showSlicePage() {
   stack_->setCurrentIndex(1);
   slicePage_->setFocusPolicy(Qt::StrongFocus);  // so Up / Down / PageUp / PageDown reach the layer slider
   slicePage_->setFocus();
-  if (modes_->currentIndex() != 2) modes_->setCurrentIndex(2);
+  if (modes_->currentIndex() != kModeSlice) modes_->setCurrentIndex(kModeSlice);
 }
 
 void MainWindow::dragEnterEvent(QDragEnterEvent* e) {
@@ -2529,9 +2638,535 @@ void MainWindow::addManualSupport(int i, const QVector3D& point, const QVector3D
 bool MainWindow::waitForSupports(int timeoutMs) {
   QElapsedTimer t;
   t.start();
-  while (supportJob_ && t.elapsed() < timeoutMs) {
+  while ((supportJob_ || meshJob_) && t.elapsed() < timeoutMs) {
     QCoreApplication::processEvents(QEventLoop::AllEvents, 30);
     QThread::msleep(5);
   }
-  return !supportJob_;
+  return !supportJob_ && !meshJob_;
+}
+
+// --- repair, hollowing, drain holes
+
+struct MainWindow::MeshJob {
+  // One per distinct mesh (and, for hollowing, size): copies of a model stay copies.
+  struct Task {
+    std::vector<int> rows;
+    std::shared_ptr<rs::Mesh> base, solid;
+    rs::Vec3 scale;
+    std::shared_ptr<rs::Mesh> result, resultSolid;
+    rs::MeshCheck check;
+    rs::RepairReport repair;
+    rs::HollowReport hollow;
+  };
+  MeshAction action = MeshAction::Check;
+  std::vector<Task> tasks;
+  rs::RepairOptions repairOptions;
+  rs::HollowOptions hollowOptions;
+  rs::HollowControl ctl;
+  std::atomic<int> current{0};
+  std::future<void> fut;
+  QTimer tick;
+  QElapsedTimer timer;
+  ~MeshJob() {
+    ctl.cancel = true;
+    if (fut.valid()) fut.wait();
+  }
+};
+
+namespace {
+
+rs::Mat3 diagonal(double x, double y, double z) {
+  rs::Mat3 m;
+  m.m[0] = x;
+  m.m[4] = y;
+  m.m[8] = z;
+  return m;
+}
+
+}  // namespace
+
+QWidget* MainWindow::buildRepairPage(QWidget* header) {
+  auto* detect = new QPushButton(u8("Найти"));
+  detect->setObjectName("primary");
+  tips_.push_back({detect, "repair.detect"});
+  header->layout()->addWidget(detect);
+
+  auto* page = new QWidget;
+  auto* v = new QVBoxLayout(page);
+  v->setContentsMargins(0, 0, 0, 0);
+  v->setSpacing(0);
+  v->addWidget(header);
+  auto* body = new QWidget;
+  auto* f = new QVBoxLayout(body);
+  f->setContentsMargins(14, 2, 12, 8);
+  f->setSpacing(8);
+  repairInfo_ = new QLabel;
+  repairInfo_->setObjectName("muted");
+  repairInfo_->setWordWrap(true);
+  repairInfo_->setTextFormat(Qt::RichText);
+  repairInfo_->setAlignment(Qt::AlignLeft | Qt::AlignTop);
+  f->addWidget(repairInfo_);
+  auto* basic = new QPushButton(u8("Базовый ремонт"));
+  basic->setObjectName("primary");
+  basic->setMinimumHeight(34);
+  basic->setToolTip(u8("Закрывает дыры, разворачивает грани наружу и убирает повторяющиеся треугольники"));
+  tips_.push_back({basic, "repair.basic"});
+  f->addWidget(basic);
+  f->addStretch(1);
+  v->addWidget(body, 1);
+  return page;
+}
+
+QWidget* MainWindow::buildHollowPage() {
+  auto* page = new QWidget;
+  auto* f = new QVBoxLayout(page);
+  f->setContentsMargins(14, 6, 14, 8);
+  f->setSpacing(6);
+  auto* wr = new QHBoxLayout;
+  wr->addWidget(new QLabel(u8("Стенка")));
+  hollowWall_ = dspin(0.5, 20, 0.5, 1, u8(" мм"));
+  hollowWall_->setValue(appSettings().value("hollow/wall", 2.0).toDouble());
+  wr->addWidget(hollowWall_, 1);
+  f->addLayout(wr);
+  auto* dr = new QHBoxLayout;
+  dr->addWidget(new QLabel(u8("Точность")));
+  hollowDetail_ = new QComboBox;
+  hollowDetail_->addItem(u8("Черновая"), 2.0);
+  hollowDetail_->addItem(u8("Обычная"), 3.0);
+  hollowDetail_->addItem(u8("Высокая"), 5.0);
+  hollowDetail_->setCurrentIndex(1);
+  hollowDetail_->setToolTip(u8("Чем выше, тем точнее внутренняя поверхность и тем дольше расчёт"));
+  dr->addWidget(hollowDetail_, 1);
+  f->addLayout(dr);
+  auto* run = new QPushButton(u8("Сделать полость"));
+  run->setObjectName("primary");
+  run->setMinimumHeight(30);
+  auto* remove = new QPushButton(u8("Убрать полость"));
+  tips_.push_back({run, "hollow.run"});
+  tips_.push_back({remove, "hollow.remove"});
+  f->addWidget(run);
+  f->addWidget(remove);
+  hollowInfo_ = new QLabel;
+  hollowInfo_->setObjectName("muted");
+  hollowInfo_->setWordWrap(true);
+  f->addWidget(hollowInfo_);
+  connect(hollowWall_, qOverload<double>(&QDoubleSpinBox::valueChanged), this,
+          [](double w) { appSettings().setValue("hollow/wall", w); });
+  return page;
+}
+
+QWidget* MainWindow::buildHolePage() {
+  auto* page = new QWidget;
+  auto* f = new QVBoxLayout(page);
+  f->setContentsMargins(14, 6, 14, 8);
+  f->setSpacing(6);
+  auto* hint = new QLabel(u8("Щелчок по модели ставит отверстие, Ctrl+щелчок по отверстию убирает его"));
+  hint->setObjectName("muted");
+  hint->setWordWrap(true);
+  f->addWidget(hint);
+  auto* dr = new QHBoxLayout;
+  dr->addWidget(new QLabel(u8("Диаметр")));
+  holeDiameter_ = dspin(0.5, 30, 0.5, 1, u8(" мм"));
+  holeDiameter_->setValue(appSettings().value("hole/diameter", 3.0).toDouble());
+  dr->addWidget(holeDiameter_, 1);
+  f->addLayout(dr);
+  auto* lr = new QHBoxLayout;
+  lr->addWidget(new QLabel(u8("Глубина")));
+  holeDepth_ = dspin(0.5, 100, 0.5, 1, u8(" мм"));
+  holeDepth_->setValue(appSettings().value("hole/depth", 5.0).toDouble());
+  holeDepth_->setToolTip(u8("В полой модели отверстие всегда проходит стенку насквозь"));
+  lr->addWidget(holeDepth_, 1);
+  f->addLayout(lr);
+  auto* clear = new QPushButton(u8("Убрать отверстия"));
+  tips_.push_back({clear, "hole.clear"});
+  f->addWidget(clear);
+  holeInfo_ = new QLabel;
+  holeInfo_->setObjectName("muted");
+  holeInfo_->setWordWrap(true);
+  f->addWidget(holeInfo_);
+  connect(holeDiameter_, qOverload<double>(&QDoubleSpinBox::valueChanged), this,
+          [](double d) { appSettings().setValue("hole/diameter", d); });
+  connect(holeDepth_, qOverload<double>(&QDoubleSpinBox::valueChanged), this,
+          [](double d) { appSettings().setValue("hole/depth", d); });
+  connect(view_, &Viewport::holeAddRequested, this, &MainWindow::addHoleAt);
+  connect(view_, &Viewport::holeRemoveRequested, this, [this](int i, int k) {
+    scene_.removeHole(i, k);
+    statusBar()->showMessage(u8("Отверстие убрано"), 3000);
+  });
+  return page;
+}
+
+void MainWindow::refreshToolPanels() {
+  if (panel_ == ToolPanel::None) return;
+  const std::vector<int> rows = supportTargets();
+  if (panel_ == ToolPanel::Hollow && hollowInfo_) {
+    if (rows.empty()) {
+      hollowInfo_->setText(u8("Нет моделей"));
+    } else {
+      double now = 0, solid = 0;
+      int hollow = 0;
+      for (int i : rows) {
+        const ModelItem& m = scene_.at(i);
+        const double v = std::fabs(m.world.volume());
+        now += v;
+        if (m.solid) {
+          ++hollow;
+          solid += std::fabs(m.solid->volume() * m.pl.scale.x * m.pl.scale.y * m.pl.scale.z);
+        } else {
+          solid += v;
+        }
+      }
+      hollowInfo_->setText(hollow ? u8("Смолы: %1 мл вместо %2 мл (полых моделей: %3 из %4)")
+                                        .arg(now / 1000.0, 0, 'f', 1)
+                                        .arg(solid / 1000.0, 0, 'f', 1)
+                                        .arg(hollow)
+                                        .arg(rows.size())
+                                  : u8("Модели сплошные: %1 мл смолы. Полости нужно отверстие для слива.")
+                                        .arg(now / 1000.0, 0, 'f', 1));
+    }
+  }
+  if (panel_ == ToolPanel::Hole && holeInfo_) {
+    int holes = 0;
+    bool hollowWithout = false;
+    for (int i : rows) {
+      const ModelItem& m = scene_.at(i);
+      holes += static_cast<int>(m.holes.size());
+      hollowWithout |= m.solid && m.holes.empty();
+    }
+    QString t = u8("Отверстий: %1. Они вырезаются при нарезке.").arg(holes);
+    if (hollowWithout) t += u8("\nВ полой модели без отверстия останется жидкая смола.");
+    holeInfo_->setText(t);
+  }
+  if (floatPanel_->isVisible()) floatPanel_->adjustSize();
+}
+
+void MainWindow::refreshRepairPanel() {
+  if (!repairInfo_ || !modes_ || modes_->currentIndex() != kModeRepair) return;
+  const std::vector<int> rows = supportTargets();
+  if (rows.empty()) {
+    repairInfo_->setText(u8("Нет моделей"));
+    return;
+  }
+  QString html;
+  std::map<const rs::Mesh*, bool> shown;
+  int listed = 0, hidden = 0;
+  for (int i : rows) {
+    const ModelItem& m = scene_.at(i);
+    if (shown[m.base.get()]) continue;  // copies have the same errors
+    shown[m.base.get()] = true;
+    if (listed == 6) {
+      ++hidden;
+      continue;
+    }
+    ++listed;
+    html += "<p style='margin:8px 0 2px 0; color:#d8dade'>" + m.name.toHtmlEscaped() + "</p>";
+    const auto found = checks_.find(m.base.get());
+    if (found == checks_.end()) {
+      html += "<p style='margin:0'>" + u8("Не проверена: нажмите «Найти»") + "</p>";
+      continue;
+    }
+    const rs::MeshCheck& c = found->second.second;
+    html += "<table width='100%' cellspacing='0' cellpadding='1'>";
+    auto row = [&html](const QString& name, int n) {
+      html += QString("<tr><td>%1</td><td align='right' style='color:%2'>%3</td></tr>")
+                  .arg(name, n ? QStringLiteral("#e26a6a") : QStringLiteral("#d8dade"))
+                  .arg(n);
+    };
+    row(u8("Лишние оболочки"), c.excessShells);
+    row(u8("Дыры"), c.holes);
+    row(u8("Плохие рёбра"), c.badEdges);
+    row(u8("Перевёрнутые рёбра"), c.flippedEdges);
+    row(u8("Повторы треугольников"), c.duplicates);
+    html += "</table>";
+  }
+  if (hidden) html += "<p>" + u8("… и ещё %1").arg(hidden) + "</p>";
+  repairInfo_->setText(html);
+}
+
+void MainWindow::runMeshJob(MeshAction action, const rs::RepairOptions& options) {
+  if (meshJob_ || supportJob_ || load_) {
+    statusBar()->showMessage(u8("Дождитесь окончания текущей операции"), 4000);
+    return;
+  }
+  const std::vector<int> rows = supportTargets();
+  if (rows.empty()) {
+    statusBar()->showMessage(u8("Нет моделей"), 4000);
+    return;
+  }
+  auto job = std::make_shared<MeshJob>();
+  job->action = action;
+  job->repairOptions = options;
+  if (action == MeshAction::Hollow) {
+    job->hollowOptions.wall = hollowWall_->value();
+    job->hollowOptions.voxel = hollowWall_->value() / hollowDetail_->currentData().toDouble();
+  }
+  for (int i : rows) {
+    const ModelItem& m = scene_.at(i);
+    const rs::Vec3 size{std::fabs(m.pl.scale.x), std::fabs(m.pl.scale.y), std::fabs(m.pl.scale.z)};
+    auto same = std::find_if(job->tasks.begin(), job->tasks.end(), [&](const MeshJob::Task& t) {
+      return t.base == m.base && (action != MeshAction::Hollow || rs::length(t.scale - size) < 1e-9);
+    });
+    if (same == job->tasks.end()) {
+      job->tasks.emplace_back();
+      same = job->tasks.end() - 1;
+      same->base = m.base;
+      same->solid = m.solid;
+      same->scale = size;
+    }
+    same->rows.push_back(i);
+  }
+  MeshJob* j = job.get();
+  job->timer.start();
+  job->fut = std::async(std::launch::async, [j] {
+    for (size_t k = 0; k < j->tasks.size() && !j->ctl.cancel; ++k) {
+      j->current = static_cast<int>(k);
+      j->ctl.percent = 0;
+      MeshJob::Task& t = j->tasks[k];
+      if (j->action == MeshAction::Check) {
+        t.check = rs::checkMesh(*t.base);
+      } else if (j->action == MeshAction::Repair) {
+        t.result = std::make_shared<rs::Mesh>(rs::repairMesh(*t.base, &t.repair, j->repairOptions));
+        if (t.solid) t.resultSolid = std::make_shared<rs::Mesh>(rs::repairMesh(*t.solid, nullptr, j->repairOptions));
+      } else {
+        // the wall is meant in mm on the plate, so the cavity is worked out at the size the model has now
+        const std::shared_ptr<rs::Mesh> source = t.solid ? t.solid : t.base;
+        rs::Mesh closed = *source;
+        if (!rs::checkMesh(closed).ok() || closed.volume() <= 0) closed = rs::repairMesh(closed, &t.repair);
+        rs::Mesh sized = closed;
+        sized.transform(diagonal(t.scale.x, t.scale.y, t.scale.z));
+        rs::Mesh shell = rs::hollowShell(sized, j->hollowOptions, &t.hollow, &j->ctl);
+        if (shell.empty()) continue;
+        shell.transform(diagonal(1.0 / t.scale.x, 1.0 / t.scale.y, 1.0 / t.scale.z));
+        closed.append(shell);
+        t.result = std::make_shared<rs::Mesh>(std::move(closed));
+        t.resultSolid = source;
+      }
+    }
+  });
+  meshJob_ = job;
+  connect(&job->tick, &QTimer::timeout, this, &MainWindow::meshTick);
+  job->tick.start(100);
+  meshTick();
+}
+
+void MainWindow::meshTick() {
+  const std::shared_ptr<MeshJob> job = meshJob_;
+  if (!job) return;
+  if (job->fut.wait_for(std::chrono::seconds(0)) != std::future_status::ready) {
+    const int n = static_cast<int>(job->tasks.size()), k = job->current + 1;
+    const QString what = job->action == MeshAction::Check    ? u8("Проверка")
+                         : job->action == MeshAction::Repair ? u8("Ремонт")
+                                                             : u8("Полость");
+    if (job->action == MeshAction::Hollow)
+      showProgress(u8("%1: модель %2 из %3").arg(what).arg(k).arg(n), (k - 1) * 100 + job->ctl.percent, n * 100,
+                   [job] { job->ctl.cancel = true; });
+    else
+      showProgress(u8("%1: модель %2 из %3").arg(what).arg(k).arg(n), 0, 0, {});
+    return;
+  }
+  job->tick.stop();
+  job->fut.get();
+  meshJob_.reset();
+  hideProgress();
+  if (job->ctl.cancel) {
+    statusBar()->showMessage(u8("Отменено"), 4000);
+    return;
+  }
+
+  if (job->action == MeshAction::Check) {
+    checks_.clear();
+    int problems = 0;
+    for (const MeshJob::Task& t : job->tasks) {
+      checks_[t.base.get()] = {t.base, t.check};
+      problems += t.check.ok() && t.check.excessShells == 0 ? 0 : 1;
+    }
+    refreshRepairPanel();
+    const QString line = problems ? u8("Модели с ошибками: %1 из %2").arg(problems).arg(job->tasks.size())
+                                  : u8("Ошибок нет: моделей проверено %1").arg(job->tasks.size());
+    showToast({line}, problems == 0);
+    statusBar()->showMessage(line, 6000);
+    return;
+  }
+
+  // the models may have been changed or removed meanwhile: those stay as they are
+  bool any = false;
+  for (const MeshJob::Task& t : job->tasks)
+    for (int r : t.rows) any |= t.result && r < scene_.count() && scene_.at(r).base == t.base;
+  if (any) {
+    scene_.beginBatch();
+    for (const MeshJob::Task& t : job->tasks) {
+      if (!t.result) continue;
+      for (int r : t.rows) {
+        if (r >= scene_.count() || scene_.at(r).base != t.base) continue;
+        if (job->action == MeshAction::Hollow) scene_.setBase(r, t.result, t.resultSolid, job->hollowOptions.wall);
+        else scene_.setBase(r, t.result, t.resultSolid, scene_.at(r).wall);
+      }
+    }
+    scene_.endBatch();
+  }
+
+  QStringList lines;
+  bool ok = true;
+  if (job->action == MeshAction::Repair) {
+    checks_.clear();
+    rs::RepairReport sum;
+    int bad = 0;
+    for (const MeshJob::Task& t : job->tasks) {
+      if (t.result) checks_[t.result.get()] = {t.result, t.repair.after};
+      sum.holesFilled += t.repair.holesFilled;
+      sum.facesFlipped += t.repair.facesFlipped;
+      sum.shellsTurned += t.repair.shellsTurned;
+      sum.duplicatesRemoved += t.repair.duplicatesRemoved;
+      sum.shellsRemoved += t.repair.shellsRemoved;
+      bad += t.repair.after.ok() ? 0 : 1;
+    }
+    QStringList done;
+    if (sum.holesFilled) done << u8("дыр закрыто: %1").arg(sum.holesFilled);
+    if (sum.facesFlipped + sum.shellsTurned) done << u8("граней развёрнуто: %1").arg(sum.facesFlipped + sum.shellsTurned);
+    if (sum.duplicatesRemoved) done << u8("повторов убрано: %1").arg(sum.duplicatesRemoved);
+    if (sum.shellsRemoved) done << u8("оболочек убрано: %1").arg(sum.shellsRemoved);
+    lines << (done.isEmpty() ? u8("Ремонт: исправлять нечего") : u8("Ремонт: ") + done.join(", "));
+    if (bad) {
+      lines << u8("Ошибки остались у моделей: %1").arg(bad);
+      ok = false;
+    }
+    refreshRepairPanel();
+  } else {
+    int made = 0, failed = 0, repaired = 0;
+    double cavity = 0;
+    for (const MeshJob::Task& t : job->tasks) {
+      made += t.result ? 1 : 0;
+      failed += t.result ? 0 : 1;
+      cavity += t.hollow.cavityVolume;
+      repaired += t.repair.holesFilled + t.repair.facesFlipped + t.repair.shellsTurned > 0 ? 1 : 0;
+    }
+    if (made) lines << u8("Полость готова: смолы меньше на %1 мл").arg(cavity / 1000.0, 0, 'f', 1);
+    if (repaired) lines << u8("Перед этим починены модели: %1").arg(repaired);
+    if (failed) {
+      lines << u8("Стенка заняла бы всю модель, полости нет: %1").arg(failed);
+      ok = false;
+    }
+    refreshToolPanels();
+  }
+  showToast(lines, ok);
+  statusBar()->showMessage(lines.join(" · "), 8000);
+}
+
+void MainWindow::removeHollow() {
+  std::vector<int> rows;
+  for (int i : supportTargets())
+    if (scene_.at(i).solid) rows.push_back(i);
+  if (rows.empty()) {
+    statusBar()->showMessage(u8("Полых моделей нет"), 4000);
+    return;
+  }
+  scene_.beginBatch();
+  for (int i : rows) scene_.setBase(i, scene_.at(i).solid);
+  scene_.endBatch();
+  statusBar()->showMessage(u8("Полость убрана у моделей: %1").arg(rows.size()), 4000);
+}
+
+void MainWindow::addHoleAt(int i, const QVector3D& point, const QVector3D& normal) {
+  if (i < 0 || i >= scene_.count()) return;
+  const ModelItem& m = scene_.at(i);
+  // through the wall of a hollow model, whatever depth is set
+  const double depth = m.solid ? std::max(holeDepth_->value(), m.wall + 1.0) : holeDepth_->value();
+  scene_.addHole(i, {point.x(), point.y(), point.z()}, {-normal.x(), -normal.y(), -normal.z()}, holeDiameter_->value() / 2,
+                 depth);
+  statusBar()->showMessage(u8("Отверстие поставлено"), 3000);
+}
+
+// --- project files
+
+bool MainWindow::saveProject(bool askPath) {
+  QString path = projectPath_;
+  if (askPath || path.isEmpty()) {
+    const QString name = projectName_.isEmpty() ? QStringLiteral("project") : projectName_;
+    path = QFileDialog::getSaveFileName(this, u8("Сохранить проект"), QDir(state_.lastDir).filePath(name + ".rsproj"),
+                                        u8("Проект (*.rsproj)"));
+    if (path.isEmpty()) return false;
+    if (!path.endsWith(".rsproj", Qt::CaseInsensitive)) path += ".rsproj";
+  }
+  return saveProjectTo(path);
+}
+
+bool MainWindow::saveProjectTo(const QString& path) {
+  QJsonObject extra;
+  extra["printer"] = QString::fromStdString(state_.printerId);
+  if (state_.profileIndex >= 0 && state_.profileIndex < static_cast<int>(state_.profiles.size()))
+    extra["profile"] = state_.profiles[static_cast<size_t>(state_.profileIndex)].name;
+  QApplication::setOverrideCursor(Qt::WaitCursor);
+  QString err;
+  const bool ok = scene_.saveProject(path, extra, &err);
+  QApplication::restoreOverrideCursor();
+  if (!ok) {
+    QMessageBox::warning(this, u8("Не удалось сохранить проект"), err);
+    return false;
+  }
+  projectPath_ = path;
+  setProjectName(QFileInfo(path).completeBaseName());
+  state_.lastDir = QFileInfo(path).absolutePath();
+  dirty_ = false;
+  statusBar()->showMessage(u8("Проект сохранён: %1").arg(QDir::toNativeSeparators(path)), 6000);
+  return true;
+}
+
+bool MainWindow::openProject(const QString& path) {
+  if (meshJob_ || supportJob_ || load_) {
+    statusBar()->showMessage(u8("Дождитесь окончания текущей операции"), 4000);
+    return false;
+  }
+  if (!skipClosePrompt_ && !confirmDiscard()) return false;
+  QApplication::setOverrideCursor(Qt::WaitCursor);
+  QJsonObject extra;
+  QString err;
+  const bool ok = scene_.loadProject(path, &extra, &err);
+  QApplication::restoreOverrideCursor();
+  if (!ok) {
+    QMessageBox::warning(this, u8("Не удалось открыть проект"), err);
+    return false;
+  }
+  checks_.clear();
+  const std::string printer = extra["printer"].toString().toStdString();
+  QString note;
+  if (!printer.empty() && printer != state_.printerId) {
+    if (state_.selectPrinter(printer)) state_.addToMyPrinters(printer);
+    else note = u8(" · принтера проекта нет в списке, оставлен текущий");
+  }
+  const QString profile = extra["profile"].toString();
+  for (int i = 0; i < static_cast<int>(state_.profiles.size()); ++i)
+    if (state_.profiles[static_cast<size_t>(i)].name == profile && i != state_.profileIndex) state_.applyProfile(i);
+  state_.lastDir = QFileInfo(path).absolutePath();
+  state_.save();
+  printerChanged();
+  projectPath_ = path;
+  setProjectName(QFileInfo(path).completeBaseName());
+  if (modes_->currentIndex() != kModePrepare) modes_->setCurrentIndex(kModePrepare);
+  view_->fitAll();
+  dirty_ = false;
+  statusBar()->showMessage(u8("Проект открыт: %1").arg(QFileInfo(path).fileName()) + note, 6000);
+  return true;
+}
+
+bool MainWindow::confirmDiscard() {
+  int models = 0;
+  for (int p = 0; p < scene_.plateCount(); ++p) models += scene_.plateModelCount(p);
+  if (!dirty_ || models == 0) return true;
+  QMessageBox box(this);
+  box.setWindowTitle(u8("Несохранённые изменения"));
+  box.setText(u8("Сохранить проект перед тем, как продолжить?"));
+  auto* save = box.addButton(u8("Сохранить"), QMessageBox::AcceptRole);
+  auto* drop = box.addButton(u8("Не сохранять"), QMessageBox::DestructiveRole);
+  box.addButton(u8("Отмена"), QMessageBox::RejectRole);
+  box.exec();
+  if (box.clickedButton() == save) return saveProject(false);
+  return box.clickedButton() == drop;
+}
+
+void MainWindow::closeEvent(QCloseEvent* e) {
+  if (!skipClosePrompt_ && !confirmDiscard()) {
+    e->ignore();
+    return;
+  }
+  QMainWindow::closeEvent(e);
 }

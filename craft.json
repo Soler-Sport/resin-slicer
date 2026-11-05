@@ -1,0 +1,89 @@
+{
+  "version": 2,
+  "name": "CHITUBOX Pro",
+  "request": "Make my own version of this app",
+  "target": {
+    "kind": "local",
+    "path": "C:\\Program Files\\CHITUBOX Pro\\CHITUBOX Pro.exe"
+  },
+  "stack": "Rust + egui (eframe)",
+  "status": "ready",
+  "note": "Ready: all 2 checks pass.",
+  "created_ms": 1793784142046,
+  "updated_ms": 1793808673619,
+  "checks": [
+    {
+      "round": 1,
+      "check": "build",
+      "passed": false,
+      "similarity": null,
+      "note": "Couldn't run the build: cargo could not be started: Невозможно пройти путь, поскольку он содержит недоверенную точку подключения. (os error 448)",
+      "artifacts": [],
+      "at_ms": 1793787356623
+    },
+    {
+      "round": 2,
+      "check": "build",
+      "passed": true,
+      "similarity": null,
+      "note": "Build succeeded.",
+      "artifacts": [],
+      "at_ms": 1793787460301
+    },
+    {
+      "round": 2,
+      "check": "app-screenshot",
+      "passed": true,
+      "similarity": null,
+      "note": "The program starts and draws (1440×900). It looks about 82% like reference/picture-1.png.",
+      "artifacts": [
+        "checks\\round-2\\screenshot.png"
+      ],
+      "at_ms": 1793787462684
+    },
+    {
+      "round": 3,
+      "check": "build",
+      "passed": true,
+      "similarity": null,
+      "note": "Build succeeded.",
+      "artifacts": [],
+      "at_ms": 1793808671103
+    },
+    {
+      "round": 3,
+      "check": "app-screenshot",
+      "passed": true,
+      "similarity": null,
+      "note": "The program starts and draws (1440×900). It looks about 82% like reference/picture-1.png.",
+      "artifacts": [
+        "checks\\round-3\\screenshot.png"
+      ],
+      "at_ms": 1793808673611
+    }
+  ],
+  "agent_session": "bbe4b1a3-ceeb-4bc1-8621-01e0def0c8a4",
+  "allowed_actions": [],
+  "last_reply": "Ремонт, полость, поддержки и выбор модели мышью теперь работают на всех ядрах: на модели примерно в 2 млн треугольников ремонт ускорился с 9,2 до 2,2 с, полость с 6,6 до 0,9 с, а точки поддержек с 7,6 до 3,8 с; нарезка и так была быстрой (около 1,5 с), и её я не менял.\nЗаодно исправлено возможное вечное зависание при создании полости на плотных моделях; тесты подтвердили, что при 1 и 8 потоках поддержки и ремонт дают одинаковый результат, а полость — тот же объём и число треугольников (ускорение выбора мышью отдельно не замерялось), но на замере форма полости немного изменилась из-за этого исправления (453 484 треугольника вместо 453 392).\nПроверка Craft Anything пройдена, внешний вид не менялся и на свежем снимке по-прежнему близок к вашему снимку главного окна, но её 82% — это сравнение с обрезком вашей кнопки, а не с окном оригинала; изменения пока не закоммичены.",
+  "asset_budget_usd": 5.0,
+  "generate_assets": false,
+  "app_in_root": true,
+  "start_files": [
+    ".git",
+    ".gitignore",
+    ".gitlab-ci.yml",
+    "CMakeLists.txt",
+    "README.md",
+    "app",
+    "build_f",
+    "build_g",
+    "build_h",
+    "build_msvc.bat",
+    "cli",
+    "core",
+    "data",
+    "docs",
+    "tests",
+    "заметка.md"
+  ]
+}
