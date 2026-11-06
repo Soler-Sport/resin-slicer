@@ -52,10 +52,12 @@ uniform mat4 mvp;
 uniform mat4 model;
 uniform mat3 nmat;
 out vec3 vN;
+out vec3 vP;
 out float vZ;
 void main() {
   vec4 w = model * vec4(pos, 1.0);
   vN = nmat * nrm;
+  vP = w.xyz;
   vZ = w.z;
   gl_Position = mvp * w;
 }
@@ -63,12 +65,18 @@ void main() {
 
 const char* kFrag = R"(#version 330 core
 in vec3 vN;
+in vec3 vP;
 in float vZ;
 uniform vec4 color;
 uniform int flatColor;
 uniform vec3 lightDir;
 uniform float clipZ;
 uniform int overhangs;
+uniform int lit;         // 0 the plain light of gizmo parts, 1 Shadow, 2 Detail
+uniform int orthoView;
+uniform vec3 eye;
+uniform vec3 viewDir;    // towards the eye
+uniform vec3 keyDir;     // the main light: at the camera, a little to the right and up
 out vec4 frag;
 void main() {
   if (vZ > clipZ) discard;
@@ -80,6 +88,15 @@ void main() {
     c = vec3(0.70, 0.72, 0.75);
     if (-n.z > 0.1736) c = vec3(0.93, 0.62, 0.22);
     if (-n.z > 0.6428) c = vec3(0.90, 0.25, 0.22);
+  }
+  if (lit != 0) {
+    vec3 V = orthoView == 1 ? viewDir : normalize(eye - vP);
+    if (dot(n, V) < 0.0) n = -n;  // the side seen: open meshes, and mirrored models keep their normals
+    // matte, no highlight: fitted to the three faces of a cube in the reference (1.00, 0.92, 0.54 of the brightest)
+    vec3 shade = c * (0.35 + 0.89 * max(dot(n, keyDir), 0.0));
+    if (lit == 2) shade *= vec3(0.96, 0.95, 0.97);  // the reference is a little darker and cooler here
+    frag = vec4(shade, color.a);
+    return;
   }
   frag = vec4(c * (0.28 + 0.72 * l), color.a);
 }
@@ -401,6 +418,11 @@ void Viewport::setOrtho(bool on) {
   update();
 }
 
+void Viewport::setLight(Light l) {
+  light_ = l;
+  update();
+}
+
 void Viewport::setShading(Shading s) {
   shading_ = s;
   update();
@@ -602,10 +624,10 @@ QMatrix4x4 Viewport::drawMatrix(const ModelItem& it) const {
   return preview_ * itemMatrix(it);
 }
 
-const Viewport::Gpu* Viewport::supportGpu(const ModelItem& it) const {
+const Viewport::Gpu* Viewport::supportGpu(const ModelItem& it) {
   if (!it.supports || !it.supports->mesh) return nullptr;
   const auto g = baseGpu_.find(it.supports->mesh.get());
-  return g == baseGpu_.end() ? nullptr : &g->second.gpu;
+  return g == baseGpu_.end() ? nullptr : &solidGpu(g->second);
 }
 
 // The supports are stored where they were made: shifted by the model's move since then, plus a running drag.
@@ -657,11 +679,61 @@ void Viewport::draw(const Gpu& g, GLenum mode, const QVector4D& color, bool flat
   g.vbo->release();
 }
 
+namespace {
+
+// Vertex data of a mesh with one normal per triangle corner: the faces around the vertex that turn less than 35 degrees
+// from this one, by area. Curved surfaces come out smooth, the sharp edges of a box stay sharp.
+std::vector<float> smoothVertices(const rs::Mesh& m) {
+  std::vector<rs::Vec3> face(m.t.size());
+  std::vector<uint32_t> start(m.v.size() + 1, 0);
+  for (size_t i = 0; i < m.t.size(); ++i) {
+    const rs::Tri& t = m.t[i];
+    face[i] = rs::cross(m.v[t.b] - m.v[t.a], m.v[t.c] - m.v[t.a]);
+    for (uint32_t v : {t.a, t.b, t.c}) ++start[v + 1];
+  }
+  for (size_t i = 1; i < start.size(); ++i) start[i] += start[i - 1];
+  std::vector<uint32_t> around(start.back()), fill(start.begin(), start.end() - 1);
+  for (size_t i = 0; i < m.t.size(); ++i)
+    for (uint32_t v : {m.t[i].a, m.t[i].b, m.t[i].c}) around[fill[v]++] = static_cast<uint32_t>(i);
+  const double creaseCos = std::cos(35.0 * 3.14159265358979 / 180.0);
+  std::vector<float> out;
+  out.reserve(m.t.size() * 18);
+  for (size_t i = 0; i < m.t.size(); ++i) {
+    const rs::Tri& t = m.t[i];
+    const double li = rs::length(face[i]);
+    for (uint32_t v : {t.a, t.b, t.c}) {
+      rs::Vec3 n = face[i];
+      for (uint32_t k = start[v]; k < start[v + 1]; ++k) {
+        const uint32_t f = around[k];
+        if (f == i) continue;
+        const double lf = rs::length(face[f]);
+        if (li > 0 && lf > 0 && rs::dot(face[i], face[f]) >= creaseCos * li * lf) n = n + face[f];
+      }
+      const double l = rs::length(n);
+      if (l > 0) n = n * (1.0 / l);
+      const rs::Vec3& p = m.v[v];
+      pushV(out, static_cast<float>(p.x), static_cast<float>(p.y), static_cast<float>(p.z), static_cast<float>(n.x),
+            static_cast<float>(n.y), static_cast<float>(n.z));
+    }
+  }
+  return out;
+}
+
+}  // namespace
+
+const Viewport::Gpu& Viewport::solidGpu(BaseGpu& b) {
+  // the facets are what Detail, the wireframe and the overhang colours are about
+  if (light_ == Light::Detail || shading_ == Shading::Wire || shading_ == Shading::Overhangs) return b.gpu;
+  if (!b.smooth.vbo)
+    if (const std::shared_ptr<rs::Mesh> m = b.owner.lock()) b.smooth = upload(smoothVertices(*m));
+  return b.smooth.vbo ? b.smooth : b.gpu;
+}
+
 void Viewport::drawSolid(const Gpu& g, const QVector4D& color, bool surface) {
   const bool lines = polygonMode_ && (shading_ == Shading::Edges || shading_ == Shading::Wire);
   if (shading_ == Shading::Wire && lines) {
     polygonMode_(GL_FRONT_AND_BACK, GL_LINE);
-    draw(g, GL_TRIANGLES, color, true);
+    draw(g, GL_TRIANGLES, QVector4D(color.toVector3D() * 1.8f, color.w()), true);  // lines need more light than faces
     polygonMode_(GL_FRONT_AND_BACK, GL_FILL);
     return;
   }
@@ -670,7 +742,9 @@ void Viewport::drawSolid(const Gpu& g, const QVector4D& color, bool surface) {
     glPolygonOffset(1.f, 1.f);
   }
   if (shading_ == Shading::Overhangs && surface) prog_.setUniformValue("overhangs", 1);
+  prog_.setUniformValue("lit", static_cast<int>(light_));
   draw(g, GL_TRIANGLES, color, false);
+  prog_.setUniformValue("lit", 0);
   prog_.setUniformValue("overhangs", 0);
   if (lines) {
     glDisable(GL_POLYGON_OFFSET_FILL);
@@ -683,7 +757,7 @@ void Viewport::drawSolid(const Gpu& g, const QVector4D& color, bool surface) {
 void Viewport::paintGL() {
   if (!glReady_) return;
   if (dirty_) rebuild();
-  glClearColor(0.129f, 0.129f, 0.129f, 1.f);
+  glClearColor(0.141f, 0.145f, 0.149f, 1.f);
   glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
   glEnable(GL_DEPTH_TEST);
   glEnable(GL_BLEND);
@@ -694,6 +768,14 @@ void Viewport::paintGL() {
   const QMatrix4x4 mvp = projMatrix() * viewMatrix();
   prog_.setUniformValue("mvp", mvp);
   prog_.setUniformValue("lightDir", QVector3D(-0.4f, -0.6f, 0.8f));
+  {
+    const QVector3D right = QVector3D::crossProduct(-eyeDir_, up_).normalized();
+    prog_.setUniformValue("keyDir", (right * 0.30f + up_ * 0.25f + eyeDir_ * 0.92f).normalized());
+    prog_.setUniformValue("viewDir", eyeDir_);
+    prog_.setUniformValue("eye", eyePos());
+    prog_.setUniformValue("orthoView", ortho_ ? 1 : 0);
+    prog_.setUniformValue("lit", 0);
+  }
   auto setModel = [this](const QMatrix4x4& m) {
     prog_.setUniformValue("model", m);
     prog_.setUniformValue("nmat", m.normalMatrix());
@@ -712,13 +794,13 @@ void Viewport::paintGL() {
     shift.translate(plateShift(p));
     setModel(shift);
     const bool here = p == cur;
-    QVector4D plateCol = here ? QVector4D(0.205f, 0.205f, 0.215f, 1.f) : QVector4D(0.18f, 0.18f, 0.19f, 1.f);
+    QVector4D plateCol = here ? QVector4D(0.286f, 0.286f, 0.286f, 1.f) : QVector4D(0.235f, 0.235f, 0.24f, 1.f);
     if (below) plateCol.setW(0.25f);
     draw(platform_, GL_TRIANGLES, plateCol, true);
-    draw(grid_, GL_LINES, QVector4D(0.31f, 0.31f, 0.325f, 1.f), true);
-    draw(border_, GL_LINES, here ? QVector4D(0.78f, 0.80f, 0.82f, 1.f) : QVector4D(0.40f, 0.41f, 0.43f, 1.f), true);
-    draw(frame_, GL_TRIANGLES, QVector4D(0.27f, 0.27f, 0.285f, 1.f), true);
-    draw(frameBorder_, GL_LINES, here ? QVector4D(0.62f, 0.64f, 0.67f, 1.f) : QVector4D(0.36f, 0.37f, 0.39f, 1.f), true);
+    draw(grid_, GL_LINES, QVector4D(0.325f, 0.325f, 0.325f, 1.f), true);
+    draw(border_, GL_LINES, here ? QVector4D(0.46f, 0.46f, 0.46f, 1.f) : QVector4D(0.35f, 0.35f, 0.355f, 1.f), true);
+    draw(frame_, GL_TRIANGLES, QVector4D(0.278f, 0.282f, 0.282f, 1.f), true);
+    draw(frameBorder_, GL_LINES, here ? QVector4D(0.40f, 0.40f, 0.40f, 1.f) : QVector4D(0.32f, 0.32f, 0.325f, 1.f), true);
     glDepthMask(GL_TRUE);  // the models of the plate hide each other as usual
     if (here) {
       for (int a = 0; a < 3; ++a) draw(originAxis_[a], GL_TRIANGLES, axisColor(a, false), true);
@@ -729,7 +811,7 @@ void Viewport::paintGL() {
       const auto gpu = baseGpu_.find(m.base.get());
       if (gpu == baseGpu_.end()) continue;
       setModel(shift * placementMatrix(m.pl));
-      drawSolid(gpu->second.gpu, QVector4D(0.55f, 0.57f, 0.60f, 1.f));
+      drawSolid(solidGpu(gpu->second), QVector4D(0.24f, 0.26f, 0.27f, 1.f));
       if (m.holes) {
         const auto hole = baseGpu_.find(m.holes.get());
         if (hole != baseGpu_.end()) draw(hole->second.gpu, GL_TRIANGLES, kHoleColor, false);
@@ -739,7 +821,7 @@ void Viewport::paintGL() {
       QMatrix4x4 at = shift;
       at.translate(static_cast<float>(m.supportShift.x), static_cast<float>(m.supportShift.y), 0.f);
       setModel(at);
-      drawSolid(sup->second.gpu, QVector4D(0.45f, 0.50f, 0.56f, 1.f), false);
+      drawSolid(solidGpu(sup->second), QVector4D(0.33f, 0.36f, 0.38f, 1.f), false);
     }
   }
   setModel(QMatrix4x4());
@@ -749,7 +831,8 @@ void Viewport::paintGL() {
     if (scene_->at(i).visible && scene_->at(i).box.mx.z > printer_.sizeZ * 0.8) nearTop = true;
   if (nearTop) draw(volume_, GL_LINES, QVector4D(0.30f, 0.35f, 0.43f, 0.45f), true);
 
-  if (xray_) glDepthMask(GL_FALSE);
+  const bool seeThrough = xray_;
+  if (seeThrough) glDepthMask(GL_FALSE);
   prog_.setUniformValue("clipZ", clipZ_);
   for (int i = 0; i < scene_->count(); ++i) {
     const ModelItem& it = scene_->at(i);
@@ -759,25 +842,25 @@ void Viewport::paintGL() {
     const bool outside = it.box.mn.x < -printer_.sizeX / 2 || it.box.mx.x > printer_.sizeX / 2 ||
                          it.box.mn.y < -printer_.sizeY / 2 || it.box.mx.y > printer_.sizeY / 2 ||
                          it.box.mx.z > printer_.sizeZ;
-    QVector4D col = it.selected ? QVector4D(0.05f, 0.48f, 0.82f, 1.f) : QVector4D(0.74f, 0.76f, 0.79f, 1.f);
+    QVector4D col = it.selected ? QVector4D(0.05f, 0.48f, 0.82f, 1.f) : QVector4D(0.314f, 0.341f, 0.349f, 1.f);
     if (outside) col = QVector4D(0.90f, 0.35f, 0.35f, 1.f);
     if (xray_) col.setW(0.35f);
     setModel(drawMatrix(it));
-    drawSolid(gpu->second.gpu, col);
+    drawSolid(solidGpu(gpu->second), col);
     if (it.holeMesh) {
       const auto hole = baseGpu_.find(it.holeMesh.get());
       QVector4D hc = kHoleColor;
-      if (xray_) hc.setW(0.45f);  // nothing writes depth in this view: an opaque cylinder would show its far side
+      if (seeThrough) hc.setW(0.45f);  // nothing writes depth in this view: an opaque cylinder would show its far side
       if (hole != baseGpu_.end()) draw(hole->second.gpu, GL_TRIANGLES, hc, false);
     }
     if (const auto sup = supportGpu(it); sup) {
-      QVector4D sc = it.selected ? QVector4D(0.36f, 0.62f, 0.86f, 1.f) : QVector4D(0.56f, 0.62f, 0.70f, 1.f);
+      QVector4D sc = it.selected ? QVector4D(0.36f, 0.62f, 0.86f, 1.f) : QVector4D(0.42f, 0.46f, 0.48f, 1.f);
       if (xray_) sc.setW(0.35f);
       setModel(supportMatrix(it));
       drawSolid(*sup, sc, false);
     }
   }
-  if (xray_) glDepthMask(GL_TRUE);
+  if (seeThrough) glDepthMask(GL_TRUE);
 
   // What lies on the plate is green (pulled towards the eye so it wins over the model face under it).
   glEnable(GL_POLYGON_OFFSET_FILL);
@@ -849,7 +932,7 @@ void Viewport::paintGL() {
 
   // Section: the models are open at the cut. Count, per pixel, the faces left behind the cut (back faces add,
   // front faces subtract); a non-zero count means the ray runs inside the solid, so the cut plane is painted there.
-  if (!xray_ && clipZ_ < 1e8f && cap_.vbo) {
+  if (!seeThrough && clipZ_ < 1e8f && cap_.vbo) {
     glClear(GL_STENCIL_BUFFER_BIT);
     glEnable(GL_STENCIL_TEST);
     glEnable(GL_CULL_FACE);

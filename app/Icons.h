@@ -12,7 +12,7 @@
 enum class Ico {
   Select, Move, Rotate, Scale, Mirror, Bolt, Menu, Undo, Redo, Open, Folder, Export, Copy, Cube, Layout, Drop,
   Printer, Gear, Trash, Layers, List, Plus, Home, Fit, Xray, Persp, Ortho, Import, Reset, Edit,
-  Minimize, Maximize, Restore, Close, Plate, Save, Hollow, Hole, CloseHoles, Orient, Shells, Iso, Shading, Overlap
+  Minimize, Maximize, Restore, Close, Plate, Save, Hollow, Hole, CloseHoles, Orient, Shells, Iso, Shading, Overlap, ShadowView, DetailView
 };
 
 namespace icons_detail {
@@ -59,6 +59,10 @@ inline const char* body(Ico k) {
       return R"(<line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/><line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/><line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/><line x1="1" y1="14" x2="7" y2="14"/><line x1="9" y1="8" x2="15" y2="8"/><line x1="17" y1="16" x2="23" y2="16"/>)";
     case Ico::Trash:
       return R"(<polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/>)";
+    case Ico::ShadowView:  // a solid ball, hatched where the shadow falls
+      return R"(<circle cx="12" cy="12" r="9.5" fill="currentColor" stroke="none"/><path stroke="#1b1c1e" stroke-width="1.6" d="M11 19.5l1.2-1.2M14 18.5l2.2-2.2M17 15.5l1.5-1.5"/>)";
+    case Ico::DetailView:  // a ring, with a highlight and the same hatching
+      return R"(<circle cx="12" cy="12" r="9"/><path d="M7.5 11a5 5 0 0 1 4-4"/><path stroke-width="1.5" d="M11.5 16.5l.8-.8M14 15.5l1.6-1.6"/>)";
     case Ico::Iso:
       return R"(<path d="M12 3l8 4.5v9L12 21l-8-4.5v-9z"/><path d="M12 12l8-4.5M12 12L4 7.5M12 12v9"/>)";
     case Ico::Shading:
@@ -78,9 +82,9 @@ inline const char* body(Ico k) {
     case Ico::Xray:
       return R"(<path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/>)";
     case Ico::Persp:
-      return R"(<path d="M3 20 8 5h8l5 15z"/><line x1="12" y1="5" x2="12" y2="20"/>)";
+      return R"(<g stroke="none" fill="currentColor"><path d="M3 9l6-5h10l-4 5z" fill-opacity=".6"/><path d="M15.6 9.6l3.9-5v10.2l-3.9 6z" fill-opacity=".35"/><path d="M3 9.6h12v11.2H3z"/></g>)";
     case Ico::Ortho:
-      return R"(<rect x="4" y="5" width="16" height="14" rx="1"/><line x1="12" y1="5" x2="12" y2="19"/>)";
+      return R"(<g stroke="none" fill="currentColor"><path d="M3 8.4l5-5h13l-5 5z" fill-opacity=".6"/><path d="M16.6 9l4.9-4.9v11.5l-4.9 5z" fill-opacity=".35"/><path d="M3 9h13v11.6H3z"/></g>)";
     case Ico::Reset:
       return R"(<polyline points="1 4 1 10 7 10"/><path d="M3.51 15a9 9 0 1 0 2.13-9.36L1 10"/>)";
     case Ico::Edit:
@@ -112,8 +116,8 @@ inline const char* body(Ico k) {
 }
 
 inline QPixmap render(Ico k, int px, const QColor& c) {
-  const QByteArray svg = QByteArray("<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"") +
-                         c.name().toLatin1() +
+  const QByteArray svg = QByteArray("<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 24\" fill=\"none\" color=\"") +
+                         c.name().toLatin1() + "\" stroke=\"" + c.name().toLatin1() +
                          "\" stroke-width=\"1.8\" stroke-linecap=\"round\" stroke-linejoin=\"round\">" + body(k) + "</svg>";
   QSvgRenderer renderer(svg);
   const qreal dpr = 2.0;

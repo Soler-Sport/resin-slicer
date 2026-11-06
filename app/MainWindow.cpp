@@ -736,15 +736,21 @@ void MainWindow::buildOverlays() {
   auto* vt = new QHBoxLayout(viewTools_);
   vt->setContentsMargins(0, 0, 0, 0);
   vt->setSpacing(4);
+  shadowBtn_ = viewButton(Ico::ShadowView, u8("Вид со светотенью (Alt+L)"), true);
+  detailBtn_ = viewButton(Ico::DetailView, u8("Детальный вид: видны грани модели"), true);
+  connect(shadowBtn_, &QToolButton::clicked, this, [this] { runCommand("view.light.shadow"); });
+  connect(detailBtn_, &QToolButton::clicked, this, [this] { runCommand("view.light.detail"); });
+  vt->addWidget(shadowBtn_);
+  vt->addWidget(detailBtn_);
   auto* isoBtn = viewButton(Ico::Iso, u8("Изометрический вид (Shift+I)"));
   connect(isoBtn, &QToolButton::clicked, this, [this] { runCommand("view.iso"); });
   vt->addWidget(isoBtn);
-  orthoBtn_ = viewButton(Ico::Ortho, u8("Перспектива / ортогональная проекция (Shift+P / Shift+O)"), true);
+  orthoBtn_ = viewButton(Ico::Persp, u8("Перспектива или ортогональная проекция (Shift+P)"));
   xrayBtn_ = viewButton(Ico::Xray, u8("Рентген (Alt+Z)"), true);
   auto* home = viewButton(Ico::Home, u8("Вид по умолчанию (Shift+V)"));
   auto* fit = viewButton(Ico::Fit, u8("Показать все модели (Ctrl+Пробел)"));
   for (auto* b : {orthoBtn_, xrayBtn_, home, fit}) vt->addWidget(b);
-  connect(orthoBtn_, &QToolButton::clicked, this, [this](bool on) { runCommand(on ? "view.ortho" : "view.persp"); });
+  connect(orthoBtn_, &QToolButton::clicked, this, [this] { runCommand("view.projection"); });
   connect(xrayBtn_, &QToolButton::clicked, this, [this] { runCommand("view.xray"); });
   connect(home, &QToolButton::clicked, this, [this] { runCommand("view.default"); });
   connect(fit, &QToolButton::clicked, this, [this] { runCommand("view.fit"); });
@@ -1221,7 +1227,7 @@ void MainWindow::buildCommands() {
     return false;
   };
   auto syncView = [this] {
-    orthoBtn_->setChecked(view_->ortho());
+    orthoBtn_->setIcon(makeIcon(view_->ortho() ? Ico::Ortho : Ico::Persp, 18));  // the icon says which projection is on
     xrayBtn_->setChecked(view_->xray());
     for (const Cmd& c : cmds_)
       if (c.id == "view.xray") c.act->setChecked(view_->xray());
@@ -1388,12 +1394,8 @@ void MainWindow::buildCommands() {
   addCmd(mView, gView, "view.top", u8("Сверху"), "Shift+T", [this] { view_->setPreset(1); }, false);
   addCmd(mView, gView, "view.bottom", u8("Снизу"), "Shift+G", [this] { view_->setPreset(6); }, false);
   mView->addSeparator();
-  addCmd(mView, gView, "view.persp", u8("Перспектива"), "Shift+P", [this, syncView] {
-    view_->setOrtho(false);
-    syncView();
-  });
-  addCmd(mView, gView, "view.ortho", u8("Ортогональная проекция"), "Shift+O", [this, syncView] {
-    view_->setOrtho(true);
+  addCmd(mView, gView, "view.projection", u8("Перспектива или ортогональная проекция"), "Shift+P", [this, syncView] {
+    view_->setOrtho(!view_->ortho());
     syncView();
   });
   addCmd(mView, gView, "view.iso", u8("Изометрия"), "Shift+I", [this, syncView] {
@@ -1401,6 +1403,25 @@ void MainWindow::buildCommands() {
     view_->setOrtho(true);
     syncView();
   }, false);
+  {
+    // the light: always one of the two, as in the reference
+    auto setLight = [this](Viewport::Light l) {
+      view_->setLight(l);
+      shadowBtn_->setChecked(l == Viewport::Light::Shadow);
+      detailBtn_->setChecked(l == Viewport::Light::Detail);
+      for (const Cmd& c : cmds_) {
+        if (c.id == "view.light.shadow") c.act->setChecked(l == Viewport::Light::Shadow);
+        if (c.id == "view.light.detail") c.act->setChecked(l == Viewport::Light::Detail);
+      }
+      appSettings().setValue("view/light", static_cast<int>(l));
+    };
+    mView->addSeparator();
+    addCmd(mView, gView, "view.light.shadow", u8("Вид со светотенью"), "Alt+L",
+           [setLight] { setLight(Viewport::Light::Shadow); }, false, true);
+    addCmd(mView, gView, "view.light.detail", u8("Детальный вид"), "",
+           [setLight] { setLight(Viewport::Light::Detail); }, false, true);
+    setLight(appSettings().value("view/light", 1).toInt() == 2 ? Viewport::Light::Detail : Viewport::Light::Shadow);
+  }
   {
     // the shader: the same actions in the View menu and on the button of the printer bar
     mView->addSeparator();

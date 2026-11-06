@@ -49,6 +49,10 @@ class Viewport : public QOpenGLWidget, protected QOpenGLFunctions {
   enum class Shading { Standard, Edges, Wire, Overhangs };
   void setShading(Shading s);
   Shading shading() const { return shading_; }
+  // The light on the models, matte as in the reference: Shadow on smooth surfaces, Detail on the bare facets.
+  enum class Light { Shadow = 1, Detail = 2 };
+  void setLight(Light l);
+  Light light() const { return light_; }
   // Off: dragging the selection (mouse or gizmo) stops where its silhouette would run into another model.
   void setFreeOverlap(bool on) { freeOverlap_ = on; }
   bool freeOverlap() const { return freeOverlap_; }
@@ -134,7 +138,7 @@ class Viewport : public QOpenGLWidget, protected QOpenGLFunctions {
   // The move a drag may make towards `wanted` from `last`: all of it, or sliding along what it runs into.
   QVector3D limitMove(const QVector3D& wanted, const QVector3D& last);
   QMatrix4x4 drawMatrix(const ModelItem& it) const;  // the placement to draw a model with, including a running drag
-  const Gpu* supportGpu(const ModelItem& it) const;  // the uploaded supports of a model, if any
+  const Gpu* supportGpu(const ModelItem& it);  // the uploaded supports of a model, if any
   QMatrix4x4 supportMatrix(const ModelItem& it) const;
   QMatrix4x4 viewMatrix() const;
   QMatrix4x4 projMatrix() const;
@@ -198,8 +202,11 @@ class Viewport : public QOpenGLWidget, protected QOpenGLFunctions {
   struct BaseGpu {
     std::weak_ptr<rs::Mesh> owner;  // detects a freed mesh whose address was reused
     Gpu gpu;
+    Gpu smooth;  // the same triangles with smooth normals, uploaded when a smooth light first needs them
   };
   std::map<const rs::Mesh*, BaseGpu> baseGpu_;
+  const Gpu& solidGpu(BaseGpu& b);  // the buffer that suits the current light and shading
+  Light light_ = Light::Shadow;
 
   // The camera turns freely about all three axes (it can go over the top and under the plate): its orientation is
   // a direction and an up vector, not angles. setAngles sets it from a yaw around Z and a pitch above the ground.

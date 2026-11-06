@@ -278,7 +278,7 @@ class MainWindow : public QMainWindow {
   QSlider* layerSlider_ = nullptr;
   QLabel *layerNum_ = nullptr, *layerMm_ = nullptr;
   void updateLayerSlider(int layers);
-  QToolButton *orthoBtn_ = nullptr, *xrayBtn_ = nullptr;
+  QToolButton *orthoBtn_ = nullptr, *xrayBtn_ = nullptr, *shadowBtn_ = nullptr, *detailBtn_ = nullptr;
   QToolButton *shadingBtn_ = nullptr, *overlapBtn_ = nullptr;  // at the right end of the printer bar
   QWidget* infoPanel_ = nullptr;
   QLabel *ovProject_ = nullptr, *ovResin_ = nullptr, *ovLayerH_ = nullptr, *ovLayers_ = nullptr, *ovExposure_ = nullptr,
