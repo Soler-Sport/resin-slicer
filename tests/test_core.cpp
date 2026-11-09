@@ -11,6 +11,7 @@
 #include "fs_path.h"
 #include "inflate.h"
 #include "rs/goo_reader.h"
+#include "rs/goo_writer.h"
 #include "rs/catalog.h"
 #include "rs/crypto.h"
 #include "rs/ctb.h"
@@ -205,6 +206,67 @@ TEST(inflate_and_3mf) {
   CHECK(m.t.size() == 4);
   CHECK(std::fabs(std::fabs(m.volume()) - 1000.0 / 6.0) < 1e-6);
   CHECK(std::fabs(m.bounds().mn.x - 5.0) < 1e-9);  // build item transform applied
+}
+
+// Files made to exhaust memory or time are refused quickly.
+TEST(hostile_model_files_are_refused) {
+  std::string err;
+  std::vector<uint8_t> out;
+  const auto abc = hex("4b4c4a0600");
+  CHECK(!inflateRaw(abc.data(), abc.size(), out, 2));  // more than the archive declares
+  const auto stored = hex("010a00f5ff30313233343536373839");  // one stored block of 10 bytes
+  CHECK(inflateRaw(stored.data(), stored.size(), out, 10) && out.size() == 10);
+  CHECK(!inflateRaw(stored.data(), stored.size(), out, 5));
+
+  // 3MF whose objects use each other ten times over, eight levels deep: 10^8 copies of a tetrahedron
+  std::string xml = "<model><resources><object id=\"1\"><mesh><vertices><vertex x=\"0\" y=\"0\" z=\"0\"/>"
+                    "<vertex x=\"1\" y=\"0\" z=\"0\"/><vertex x=\"0\" y=\"1\" z=\"0\"/><vertex x=\"0\" y=\"0\" z=\"1\"/>"
+                    "</vertices><triangles><triangle v1=\"0\" v2=\"2\" v3=\"1\"/><triangle v1=\"0\" v2=\"1\" v3=\"3\"/>"
+                    "<triangle v1=\"1\" v2=\"2\" v3=\"3\"/><triangle v1=\"0\" v2=\"3\" v3=\"2\"/></triangles></mesh></object>";
+  for (int id = 2; id <= 9; ++id) {
+    xml += "<object id=\"" + std::to_string(id) + "\"><components>";
+    for (int k = 0; k < 10; ++k) xml += "<component objectid=\"" + std::to_string(id - 1) + "\"/>";
+    xml += "</components></object>";
+  }
+  xml += "</resources><build><item objectid=\"9\"/></build></model>";
+  std::vector<uint8_t> z;
+  auto le16 = [&](uint32_t v) { z.push_back(v & 255); z.push_back((v >> 8) & 255); };
+  auto le32 = [&](uint32_t v) { le16(v & 0xFFFF); le16(v >> 16); };
+  const std::string name = "3D/3dmodel.model";
+  le32(0x04034b50); le16(20); le16(0); le16(0); le16(0); le16(0); le32(0);
+  le32(static_cast<uint32_t>(xml.size())); le32(static_cast<uint32_t>(xml.size()));
+  le16(static_cast<uint32_t>(name.size())); le16(0);
+  z.insert(z.end(), name.begin(), name.end());
+  z.insert(z.end(), xml.begin(), xml.end());
+  const uint32_t cdStart = static_cast<uint32_t>(z.size());
+  le32(0x02014b50); le16(20); le16(20); le16(0); le16(0); le16(0); le16(0); le32(0);
+  le32(static_cast<uint32_t>(xml.size())); le32(static_cast<uint32_t>(xml.size()));
+  le16(static_cast<uint32_t>(name.size())); le16(0); le16(0); le16(0); le16(0); le32(0); le32(0);
+  z.insert(z.end(), name.begin(), name.end());
+  const uint32_t cdSize = static_cast<uint32_t>(z.size()) - cdStart;
+  le32(0x06054b50); le16(0); le16(0); le16(1); le16(1); le32(cdSize); le32(cdStart); le16(0);
+  const std::string bomb = tempPath("bomb.3mf");
+  std::ofstream(bomb, std::ios::binary).write(reinterpret_cast<const char*>(z.data()), static_cast<std::streamsize>(z.size()));
+  Mesh m;
+  CHECK(!loadMesh(bomb, m, err) && err.find("too many") != std::string::npos);
+
+  // PLY with absurd counts and types
+  const std::string ply = tempPath("bad.ply");
+  std::ofstream(ply) << "ply\nformat ascii 1.0\nelement vertex 3\nproperty float x\nproperty float y\nproperty float z\n"
+                        "element face 1\nproperty list uchar int vertex_indices\nend_header\n"
+                        "0 0 0\n1 0 0\n0 1 0\n4000000000 0 1 2\n";
+  CHECK(!loadMesh(ply, m, err));
+  std::ofstream(ply) << "ply\nformat ascii 1.0\nelement vertex 1000000000000\nproperty float x\nend_header\n1\n";
+  CHECK(!loadMesh(ply, m, err));
+  std::ofstream(ply) << "ply\nformat binary_little_endian 1.0\nelement vertex 1000000000\nproperty blob x\nend_header\n";
+  CHECK(!loadMesh(ply, m, err) && err.find("type") != std::string::npos);
+  {
+    std::ofstream b(ply, std::ios::binary);
+    b << "ply\nformat binary_little_endian 1.0\nelement face 1\nproperty list uint int vertex_indices\nend_header\n";
+    const uint32_t huge = 0xFFFFFFF0u;
+    b.write(reinterpret_cast<const char*>(&huge), 4);
+  }
+  CHECK(!loadMesh(ply, m, err));
 }
 
 TEST(vuf_matches_native_byte_patterns) {
@@ -704,6 +766,39 @@ TEST(ctb_end_to_end_small_printer) {
   std::printf("    area %.2f mm2, volume %.1f mm3, layers %d\n", info.layers[20].areaMm2, rep.volumeMm3, rep.layerCount);
   CHECK(std::fabs(info.layers[20].areaMm2 - 100.f) < 6.f);  // 10x10 mm; partly covered edge pixels count fully
   CHECK(std::fabs(rep.volumeMm3 - 99.0) < 3.0);             // 10x10 mm over 33 filled layers of 0.03 mm
+}
+
+// Slice files with offsets and counts pointing far outside them are refused, not read past their end.
+TEST(damaged_slice_files_are_refused) {
+  SliceJobInput in;
+  in.mesh = Mesh::makeBox(10, 10, 1);
+  in.printer = smallPrinter();
+  in.print = defaultPrintProfile();
+  in.resin = defaultResin();
+  std::string goo = tempPath("hostile.goo"), err;
+  SliceReport rep;
+  CHECK(sliceToGoo(in, goo, nullptr, &rep, err));
+  auto poke = [](const std::string& path, std::streamoff at, uint32_t v) {
+    std::fstream f(path, std::ios::in | std::ios::out | std::ios::binary);
+    f.seekp(at);
+    f.write(reinterpret_cast<const char*>(&v), 4);
+  };
+  // layer count of the Goo header: 2^32 - 1 layers would ask for a 34 GB table
+  const std::streamoff layerCountAt = 4 + 8 + 32 + 24 + 24 + 32 * 3 + 6 + (kSmallPreview * kSmallPreview * 2 + 2) +
+                                      (kBigPreview * kBigPreview * 2 + 2);
+  poke(goo, layerCountAt, 0xFFFFFFFFu);
+  GooInfo g;
+  CHECK(!readGooInfo(goo, g, err));
+
+  Catalog cat = shippedCatalog();
+  in.printer = cat.find("elegoo-saturn-4-ultra")->printer;
+  in.printer.xres = 1152;
+  in.printer.yres = 512;
+  std::string ctb = tempPath("hostile.ctb");
+  CHECK(sliceToFile(in, ctb, nullptr, &rep, err));
+  poke(ctb, 24, 0xFFFFFFF0u);  // signature offset that wraps around in 32 bits
+  CtbInfo info;
+  CHECK(!readCtbInfo(ctb, info, err));
 }
 
 TEST(ctb_vendor_sample_regression) {

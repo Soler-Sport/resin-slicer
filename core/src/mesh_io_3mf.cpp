@@ -62,9 +62,9 @@ bool extract(const std::vector<uint8_t>& d, const ZipEntry& e, std::string& out)
     out.assign(reinterpret_cast<const char*>(&d[start]), e.csize);
     return true;
   }
-  if (e.method != 8) return false;
+  if (e.method != 8 || e.usize == 0) return false;
   std::vector<uint8_t> buf;
-  if (!inflateRaw(&d[start], e.csize, buf, e.usize)) return false;
+  if (!inflateRaw(&d[start], e.csize, buf, e.usize) || buf.size() != e.usize) return false;
   out.assign(reinterpret_cast<const char*>(buf.data()), buf.size());
   return true;
 }
@@ -146,6 +146,20 @@ struct Obj {
   };
   std::vector<Comp> comps;
 };
+
+// Triangles an object brings with its components (as far as `emit` goes), counted without building them: objects
+// that use each other many times over could otherwise ask for billions of triangles from a few kilobytes.
+double triangleCount(const std::map<int, Obj>& objs, int id, int depth, std::map<std::pair<int, int>, double>& memo) {
+  auto it = objs.find(id);
+  if (it == objs.end() || depth > 8) return 0;
+  const auto key = std::make_pair(id, depth);
+  if (const auto m = memo.find(key); m != memo.end()) return m->second;
+  double n = static_cast<double>(it->second.tris.size());
+  for (const auto& c : it->second.comps) n += triangleCount(objs, c.id, depth + 1, memo);
+  memo[key] = n;
+  return n;
+}
+constexpr double kMaxTriangles = 50e6;
 
 void emit(const std::map<int, Obj>& objs, int id, const Xf& xf, std::vector<Vec3>& soup, int depth) {
   auto it = objs.find(id);
@@ -232,6 +246,17 @@ bool load3MF(const std::string& path, Mesh& out, std::string& err) {
     }
   }
 
+  double total = 0;
+  std::map<std::pair<int, int>, double> memo;
+  if (items.empty()) {
+    for (const auto& kv : objs) total += triangleCount(objs, kv.first, 0, memo);
+  } else {
+    for (const auto& it : items) total += triangleCount(objs, it.first, 0, memo);
+  }
+  if (total > kMaxTriangles) {
+    err = "3MF asks for too many triangles";
+    return false;
+  }
   std::vector<Vec3> soup;
   if (items.empty()) {
     for (const auto& kv : objs) emit(objs, kv.first, Xf{}, soup, 0);

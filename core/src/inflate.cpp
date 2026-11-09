@@ -78,11 +78,12 @@ const uint16_t kDistBase[] = {1,   2,   3,   4,   5,   7,    9,    13,   17,   2
                               193, 257, 385, 513, 769, 1025, 1537, 2049, 3073, 4097, 6145, 8193, 12289, 16385, 24577};
 const uint16_t kDistExtra[] = {0, 0, 0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 6, 7, 7, 8, 8, 9, 9, 10, 10, 11, 11, 12, 12, 13, 13};
 
-bool codes(BitReader& br, std::vector<uint8_t>& out, const Huffman& lit, const Huffman& dist) {
+bool codes(BitReader& br, std::vector<uint8_t>& out, const Huffman& lit, const Huffman& dist, size_t limit) {
   for (;;) {
     int sym = decode(br, lit);
     if (sym < 0) return false;
     if (sym < 256) {
+      if (out.size() >= limit) return false;
       out.push_back(static_cast<uint8_t>(sym));
     } else if (sym == 256) {
       return true;
@@ -93,7 +94,7 @@ bool codes(BitReader& br, std::vector<uint8_t>& out, const Huffman& lit, const H
       int ds = decode(br, dist);
       if (ds < 0 || ds >= 30) return false;
       size_t d = kDistBase[ds] + br.bits(kDistExtra[ds]);
-      if (br.overrun || d > out.size()) return false;
+      if (br.overrun || d > out.size() || len > limit - out.size()) return false;
       size_t from = out.size() - d;
       for (size_t i = 0; i < len; ++i) out.push_back(out[from + i]);
     }
@@ -104,6 +105,7 @@ bool codes(BitReader& br, std::vector<uint8_t>& out, const Huffman& lit, const H
 
 bool inflateRaw(const uint8_t* src, size_t n, std::vector<uint8_t>& out, size_t expected) {
   out.clear();
+  const size_t limit = expected ? expected : kInflateLimit;
   if (expected) out.reserve(expected);
   BitReader br{src, n};
   int last;
@@ -118,7 +120,7 @@ bool inflateRaw(const uint8_t* src, size_t n, std::vector<uint8_t>& out, size_t 
       uint32_t len = src[br.pos] | (src[br.pos + 1] << 8);
       uint32_t nlen = src[br.pos + 2] | (src[br.pos + 3] << 8);
       br.pos += 4;
-      if ((len ^ 0xFFFF) != nlen || br.pos + len > n) return false;
+      if ((len ^ 0xFFFF) != nlen || br.pos + len > n || len > limit - out.size()) return false;
       out.insert(out.end(), src + br.pos, src + br.pos + len);
       br.pos += len;
     } else if (type == 1) {
@@ -133,7 +135,7 @@ bool inflateRaw(const uint8_t* src, size_t n, std::vector<uint8_t>& out, size_t 
       uint8_t dl[30];
       for (int k = 0; k < 30; ++k) dl[k] = 5;
       build(dist, dl, 30);
-      if (!codes(br, out, lit, dist)) return false;
+      if (!codes(br, out, lit, dist, limit)) return false;
     } else if (type == 2) {
       int nlen = static_cast<int>(br.bits(5)) + 257;
       int ndist = static_cast<int>(br.bits(5)) + 1;
@@ -169,7 +171,7 @@ bool inflateRaw(const uint8_t* src, size_t n, std::vector<uint8_t>& out, size_t 
       Huffman lit, dist;
       if (!build(lit, all, nlen)) return false;
       if (!build(dist, all + nlen, ndist)) return false;
-      if (!codes(br, out, lit, dist)) return false;
+      if (!codes(br, out, lit, dist, limit)) return false;
     } else {
       return false;
     }

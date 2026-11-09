@@ -13,6 +13,7 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QSaveFile>
+#include <cmath>
 #include <cstring>
 #include <map>
 
@@ -29,7 +30,11 @@ QJsonArray vec(const rs::Vec3& v) { return {v.x, v.y, v.z}; }
 bool readVec(const QJsonValue& j, rs::Vec3& v) {
   const QJsonArray a = j.toArray();
   if (a.size() != 3) return false;
-  v = {a[0].toDouble(), a[1].toDouble(), a[2].toDouble()};
+  const rs::Vec3 r{a[0].toDouble(), a[1].toDouble(), a[2].toDouble()};
+  if (!std::isfinite(r.x) || !std::isfinite(r.y) || !std::isfinite(r.z) || std::fabs(r.x) > 1e6 ||
+      std::fabs(r.y) > 1e6 || std::fabs(r.z) > 1e6)
+    return false;
+  v = r;
   return true;
 }
 
@@ -161,6 +166,8 @@ bool meshFrom(const QByteArray& block, rs::Mesh& m) {
   if (nt) std::memcpy(m.t.data(), p, nt * sizeof(rs::Tri));
   for (const rs::Tri& t : m.t)
     if (t.a >= nv || t.b >= nv || t.c >= nv) return false;
+  for (const rs::Vec3& v : m.v)
+    if (!std::isfinite(v.x) || !std::isfinite(v.y) || !std::isfinite(v.z)) return false;
   return true;
 }
 
@@ -300,6 +307,7 @@ bool Scene::loadProject(const QString& path, QJsonObject* extra, QString* err) {
         return false;
       }
       st.lift = o["lift"].toDouble();
+      if (!std::isfinite(st.lift) || st.lift < 0 || st.lift > 1000) st.lift = 0;
       st.visible = o["visible"].toBool(true);
       st.selected = o["selected"].toBool();
       st.solid = meshAt(o["solid"].toInt(-1));

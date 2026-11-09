@@ -40,8 +40,9 @@ struct Cursor {
   void skip(size_t n) { if (need(n)) pos += n; }
 };
 
-bool readAt(std::ifstream& f, uint64_t off, size_t n, std::vector<uint8_t>& out) {
-  out.resize(n);
+bool readAt(std::ifstream& f, uint64_t off, uint64_t n, std::vector<uint8_t>& out, uint64_t fileSize) {
+  if (off > fileSize || n > fileSize - off) return false;
+  out.resize(static_cast<size_t>(n));
   f.clear();
   f.seekg(static_cast<std::streamoff>(off));
   f.read(reinterpret_cast<char*>(out.data()), static_cast<std::streamsize>(n));
@@ -61,7 +62,7 @@ bool readGooInfo(const std::string& path, GooInfo& info, std::string& err) {
   info.fileSize = static_cast<uint64_t>(f.tellg());
   const size_t headBytes = static_cast<size_t>(std::min<uint64_t>(info.fileSize, 196000));
   std::vector<uint8_t> head;
-  if (!readAt(f, 0, headBytes, head)) {
+  if (!readAt(f, 0, headBytes, head, info.fileSize)) {
     err = "cannot read header";
     return false;
   }
@@ -112,14 +113,14 @@ bool readGooInfo(const std::string& path, GooInfo& info, std::string& err) {
   info.rdtAddr = c.u32();
   c.skip(1);
   info.pixelBitWidth = static_cast<int>(c.u8());
-  if (c.bad || info.layerCount == 0 || info.partitions <= 0) {
+  if (c.bad || info.layerCount == 0 || info.partitions <= 0 || info.xres % info.partitions != 0) {
     err = "truncated or malformed header";
     return false;
   }
 
   const uint64_t LC = info.layerCount, P = static_cast<uint64_t>(info.partitions);
   std::vector<uint8_t> t;
-  if (!readAt(f, info.ldtAddr, 1 + 8 * LC, t) || t[0] != 0xA1) {
+  if (!readAt(f, info.ldtAddr, 1 + 8 * LC, t, info.fileSize) || t[0] != 0xA1) {
     err = "bad layer definition table";
     return false;
   }
@@ -130,7 +131,7 @@ bool readGooInfo(const std::string& path, GooInfo& info, std::string& err) {
     e.size = lc.u32();
     info.layerDefs.push_back(e);
   }
-  if (!readAt(f, info.idtAddr, 1 + 8 * LC * P, t) || t[0] != 0xA2) {
+  if (!readAt(f, info.idtAddr, 1 + 8 * LC * P, t, info.fileSize) || t[0] != 0xA2) {
     err = "bad image table";
     return false;
   }
@@ -141,14 +142,14 @@ bool readGooInfo(const std::string& path, GooInfo& info, std::string& err) {
     e.size = ic.u32();
     info.images.push_back(e);
   }
-  if (!readAt(f, info.rdtAddr, 5, t) || t[0] != 0xA3) {
+  if (!readAt(f, info.rdtAddr, 5, t, info.fileSize) || t[0] != 0xA3) {
     err = "bad resin table";
     return false;
   }
   Cursor rc{t, 1};
   info.resinCount = rc.u32();
   if (info.resinCount) {
-    if (!readAt(f, info.rdtAddr + 5, 8, t)) {
+    if (!readAt(f, info.rdtAddr + 5, 8, t, info.fileSize)) {
       err = "bad resin entry";
       return false;
     }
@@ -186,7 +187,7 @@ bool readGooLayerParams(const std::string& path, const GooInfo& info, uint32_t l
   std::ifstream f(rs::fsPath(path), std::ios::binary);
   std::vector<uint8_t> b;
   const GooInfo::Entry& e = info.layerDefs[layer];
-  if (!f || !readAt(f, e.offset, e.size, b) || e.size < 64) {
+  if (!f || e.size < 64 || !readAt(f, e.offset, e.size, b, info.fileSize)) {
     err = "cannot read layer definition";
     return false;
   }
@@ -226,7 +227,7 @@ bool readGooLayerBlocks(const std::string& path, const GooInfo& info, uint32_t l
   for (int p = 0; p < info.partitions; ++p) {
     const GooInfo::Entry& e = info.images[static_cast<size_t>(layer) * info.partitions + p];
     std::vector<uint8_t> b;
-    if (!readAt(f, e.offset, e.size, b)) {
+    if (!readAt(f, e.offset, e.size, b, info.fileSize)) {
       err = "cannot read layer image";
       return false;
     }

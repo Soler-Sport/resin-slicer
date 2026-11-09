@@ -470,7 +470,7 @@ bool readCtbInfo(const std::string& path, CtbInfo& info, std::string& err) {
     return false;
   }
   const uint32_t settingsOff = u32at(d, 8), sigOff = u32at(d, 24);
-  if (settingsOff + kSettingsSize > d.size() || sigOff + 36 > d.size()) {
+  if (uint64_t(settingsOff) + kSettingsSize > d.size() || uint64_t(sigOff) + 36 > d.size()) {
     err = "truncated CTB file";
     return false;
   }
@@ -495,9 +495,14 @@ bool readCtbInfo(const std::string& path, CtbInfo& info, std::string& err) {
   info.machineZ = s.machineZ;
   info.milliliters = s.milliliters;
   info.grams = s.grams;
-  if (s.machineNameOffset + s.machineNameSize <= d.size())
+  if (uint64_t(s.machineNameOffset) + s.machineNameSize <= d.size())
     info.machineName.assign(reinterpret_cast<const char*>(&d[s.machineNameOffset]), s.machineNameSize);
 
+  if (uint64_t(s.layerPointersOffset) + uint64_t(s.layerCount) * 16 > d.size() ||
+      uint64_t(s.resX) * s.resY > (uint64_t(1) << 31)) {
+    err = "layer table or image size does not fit the file";
+    return false;
+  }
   for (uint32_t i = 0; i < s.layerCount; ++i) {
     const size_t e = s.layerPointersOffset + static_cast<size_t>(i) * 16;
     CtbInfo::Layer L;
@@ -534,6 +539,12 @@ bool readCtbLayer(const std::string& path, const CtbInfo& info, uint32_t layer, 
   std::ifstream f(rs::fsPath(path), std::ios::binary);
   if (!f) {
     err = "cannot open file: " + path;
+    return false;
+  }
+  f.seekg(0, std::ios::end);
+  const uint64_t fileSize = static_cast<uint64_t>(f.tellg());
+  if (uint64_t(L.dataOffset) + L.dataSize > fileSize) {
+    err = "layer data outside the file";
     return false;
   }
   std::vector<uint8_t> data(L.dataSize);

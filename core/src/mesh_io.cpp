@@ -223,6 +223,12 @@ bool loadPLY(const std::string& path, Mesh& out, std::string& err) {
     return v;
   };
 
+  for (const Elem& e : elems)
+    for (const Prop& p : e.props)
+      if (typeSize(p.type) == 0 || (p.list && typeSize(p.countType) == 0)) {
+        err = "unsupported PLY property type";
+        return false;
+      }
   std::vector<Vec3> verts;
   std::vector<Vec3> soup;
   std::istringstream asc;
@@ -238,15 +244,24 @@ bool loadPLY(const std::string& path, Mesh& out, std::string& err) {
           if (fmt == Ascii) {
             double c = 0;
             asc >> c;
+            if (!asc || !(c >= 0) || c > 1e6) {
+              err = "broken PLY list";
+              return false;
+            }
             n = static_cast<size_t>(c);
-            for (size_t k = 0; k < n; ++k) {
+            for (size_t k = 0; k < n && asc; ++k) {
               double x = 0;
               asc >> x;
               if (e.name == "face" && (p.name == "vertex_indices" || p.name == "vertex_index"))
                 face.push_back(static_cast<long>(x));
             }
           } else {
-            n = static_cast<size_t>(readNum(p.countType, bp));
+            const double c = readNum(p.countType, bp);
+            if (!(c >= 0) || bp > d.size() || c > static_cast<double>(d.size() - bp)) {
+              err = "broken PLY list";
+              return false;
+            }
+            n = static_cast<size_t>(c);
             for (size_t k = 0; k < n; ++k) {
               double x = readNum(p.type, bp);
               if (e.name == "face" && (p.name == "vertex_indices" || p.name == "vertex_index"))
@@ -264,7 +279,7 @@ bool loadPLY(const std::string& path, Mesh& out, std::string& err) {
           }
         }
       }
-      if (bp > d.size()) {
+      if (bp > d.size() || (fmt == Ascii && !asc)) {
         err = "truncated PLY file";
         return false;
       }
