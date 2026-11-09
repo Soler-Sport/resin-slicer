@@ -294,10 +294,8 @@ std::vector<SortedTri> sortedTriangles(const Mesh& m) {
   return all;
 }
 
-}  // namespace
-
-MeshCheck checkMesh(const Mesh& input) {
-  const Mesh m = welded(input);
+// The check of a mesh already welded.
+MeshCheck checkWelded(const Mesh& m) {
   MeshCheck c;
   c.triangles = static_cast<int>(m.t.size());
   const std::vector<SortedTri> sorted = sortedTriangles(m);
@@ -322,10 +320,14 @@ MeshCheck checkMesh(const Mesh& input) {
   return c;
 }
 
+}  // namespace
+
+MeshCheck checkMesh(const Mesh& input) { return checkWelded(welded(input)); }
+
 Mesh repairMesh(const Mesh& input, RepairReport* report, const RepairOptions& o) {
   RepairReport rep;
-  rep.before = checkMesh(input);
-  Mesh m = welded(input);
+  Mesh m = welded(input);  // welded once: the check before works on the same mesh
+  rep.before = checkWelded(m);
 
   // repeated triangles: one is enough, and a pair facing each other is a skin without any thickness
   {

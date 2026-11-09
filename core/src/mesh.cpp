@@ -127,26 +127,48 @@ struct QKeyHash {
     uint64_t h = static_cast<uint64_t>(k.x) * 0x9E3779B185EBCA87ull;
     h ^= static_cast<uint64_t>(k.y) * 0xC2B2AE3D27D4EB4Full + (h << 6) + (h >> 2);
     h ^= static_cast<uint64_t>(k.z) * 0x165667B19E3779F9ull + (h << 6) + (h >> 2);
-    return static_cast<size_t>(h);
+    return static_cast<size_t>(h ^ (h >> 29));  // the high bits reach the low ones the table uses
   }
 };
+constexpr uint32_t kNoVertex = 0xFFFFFFFFu;
 }  // namespace
 
 Mesh Mesh::fromSoup(const std::vector<Vec3>& soup, double weld) {
   Mesh m;
-  std::unordered_map<QKey, uint32_t, QKeyHash> index;
-  index.reserve(soup.size() / 2);
   m.v.reserve(soup.size() / 2);
   m.t.reserve(soup.size() / 3);
   const double inv = weld > 0 ? 1.0 / weld : 0.0;
+  // Vertex ids by their rounded position in an open-addressing table of ids (linear probing): several times quicker
+  // than a node-based map on millions of points, and a fraction of its memory. Ids go out in the order the points
+  // come, as before.
+  std::vector<QKey> keys;  // the rounded position of every vertex made so far
+  keys.reserve(soup.size() / 2);
+  size_t cap = 1024;
+  while (cap < soup.size()) cap <<= 1;  // about one vertex per six points on a closed mesh: load stays low
+  std::vector<uint32_t> slots(cap, kNoVertex);
+  size_t mask = cap - 1;
+  const QKeyHash hash;
+  auto grow = [&] {
+    cap <<= 1;
+    mask = cap - 1;
+    slots.assign(cap, kNoVertex);
+    for (uint32_t id = 0; id < keys.size(); ++id) {
+      size_t s = hash(keys[id]) & mask;
+      while (slots[s] != kNoVertex) s = (s + 1) & mask;
+      slots[s] = id;
+    }
+  };
   auto vertexId = [&](const Vec3& p) {
-    QKey k{static_cast<int64_t>(std::llround(p.x * inv)), static_cast<int64_t>(std::llround(p.y * inv)),
-           static_cast<int64_t>(std::llround(p.z * inv))};
-    auto it = index.find(k);
-    if (it != index.end()) return it->second;
-    uint32_t id = static_cast<uint32_t>(m.v.size());
+    const QKey k{static_cast<int64_t>(std::llround(p.x * inv)), static_cast<int64_t>(std::llround(p.y * inv)),
+                 static_cast<int64_t>(std::llround(p.z * inv))};
+    size_t s = hash(k) & mask;
+    for (; slots[s] != kNoVertex; s = (s + 1) & mask)
+      if (keys[slots[s]] == k) return slots[s];
+    const uint32_t id = static_cast<uint32_t>(m.v.size());
     m.v.push_back(p);
-    index.emplace(k, id);
+    keys.push_back(k);
+    slots[s] = id;
+    if (keys.size() * 2 > cap) grow();
     return id;
   };
   for (size_t i = 0; i + 2 < soup.size(); i += 3) {

@@ -2,6 +2,8 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstring>
+#include <deque>
 #include <fstream>
 #include <mutex>
 #include <numeric>
@@ -243,44 +245,63 @@ class TriGrid {
   std::vector<Vec3> normal_;
 };
 
-// Points kept apart by a minimum distance (3D), bucketed for the distance checks.
+// Points kept apart by a minimum distance (3D). A query of radius r looks into a grid whose cells are at least r
+// wide, so only the 27 cells around the point can hold a closer one; one such grid is kept per cell size asked for
+// (the passes use a few radii), filled from the points so far when first needed. The answers are exactly those of
+// comparing with every point.
 class PointSet {
  public:
-  explicit PointSet(double cell) : cell_(cell) {}
+  explicit PointSet(double minCell) : minCell_(minCell) {}
   // Whether a stored point lies closer than r to p.
   bool near(const Vec3& p, double r) const {
-    const int span = static_cast<int>(std::ceil(r / cell_));
-    // Few points so far: going through them all is quicker than asking the map about every cell around.
-    const size_t cellsAround = static_cast<size_t>(2 * span + 1) * (2 * span + 1) * (2 * span + 1);
-    if (all_.size() < cellsAround * 16) {
+    if (all_.size() <= 32) {  // a handful: comparing with each is quicker than any lookup
       for (const Vec3& q : all_)
         if (length(q - p) < r) return true;
       return false;
     }
-    const int kx = idx(p.x), ky = idx(p.y), kz = idx(p.z);
-    for (int dz = -span; dz <= span; ++dz)
-      for (int dy = -span; dy <= span; ++dy)
-        for (int dx = -span; dx <= span; ++dx) {
-          auto it = map_.find(pack(kx + dx, ky + dy, kz + dz));
-          if (it == map_.end()) continue;
-          for (const Vec3& q : it->second)
-            if (length(q - p) < r) return true;
+    const Grid& g = gridFor(r);
+    const long long kx = idx(p.x, g.cell), ky = idx(p.y, g.cell), kz = idx(p.z, g.cell);
+    for (long long dz = -1; dz <= 1; ++dz)
+      for (long long dy = -1; dy <= 1; ++dy)
+        for (long long dx = -1; dx <= 1; ++dx) {
+          auto it = g.map.find(pack(kx + dx, ky + dy, kz + dz));
+          if (it == g.map.end()) continue;
+          for (uint32_t k : it->second)
+            if (length(all_[k] - p) < r) return true;
         }
     return false;
   }
   void add(const Vec3& p) {
-    map_[pack(idx(p.x), idx(p.y), idx(p.z))].push_back(p);
     all_.push_back(p);
+    for (Grid& g : grids_) put(g, static_cast<uint32_t>(all_.size() - 1));
   }
 
  private:
-  int idx(double v) const { return static_cast<int>(std::floor(v / cell_)); }
-  static long long pack(int x, int y, int z) {
-    return (static_cast<long long>(x & 0x1FFFFF) << 42) | (static_cast<long long>(y & 0x1FFFFF) << 21) | (z & 0x1FFFFF);
+  struct Grid {
+    double cell;
+    std::unordered_map<long long, std::vector<uint32_t>> map;
+  };
+  static long long idx(double v, double cell) { return static_cast<long long>(std::floor(v / cell)); }
+  static long long pack(long long x, long long y, long long z) {
+    return ((x & 0x1FFFFF) << 42) | ((y & 0x1FFFFF) << 21) | (z & 0x1FFFFF);
   }
-  double cell_;
-  std::unordered_map<long long, std::vector<Vec3>> map_;
+  void put(Grid& g, uint32_t k) const {
+    const Vec3& q = all_[k];
+    g.map[pack(idx(q.x, g.cell), idx(q.y, g.cell), idx(q.z, g.cell))].push_back(k);
+  }
+  // The grid with the smallest cell (minCell doubled as often as needed) that is not narrower than r.
+  const Grid& gridFor(double r) const {
+    double cell = minCell_;
+    while (cell < r) cell *= 2;
+    for (const Grid& g : grids_)
+      if (g.cell == cell) return g;
+    grids_.push_back({cell, {}});
+    for (uint32_t k = 0; k < all_.size(); ++k) put(grids_.back(), k);
+    return grids_.back();
+  }
+  double minCell_;
   std::vector<Vec3> all_;
+  mutable std::deque<Grid> grids_;  // deque: a new grid leaves the references to the others valid
 };
 
 const SupportClass& classFor(const std::array<SupportClass, 3>& c, double value) {
@@ -337,6 +358,20 @@ void findIslands(const Mesh& m, const TriGrid& grid, const AutoSupportPreset& pr
     std::vector<Contour> contours;
     std::vector<int> label(static_cast<size_t>(W) * H, 0), stack, pixels;
     int stamp = 0;
+    // the connected parts of a layer, found on runs of set pixels per row (8-connected, as the flood below)
+    struct Run {
+      int y, x0, x1;
+    };
+    std::vector<Run> runs;
+    std::vector<int> parent;
+    std::vector<char> touch, handled;
+    auto root = [&](int i) {
+      while (parent[static_cast<size_t>(i)] != i) {
+        parent[static_cast<size_t>(i)] = parent[static_cast<size_t>(parent[static_cast<size_t>(i)])];
+        i = parent[static_cast<size_t>(i)];
+      }
+      return i;
+    };
     auto raster = [&](int layer, std::vector<uint8_t>& img) {
       contours.clear();
       if (layer >= 0) slicer.slice(layer, contours);
@@ -349,12 +384,56 @@ void findIslands(const Mesh& m, const TriGrid& grid, const AutoSupportPreset& pr
       raster(layer, cur);
       ++stamp;
       const double zLayer = (layer + 0.5) * h;
-      for (int start = 0; start < W * H; ++start) {
-        if (!cur[static_cast<size_t>(start)] || prev[static_cast<size_t>(start)] ||
-            label[static_cast<size_t>(start)] == stamp)
-          continue;
-        // flood the component of the layer that holds this new pixel; it is an island if no pixel of it lies on
-        // the layer below
+      // A part is an island when none of its pixels is set on the layer below. Only islands are flooded pixel by
+      // pixel (from their first pixel in row order, as before, so they give the same points); a part that rests on
+      // the layer below, usually most of the section, is known from its runs alone.
+      runs.clear();
+      parent.clear();
+      touch.clear();
+      size_t prevRow = 0;
+      for (int y = 0; y < H; ++y) {
+        const uint8_t* row = cur.data() + static_cast<size_t>(y) * W;
+        const uint8_t* below = prev.data() + static_cast<size_t>(y) * W;
+        const size_t rowStart = runs.size();
+        for (int x = 0; x < W;) {
+          if (x + 8 <= W) {  // eight empty pixels at a time (the bitmaps hold 0 or 1)
+            uint64_t c8;
+            std::memcpy(&c8, row + x, 8);
+            if (c8 == 0) {
+              x += 8;
+              continue;
+            }
+          }
+          if (!row[x]) {
+            ++x;
+            continue;
+          }
+          const int x0 = x;
+          while (x < W && row[x]) ++x;
+          runs.push_back({y, x0, x - 1});
+          parent.push_back(static_cast<int>(runs.size() - 1));
+          touch.push_back(std::memchr(below + x0, 1, static_cast<size_t>(x - x0)) != nullptr);
+        }
+        // join with the runs of the row above that touch these, diagonals included
+        size_t j = prevRow;
+        for (size_t i = rowStart; i < runs.size(); ++i) {
+          while (j < rowStart && runs[j].x1 + 1 < runs[i].x0) ++j;
+          for (size_t k = j; k < rowStart && runs[k].x0 <= runs[i].x1 + 1; ++k) {
+            const int ri = root(static_cast<int>(i)), rk = root(static_cast<int>(k));
+            if (ri != rk) parent[static_cast<size_t>(std::max(ri, rk))] = std::min(ri, rk);
+          }
+        }
+        prevRow = rowStart;
+      }
+      for (size_t i = 0; i < runs.size(); ++i)
+        if (touch[i]) touch[static_cast<size_t>(root(static_cast<int>(i)))] = 1;
+      handled.assign(runs.size(), 0);
+      for (size_t i = 0; i < runs.size(); ++i) {
+        const int r = root(static_cast<int>(i));
+        if (touch[static_cast<size_t>(r)] || handled[static_cast<size_t>(r)]) continue;
+        handled[static_cast<size_t>(r)] = 1;
+        const int start = runs[i].y * W + runs[i].x0;
+        // flood the island from its first pixel
         bool touches = false;
         pixels.clear();
         stack.assign(1, start);
@@ -517,8 +596,14 @@ std::vector<std::pair<Vec3, int>> candidates(const Mesh& m, const std::vector<in
       c.push_back({a + (b - a) * u + (cc - a) * v, i});
     }
   }
-  std::stable_sort(c.begin(), c.end(), [](const auto& p, const auto& q) { return p.first.z < q.first.z; });
-  return c;
+  // lowest first, equal heights in the order made (as a stable sort would leave them), sorted on all cores
+  std::vector<std::pair<double, uint32_t>> order(c.size());
+  for (size_t k = 0; k < c.size(); ++k) order[k] = {c[k].first.z, static_cast<uint32_t>(k)};
+  parallelSort(order, [](const std::pair<double, uint32_t>& a, const std::pair<double, uint32_t>& b) { return a < b; });
+  std::vector<std::pair<Vec3, int>> sorted;
+  sorted.reserve(c.size());
+  for (const auto& o : order) sorted.push_back(c[o.second]);
+  return sorted;
 }
 
 // Appends a closed frustum from a (radius ra) to b (radius rb).
