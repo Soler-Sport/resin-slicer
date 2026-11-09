@@ -23,12 +23,15 @@ qt_add_executable(resin_slicer WIN32
 )
 target_link_libraries(resin_slicer PRIVATE rs_core Qt6::Core Qt6::Gui Qt6::Widgets Qt6::OpenGLWidgets Qt6::Network Qt6::Svg)
 
-# The printer list is data: ship the printer files next to the executable (the app reads "<exe folder>/printers").
-add_custom_command(TARGET resin_slicer POST_BUILD
+# Printers, supports and translations are data: ship them next to the executable (the app reads
+# "<exe folder>/printers" etc.). A separate target that runs on every build, so an edit of a data file alone
+# (a new translation) reaches the exe without relinking it.
+add_custom_target(resin_slicer_data ALL
   COMMAND ${CMAKE_COMMAND} -E copy_directory "${CMAKE_SOURCE_DIR}/data/printers" "$<TARGET_FILE_DIR:resin_slicer>/printers"
   COMMAND ${CMAKE_COMMAND} -E copy_directory "${CMAKE_SOURCE_DIR}/data/supports" "$<TARGET_FILE_DIR:resin_slicer>/supports"
   COMMAND ${CMAKE_COMMAND} -E copy_directory "${CMAKE_SOURCE_DIR}/data/lang" "$<TARGET_FILE_DIR:resin_slicer>/lang"
-  COMMENT "Copying printer and support files")
+  COMMENT "Copying printer, support and language files")
+add_dependencies(resin_slicer_data resin_slicer)
 
 # Version shown in "About": the project version plus the short commit the build was made from (if git is available).
 execute_process(COMMAND git -C "${CMAKE_SOURCE_DIR}" rev-parse --short HEAD

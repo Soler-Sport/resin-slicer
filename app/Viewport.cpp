@@ -502,6 +502,26 @@ void Viewport::rebuild() {
   }
   border_ = upload(d);
 
+  usable_ = Gpu();
+  if (printer_.area.enabled) {  // the usable part of the plate: a dashed rectangle
+    double x0, y0, x1, y1;
+    printer_.usableArea(x0, y0, x1, y1);
+    d.clear();
+    auto dashes = [&](double ax, double ay, double bx, double by) {
+      const double len = std::hypot(bx - ax, by - ay);
+      for (double t = 0; t < len; t += 3.5) {
+        const double e = std::min(len, t + 2.0);
+        pushV(d, static_cast<float>(ax + (bx - ax) * t / len), static_cast<float>(ay + (by - ay) * t / len), 0.09f);
+        pushV(d, static_cast<float>(ax + (bx - ax) * e / len), static_cast<float>(ay + (by - ay) * e / len), 0.09f);
+      }
+    };
+    dashes(x0, y0, x1, y0);
+    dashes(x1, y0, x1, y1);
+    dashes(x1, y1, x0, y1);
+    dashes(x0, y1, x0, y0);
+    usable_ = upload(d);
+  }
+
   for (int a = 0; a < 3; ++a) {
     d.clear();
     const float L = originLen(printer_);
@@ -801,6 +821,7 @@ void Viewport::paintGL() {
     draw(border_, GL_LINES, here ? QVector4D(0.46f, 0.46f, 0.46f, 1.f) : QVector4D(0.35f, 0.35f, 0.355f, 1.f), true);
     draw(frame_, GL_TRIANGLES, QVector4D(0.278f, 0.282f, 0.282f, 1.f), true);
     draw(frameBorder_, GL_LINES, here ? QVector4D(0.40f, 0.40f, 0.40f, 1.f) : QVector4D(0.32f, 0.32f, 0.325f, 1.f), true);
+    draw(usable_, GL_LINES, here ? QVector4D(0.62f, 0.62f, 0.62f, 1.f) : QVector4D(0.40f, 0.40f, 0.40f, 1.f), true);
     glDepthMask(GL_TRUE);  // the models of the plate hide each other as usual
     if (here) {
       for (int a = 0; a < 3; ++a) draw(originAxis_[a], GL_TRIANGLES, axisColor(a, false), true);
@@ -839,8 +860,7 @@ void Viewport::paintGL() {
     if (!it.visible) continue;
     const auto gpu = baseGpu_.find(it.base.get());
     if (gpu == baseGpu_.end()) continue;
-    const bool outside = it.box.mn.x < -printer_.sizeX / 2 || it.box.mx.x > printer_.sizeX / 2 ||
-                         it.box.mn.y < -printer_.sizeY / 2 || it.box.mx.y > printer_.sizeY / 2 ||
+    const bool outside = !printer_.fitsArea(it.box.mn.x, it.box.mn.y, it.box.mx.x, it.box.mx.y) ||
                          it.box.mx.z > printer_.sizeZ;
     QVector4D col = it.selected ? QVector4D(0.05f, 0.48f, 0.82f, 1.f) : QVector4D(0.314f, 0.341f, 0.349f, 1.f);
     if (outside) col = QVector4D(0.90f, 0.35f, 0.35f, 1.f);

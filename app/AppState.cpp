@@ -2,17 +2,22 @@
 #include "Lang.h"
 
 #include <QCoreApplication>
+#include <QDateTime>
+#include <QDirIterator>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QSet>
 #include <QSettings>
 
 #include "Settings.h"
 #include <QStandardPaths>
 #include <algorithm>
+
+#include "rs/chitubox_machines.h"
 
 namespace {
 
@@ -145,13 +150,16 @@ QJsonObject entryToJson(const rs::CatalogEntry& e) {
                   {"restAfterRetract", p.ctb.restAfterRetract}, {"restAfterRetract2", p.ctb.restAfterRetract2},
                   {"restBeforeLift", p.ctb.restBeforeLift}, {"antiAliasLevel", static_cast<double>(p.ctb.antiAliasLevel)},
                   {"unknown8", static_cast<double>(p.ctb.unknown8)},
-                  {"unknown6", static_cast<double>(p.ctb.settingsUnknown6)}, {"pad3to6", static_cast<double>(p.ctb.pad3to6)}};
+                  {"unknown6", static_cast<double>(p.ctb.settingsUnknown6)}, {"pad3to6", static_cast<double>(p.ctb.pad3to6)},
+                  {"projectorType", static_cast<double>(p.ctb.projectorType)}};
   QJsonObject o{{"id", QString::fromStdString(p.id)}, {"name", QString::fromStdString(p.name)},
                 {"machineType", QString::fromStdString(p.machineType)}, {"vendor", QString::fromStdString(p.vendor)},
                 {"protocol", QString::fromStdString(p.protocol)},
                 {"format", p.format == rs::FileFormat::Ctb5 ? "ctb5" : "goo5.1"},
                 {"resolution", QJsonArray{p.xres, p.yres}}, {"size", QJsonArray{p.sizeX, p.sizeY, p.sizeZ}},
                 {"mirror", QJsonArray{p.mirrorX, p.mirrorY}}, {"flip", QJsonArray{p.flipImageX, p.flipImageY}},
+                {"buildArea", QJsonObject{{"enabled", p.area.enabled},
+                                          {"offsets", QJsonArray{p.area.left, p.area.right, p.area.back, p.area.front}}}},
                 {"partitions", p.partitions}, {"pixelBits", p.pixelBitWidth},
                 {"originShift", pair(p.originShiftX, p.originShiftY)}, {"layerOverhead", p.layerOverheadSec},
                 {"estimateIgnoresMotion", p.estimateIgnoresMotion}, {"ctb", ctb}, {"print", print},
@@ -202,6 +210,41 @@ void repairSavedFlips(const rs::Catalog& shipped) {
   if (!changed) return;
   root["printers"] = arr;
   writeObject(printersPath(), root);
+}
+
+// The first correction flipped the rows (Y), but a CHITUBOX slice of an asymmetric model showed the columns (X) are the
+// mirrored axis on the Saturn: copies saved with that flip [false, true] take the flip of the shipped printer of the
+// same machine type, once.
+void repairSavedFlipAxis(const rs::Catalog& shipped) {
+  QSettings s = makeSettings();
+  if (s.value("printers/flipAxisRepaired").toBool()) return;
+  s.setValue("printers/flipAxisRepaired", true);
+  QJsonObject root = readObject(printersPath());
+  QJsonArray arr = root.value("printers").toArray();
+  bool changed = false;
+  for (int i = 0; i < arr.size(); ++i) {
+    QJsonObject o = arr[i].toObject();
+    const QJsonArray flip = o.value("flip").toArray();
+    if (flip.size() < 2 || flip[0].toBool() || !flip[1].toBool()) continue;
+    for (const rs::CatalogEntry& e : shipped.entries())
+      if (e.printer.machineType == o.value("machineType").toString().toStdString() && e.printer.flipImageX &&
+          !e.printer.flipImageY) {
+        o["flip"] = QJsonArray{true, false};
+        arr[i] = o;
+        changed = true;
+        break;
+      }
+  }
+  if (!changed) return;
+  root["printers"] = arr;
+  writeObject(printersPath(), root);
+}
+
+// The printers converted from CHITUBOX machine files, shipped with the program (data/printers/chitubox).
+QString chituboxMachinesPath() { return QDir(shippedPrintersDir()).filePath("chitubox/machines.json"); }
+
+bool sameType(const std::string& a, const std::string& b) {
+  return QString::fromStdString(a).compare(QString::fromStdString(b), Qt::CaseInsensitive) == 0;
 }
 
 void eraseUserPrinter(const std::string& id) {
@@ -258,9 +301,31 @@ QJsonObject profileToJson(const NamedProfile& p) {
 
 }  // namespace
 
+bool AppState::exportChituboxMachines(const QStringList& dirs, const QString& out, QString* report) {
+  rs::Catalog shipped, imported;
+  std::string err;
+  shipped.loadDirectory(shippedPrintersDir().toStdString(), err);
+  QSet<QString> skipped;  // the same machine is in both installations
+  int files = 0;
+  QStringList errors;
+  for (const QString& d : dirs) {
+    const rs::ChituboxImport r = rs::importChituboxMachines(d.toStdString(), imported, shipped);
+    files += r.files;
+    for (const std::string& m : r.unsupported) skipped.insert(QString::fromStdString(m).toLower());
+    for (const std::string& e : r.errors) errors << QString::fromStdString(e);
+  }
+  QJsonArray arr;
+  for (const rs::CatalogEntry& e : imported.entries()) arr.append(entryToJson(e));
+  const bool ok = files > 0 && writeObject(out, QJsonObject{{"unsupported", static_cast<int>(skipped.size())}, {"printers", arr}});
+  if (report)
+    *report = QString("%1 files, %2 printers, %3 in other formats, %4 broken\n%5")
+                  .arg(files).arg(arr.size()).arg(skipped.size()).arg(errors.size()).arg(errors.join('\n'));
+  return ok;
+}
+
 bool AppState::isCustomPrinter(const std::string& id) { return id.rfind("user-", 0) == 0; }
 
-bool AppState::isBuiltIn(const std::string& id) const { return shipped.find(id) != nullptr; }
+bool AppState::isBuiltIn(const std::string& id) const { return shipped.find(id) || imported.find(id); }
 
 void AppState::saveProfiles() const {
   if (profiles.empty()) return;
@@ -418,6 +483,7 @@ void AppState::saveCurrentPrinter() {
 
 void AppState::resetPrinter(const std::string& id) {
   const rs::CatalogEntry* stock = shipped.find(id);
+  if (!stock) stock = imported.find(id);  // a machine converted from CHITUBOX: the values of its file
   if (!stock) return;
   eraseUserPrinter(id);
   catalog.add(*stock);
@@ -472,6 +538,28 @@ void AppState::load() {
     startupError = lang::tr("Каталог принтеров: %1").arg(QString::fromStdString(err).trimmed());
   catalog = shipped;
   repairSavedFlips(shipped);
+  repairSavedFlipAxis(shipped);
+  // Printers converted from CHITUBOX machine files, shipped with the program; a machine type the calibrated files above
+  // already have is left to them.
+  {
+    const QString file = chituboxMachinesPath();
+    rs::Catalog all;
+    std::string fileErr;
+    imported = rs::Catalog();
+    importSkipped = 0;
+    if (QFileInfo::exists(file)) {
+      if (all.loadFile(file.toStdString(), fileErr)) importSkipped = readObject(file).value("unsupported").toInt();
+      else startupError += QString::fromUtf8("\n%1: %2").arg(file, QString::fromStdString(fileErr));
+    }
+    for (const rs::CatalogEntry& e : all.entries()) {
+      const bool calibrated = std::any_of(shipped.entries().begin(), shipped.entries().end(), [&](const rs::CatalogEntry& s) {
+        return sameType(s.printer.machineType, e.printer.machineType);
+      });
+      if (calibrated || catalog.find(e.printer.id)) continue;
+      imported.add(e);
+      catalog.add(e);
+    }
+  }
   for (const QString& d : {QCoreApplication::applicationDirPath(), dataDir()}) {
     const QString f = QDir(d).filePath("printers.json");
     std::string fileErr;
@@ -494,7 +582,7 @@ void AppState::load() {
   for (const QString& id : myPrinters)
     if (catalog.find(id.toStdString()) && !valid.contains(id)) valid << id;
   if (valid.isEmpty())
-    for (const rs::CatalogEntry& e : catalog.entries()) valid << QString::fromStdString(e.printer.id);
+    for (const rs::CatalogEntry& e : shipped.entries()) valid << QString::fromStdString(e.printer.id);
   const QString cur = QString::fromStdString(printerId);
   if (!valid.contains(cur)) valid.prepend(cur);
   myPrinters = valid;

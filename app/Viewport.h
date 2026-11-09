@@ -198,6 +198,7 @@ class Viewport : public QOpenGLWidget, protected QOpenGLFunctions {
   Gpu originAxis_[3];  // X, Y and Z arrows in the front left corner of the platform
   Gpu frame_, frameBorder_;  // the front strip of the table that carries the "Перед" label
   QWidget* labels_ = nullptr;  // transparent layer over the view that draws the text
+  Gpu usable_;  // dashed outline of the usable part of the plate, when the printer sets one
   Gpu platform_, grid_, border_, volume_, cap_;  // cap_: a big flat quad that fills the section at the layer slider
   struct BaseGpu {
     std::weak_ptr<rs::Mesh> owner;  // detects a freed mesh whose address was reused

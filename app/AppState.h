@@ -20,6 +20,10 @@ struct NamedProfile {
 struct AppState {
   rs::Catalog catalog;  // shipped printers plus the user's own, read from files
   rs::Catalog shipped;  // only what ships in <exe folder>/printers (used to reset a printer to its stock values)
+  // Printers converted from CHITUBOX machine files and shipped in <exe folder>/printers/chitubox/machines.json (types
+  // the calibrated files lack), and how many CHITUBOX machines take a file format we don't write.
+  rs::Catalog imported;
+  int importSkipped = 0;
   QString startupError;  // set by load() when the printer files are missing or broken
   std::string printerId;
   rs::PrinterProfile printer;  // shared by all print profiles of this printer
@@ -62,5 +66,8 @@ struct AppState {
   // Takes the printer off the list (a custom printer is deleted for good); false if it is the last one.
   bool removePrinter(const std::string& id);
   static bool isCustomPrinter(const std::string& id);
+  // Converts the CHITUBOX machine files under `dirs` (machinecfg/<vendor>/*.cfgx) into the file the program ships
+  // (data/printers/chitubox/machines.json); run by hand when CHITUBOX gets new machines, never at start.
+  static bool exportChituboxMachines(const QStringList& dirs, const QString& out, QString* report);
   bool isBuiltIn(const std::string& id) const;
 };

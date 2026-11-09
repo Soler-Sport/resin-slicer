@@ -10,7 +10,7 @@
       "resolution": [15120, 6230],
       "size": [211.68, 118.37, 220],
       "mirror": [false, false],
-      "flip": [false, true],
+      "flip": [true, false],
       "partitions": 1,
       "pixelBits": 7,
       "originShift": [0.5, 0.5],

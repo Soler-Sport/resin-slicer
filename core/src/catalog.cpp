@@ -89,6 +89,15 @@ bool readEntry(const Json& j, CatalogEntry& e, std::string& err) {
     p.flipImageX = fl->a[0].b;
     p.flipImageY = fl->a[1].b;
   }
+  if (const Json* a = j.find("buildArea"); a && a->type == Json::Obj) {
+    p.area.enabled = a->boolean("enabled", p.area.enabled);
+    if (const Json* o = a->find("offsets"); o && o->type == Json::Arr && o->a.size() >= 4) {
+      p.area.left = o->a[0].n;
+      p.area.right = o->a[1].n;
+      p.area.back = o->a[2].n;
+      p.area.front = o->a[3].n;
+    }
+  }
   if (const Json* o = j.find("originShift"); o && o->type == Json::Arr && o->a.size() >= 2) {
     p.originShiftX = o->a[0].n;
     p.originShiftY = o->a[1].n;
@@ -106,6 +115,7 @@ bool readEntry(const Json& j, CatalogEntry& e, std::string& err) {
     k.unknown8 = static_cast<uint32_t>(c->num("unknown8", k.unknown8));
     k.settingsUnknown6 = static_cast<uint32_t>(c->num("unknown6", k.settingsUnknown6));
     k.pad3to6 = static_cast<uint32_t>(c->num("pad3to6", k.pad3to6));
+    k.projectorType = static_cast<uint32_t>(c->num("projectorType", k.projectorType));
   }
   p.layerOverheadSec = j.num("layerOverhead", p.layerOverheadSec);
   p.estimateIgnoresMotion = j.boolean("estimateIgnoresMotion", p.estimateIgnoresMotion);

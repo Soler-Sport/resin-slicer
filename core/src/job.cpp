@@ -18,16 +18,22 @@ namespace rs {
 void arrangeOnPlatform(std::vector<Mesh>& meshes, const PrinterProfile& printer, double gap,
                        std::vector<std::string>* warnings) {
   if (meshes.empty()) return;
+  double ax0, ay0, ax1, ay1;  // everything goes into the usable part of the plate, around its middle
+  printer.usableArea(ax0, ay0, ax1, ay1);
+  const double cx = (ax0 + ax1) / 2, cy = (ay0 + ay1) / 2;
   std::vector<Box> boxes;
   for (Mesh& m : meshes) {
     Box b = m.bounds();
     m.translate({-b.center().x, -b.center().y, -b.mn.z});
     boxes.push_back(m.bounds());
   }
-  if (meshes.size() == 1) return;
+  if (meshes.size() == 1) {
+    meshes[0].translate({cx, cy, 0});
+    return;
+  }
 
   // Shelf packing, left to right, rows from the platform's low-Y edge.
-  const double W = printer.sizeX, H = printer.sizeY;
+  const double W = ax1 - ax0, H = ay1 - ay0;
   double x = 0, y = 0, rowH = 0, totalW = 0, totalH = 0;
   std::vector<Vec3> pos(meshes.size());
   for (size_t i = 0; i < meshes.size(); ++i) {
@@ -44,7 +50,8 @@ void arrangeOnPlatform(std::vector<Mesh>& meshes, const PrinterProfile& printer,
     totalH = std::max(totalH, y + rowH);
   }
   if ((totalW > W || totalH > H) && warnings) warnings->push_back("models do not fit on the platform");
-  for (size_t i = 0; i < meshes.size(); ++i) meshes[i].translate({pos[i].x - totalW / 2, pos[i].y - totalH / 2, 0});
+  for (size_t i = 0; i < meshes.size(); ++i)
+    meshes[i].translate({pos[i].x - totalW / 2 + cx, pos[i].y - totalH / 2 + cy, 0});
 }
 
 bool sliceToFile(const SliceJobInput& in, const std::string& outPath, JobControl* ctl, SliceReport* report,
@@ -76,7 +83,7 @@ bool sliceToFile(const SliceJobInput& in, const std::string& outPath, JobControl
   const Box box = in.mesh.bounds();
   if (box.mn.z < -1e-6) rep.warnings.push_back("model extends below the platform; that part is not printed");
   if (box.mx.z > pr.sizeZ) rep.warnings.push_back("model is taller than the printer's build height");
-  if (box.mn.x < -pr.sizeX / 2 || box.mx.x > pr.sizeX / 2 || box.mn.y < -pr.sizeY / 2 || box.mx.y > pr.sizeY / 2)
+  if (!pr.fitsArea(box.mn.x, box.mn.y, box.mx.x, box.mx.y))
     rep.warnings.push_back("model extends beyond the build area and will be clipped");
 
   const double h = in.print.layerHeight;

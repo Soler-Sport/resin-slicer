@@ -1,6 +1,7 @@
 // resin_slicer GUI entry point.
 //   resin_slicer [model ...]
 //   resin_slicer --screenshot out.png [--page slice] [--slice out.goo] [model ...]   (used for smoke tests)
+//   resin_slicer --export-chitubox data/printers/chitubox/machines.json [machinecfg ...]  (refreshes the shipped file)
 #include <QApplication>
 #include <QCommandLineParser>
 #include <QDir>
@@ -12,10 +13,14 @@
 #include <QSettings>
 #include <QSurfaceFormat>
 #include <QTimer>
+#include <QTreeWidget>
+#include <QTreeWidgetItemIterator>
 
+#include <cstdio>
 #include <memory>
 
 #include "AppState.h"
+#include "DecimalKeys.h"
 #include "Lang.h"
 #include "MainWindow.h"
 #include "PrinterDialog.h"
@@ -37,6 +42,7 @@ int main(int argc, char** argv) {
   QApplication app(argc, argv);
   app.setApplicationName("Resin Slicer");
   app.setApplicationVersion(RS_VERSION);
+  app.installEventFilter(new DecimalKeys(&app));  // "." and "," both type the decimal separator in number fields
   // interface language: RS_LANG (scripted runs) or the saved choice; the translations live in <exe folder>/lang
   {
     QString language = qEnvironmentVariable("RS_LANG");
@@ -87,7 +93,7 @@ int main(int argc, char** argv) {
   QCommandLineOption selectOpt("select", "Select model <n> (0 based) before the drag", "n");
   QCommandLineOption toolOpt("tool", "Gizmo tool: 0 move, 1 rotate, 2 scale", "n");
   QCommandLineOption dragOpt("drag", "Drag in the 3D view from x1,y1 to x2,y2 (window coordinates); button: r right, m middle, c left with Ctrl", "x1,y1,x2,y2[,button]");
-  QCommandLineOption dialogOpt("dialog", "Show a dialog and (with --screenshot) save its picture: printer, add, quick", "name");
+  QCommandLineOption dialogOpt("dialog", "Show a dialog and (with --screenshot) save its picture: printer[:tab], add, quick", "name");
   parser.addOption(dialogOpt);
   QCommandLineOption hoverOpt("hover-profile", "Show the operation buttons of print profile <n> (0 based), as under the cursor", "n");
   parser.addOption(hoverOpt);
@@ -111,14 +117,29 @@ int main(int argc, char** argv) {
   parser.addOption(sliceOut);
   parser.addOption(sendDlg);
   parser.addOption(printer);
+  QCommandLineOption exportCtbx("export-chitubox", "Convert CHITUBOX machine files (folders given as arguments, by default "
+                                                  "the installed CHITUBOX) into this printer file, then exit", "json");
+  parser.addOption(exportCtbx);
   parser.process(app);
+
+  if (parser.isSet(exportCtbx)) {
+    QStringList dirs = parser.positionalArguments();
+    if (dirs.isEmpty()) dirs = {"C:/Program Files/CHITUBOX Pro/machinecfg", "C:/Program Files/CHITUBOX/machinecfg"};
+    QString report;
+    const bool ok = AppState::exportChituboxMachines(dirs, parser.value(exportCtbx), &report);
+    std::fputs(qPrintable(report + QChar('\n')), stdout);  // seen when redirected (a GUI program has no console)
+    return ok ? 0 : 1;
+  }
 
   if (parser.isSet(dialogOpt)) {
     AppState st;
     st.load();
-    const QString name = parser.value(dialogOpt);
+    if (parser.isSet(printerId)) st.selectPrinter(parser.value(printerId).toStdString());
+    // "printer:0" opens the printer settings on their first tab
+    const QString name = parser.value(dialogOpt).section(':', 0, 0);
+    const int tab = parser.value(dialogOpt).section(':', 1, 1).isEmpty() ? 2 : parser.value(dialogOpt).section(':', 1, 1).toInt();
     std::unique_ptr<QDialog> d;
-    if (name == "printer") d = std::make_unique<PrinterDialog>(st);
+    if (name == "printer") d = std::make_unique<PrinterDialog>(st, nullptr, tab);
     else if (name == "add") d = std::make_unique<AddPrinterDialog>(st);
     else if (name == "quick") {
       QuickSettings qs;
@@ -129,6 +150,16 @@ int main(int argc, char** argv) {
     }
     d->setAttribute(Qt::WA_ShowWithoutActivating);
     d->move(-20000, -20000);
+    // "add:<printer id>" shows that printer picked in the list, as after a click on it
+    if (name == "add" && !parser.value(dialogOpt).section(':', 1).isEmpty())
+      if (auto* tree = d->findChild<QTreeWidget*>("bigTree")) {
+        const QString id = parser.value(dialogOpt).section(':', 1);
+        for (QTreeWidgetItemIterator it(tree); *it; ++it)
+          if ((*it)->data(0, Qt::UserRole).toString() == id) {
+            tree->setCurrentItem(*it);
+            tree->scrollToItem(*it);
+          }
+      }
     if (parser.isSet(shot)) {
       const QString out = parser.value(shot);
       QTimer::singleShot(800, [&d, out] {

@@ -365,6 +365,14 @@ TEST(supports_follow_their_model) {
   CHECK(s.plateWorld(0).t.size() == modelTris + set->mesh->t.size());
 }
 
+TEST(fill_platform_centres_on_the_usable_area) {
+  Scene s;
+  addBox(s, 20);
+  CHECK(s.fillPlatform(100, 60, 2, 0, 15, -4) > 0);
+  const rs::Box b = s.selectionBox();
+  CHECK(std::fabs(b.center().x - 15) < 1e-9 && std::fabs(b.center().y + 4) < 1e-9);
+}
+
 TEST(overlap_guard_follows_silhouettes) {
   Scene s;
   // an L: a 40 x 10 foot and a 10 x 30 stem, its bounding box 40 x 40 with an empty corner

@@ -545,7 +545,7 @@ int Scene::fillCount(double platformX, double platformY, double gap, double marg
   return nx >= 1 && ny >= 1 ? nx * ny - 1 : 0;
 }
 
-int Scene::fillPlatform(double platformX, double platformY, double gap, double margin) {
+int Scene::fillPlatform(double platformX, double platformY, double gap, double margin, double cx, double cy) {
   const rs::Box b = selectionBox();
   if (!b.valid()) return 0;
   int nx = 0, ny = 0;
@@ -554,7 +554,7 @@ int Scene::fillPlatform(double platformX, double platformY, double gap, double m
   beginBatch();
   const int made = nx * ny > 1 ? copyArray(nx, ny, gap, gap, nx * ny - 1) : 0;
   const rs::Box all = selectionBox();  // originals and copies are selected
-  if (all.valid()) translateSelected({-all.center().x, -all.center().y, 0});
+  if (all.valid()) translateSelected({cx - all.center().x, cy - all.center().y, 0});
   endBatch();
   return made;
 }

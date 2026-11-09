@@ -23,6 +23,8 @@
 #include "rs/raster.h"
 #include "rs/slicer.h"
 #include "rs/supports.h"
+#include "rs/chitubox_machines.h"
+#include "rs/chitubox_project.h"
 #include "rs/vuf.h"
 #include "test_main.h"
 
@@ -474,13 +476,14 @@ TEST(catalog_builtin_and_override) {
   CHECK(!cat.loadText("{ not json", err));
 }
 
-// The rows of a Saturn image run from the front of the plate to its back (checked against a CHITUBOX slice of the same
-// model: 98 % overlap with the rows reversed, 32 % without). Written the other way round, every print comes out mirrored.
-TEST(saturn_rows_run_from_front_to_back) {
+// The columns of a Saturn image run from the right of the plate to its left, seen from the front, and the rows from
+// the back to the front (checked against a CHITUBOX slice of a triangle on the Saturn 4 Ultra 16K: its flat side,
+// on the left of the plate, lies in the last columns). Written the other way round, every print comes out mirrored.
+TEST(saturn_columns_run_from_right_to_left) {
   Catalog cat = shippedCatalog();
   for (const char* id : {"elegoo-saturn-4-ultra", "elegoo-saturn-4-ultra-16k"}) {
     const CatalogEntry* e = cat.find(id);
-    CHECK(e && !e->printer.flipImageX && e->printer.flipImageY);
+    CHECK(e && e->printer.flipImageX && !e->printer.flipImageY);
   }
   SliceJobInput in;
   in.mesh = Mesh::makeBox(10, 10, 1);
@@ -507,8 +510,166 @@ TEST(saturn_rows_run_from_front_to_back) {
         minCol = std::min(minCol, x);
         maxCol = std::max(maxCol, x);
       }
-  CHECK(std::abs((minRow + maxRow) / 2 - (311 + 158)) <= 2);  // +30 mm is 158 rows past the middle row
-  CHECK(std::abs((minCol + maxCol) / 2 - (756 + 286)) <= 2);  // +40 mm is 286 columns past the middle column
+  CHECK(std::abs((minRow + maxRow) / 2 - (311 - 158)) <= 2);  // +30 mm (back) is 158 rows before the middle row
+  CHECK(std::abs((minCol + maxCol) / 2 - (756 - 286)) <= 2);  // +40 mm (right) is 286 columns before the middle
+}
+
+TEST(build_area_offsets) {
+  Catalog cat = shippedCatalog();
+  std::string err;
+  CHECK(cat.loadText(R"({"printers":[{"id":"area","name":"A","format":"ctb5","resolution":[1000,500],"size":[100,50,80],
+    "partitions":1,"pixelBits":7,"buildArea":{"enabled":true,"offsets":[20,0,5,10]},"ctb":{"projectorType":2}}]})", err));
+  const PrinterProfile& p = cat.find("area")->printer;
+  CHECK(p.area.enabled && p.area.left == 20 && p.area.right == 0 && p.area.back == 5 && p.area.front == 10);
+  CHECK(p.ctb.projectorType == 2);
+  double x0, y0, x1, y1;
+  p.usableArea(x0, y0, x1, y1);
+  CHECK(x0 == -30 && x1 == 50 && y0 == -15 && y1 == 20);
+  CHECK(p.fitsArea(-30, -15, 50, 20) && !p.fitsArea(-31, 0, 0, 0) && !p.fitsArea(0, 0, 0, 21));
+  PrinterProfile off = p;
+  off.area.enabled = false;
+  CHECK(off.fitsArea(-50, -25, 50, 25));
+
+  // arranged into the usable area, around its middle (10, 2.5)
+  std::vector<Mesh> ms{Mesh::makeBox(10, 10, 5), Mesh::makeBox(10, 10, 5)};
+  arrangeOnPlatform(ms, p, 4, nullptr);
+  Box all = ms[0].bounds();
+  all.add(ms[1].bounds());
+  CHECK(std::fabs(all.center().x - 10) < 1e-9 && std::fabs(all.center().y - 2.5) < 1e-9);
+  std::vector<Mesh> one{Mesh::makeBox(10, 10, 5)};
+  arrangeOnPlatform(one, p, 4, nullptr);
+  CHECK(std::fabs(one[0].bounds().center().x - 10) < 1e-9);
+
+  // the slice warns about what leaves the usable area
+  SliceJobInput in;
+  in.mesh = Mesh::makeBox(10, 10, 1);
+  in.mesh.translate({-28, 0, 0});  // x -33..-23: on the plate, but into the 20 mm on the left
+  in.printer = p;
+  in.print = cat.find("elegoo-saturn-4-ultra")->print;
+  in.resin = cat.find("elegoo-saturn-4-ultra")->resin;
+  SliceReport rep;
+  CHECK(sliceToFile(in, tempPath("area.ctb"), nullptr, &rep, err));
+  bool warned = false;
+  for (const std::string& w : rep.warnings) warned |= w.find("build area") != std::string::npos;
+  CHECK(warned);
+}
+
+namespace {
+
+void putU32(std::vector<uint8_t>& d, size_t at, uint32_t v) { std::memcpy(d.data() + at, &v, 4); }
+void putF32(std::vector<uint8_t>& d, size_t at, float v) { std::memcpy(d.data() + at, &v, 4); }
+
+// A CHITUBOX project laid out like the sample files: one model (a 10 mm box centred on its frame) at (12, -7) with
+// one support piece (a 2 mm box under it).
+std::vector<uint8_t> chituboxSample() {
+  auto soup = [](const Mesh& m, double dz) {
+    std::vector<float> f;
+    for (const Tri& t : m.t)
+      for (uint32_t i : {t.a, t.b, t.c}) {
+        f.push_back(static_cast<float>(m.v[i].x));
+        f.push_back(static_cast<float>(m.v[i].y));
+        f.push_back(static_cast<float>(m.v[i].z + dz));
+      }
+    return f;
+  };
+  const std::vector<float> model = soup(Mesh::makeBox(10, 10, 10), -5), sup = soup(Mesh::makeBox(2, 2, 3), -8);
+  const size_t first = 0x200, supAt = first + 680, table = supAt + 32, supMesh = table + 72;
+  const size_t modelMesh = supMesh + sup.size() * 4;
+  std::vector<uint8_t> d(modelMesh + model.size() * 4, 0);
+  putU32(d, 0, 0xAB231243u);
+  putU32(d, 4, 1);
+  putU32(d, 8, static_cast<uint32_t>(first));
+  std::memcpy(d.data() + first, "D:/models/Gear wheel.stl", 24);
+  putF32(d, first + 256, 12);
+  putF32(d, first + 260, -7);
+  putU32(d, first + 268, static_cast<uint32_t>(supAt));
+  putU32(d, first + 272, static_cast<uint32_t>(modelMesh));
+  putU32(d, first + 276, static_cast<uint32_t>(model.size() * 4));
+  putU32(d, first + 280, 0xff4eaeeeu);
+  putU32(d, supAt, 1);
+  putU32(d, supAt + 4, static_cast<uint32_t>(table));
+  putU32(d, table, 0xEA342389u);
+  putU32(d, table + 40, static_cast<uint32_t>(supMesh));
+  putU32(d, table + 44, static_cast<uint32_t>(sup.size() * 4));
+  std::memcpy(d.data() + supMesh, sup.data(), sup.size() * 4);
+  std::memcpy(d.data() + modelMesh, model.data(), model.size() * 4);
+  return d;
+}
+
+}  // namespace
+
+TEST(chitubox_projects) {
+  std::vector<ChituboxPart> parts;
+  std::string err;
+  const std::vector<uint8_t> good = chituboxSample();
+  CHECK(parseChituboxProject(good, parts, err) && parts.size() == 1);
+  const ChituboxPart& p = parts[0];
+  CHECK(p.name == "Gear wheel" && p.position.x == 12 && p.position.y == -7 && p.color == 0xff4eaeeeu);
+  CHECK(p.mesh.t.size() == 12 && std::fabs(p.mesh.volume() - 1000) < 1e-3);
+  CHECK(p.mesh.bounds().mn.z == -5 && p.supports.t.size() == 12 && p.supports.bounds().mn.z == -8);
+
+  // damaged files are refused, never read past their end
+  auto broken = [&](size_t at, uint32_t v) {
+    std::vector<uint8_t> d = good;
+    putU32(d, at, v);
+    return !parseChituboxProject(d, parts, err);
+  };
+  CHECK(broken(0, 0x12345678));                       // not a project
+  CHECK(broken(4, 0xFFFFFFFF));                       // model count
+  CHECK(broken(8, 0xFFFFFFF0));                       // model table
+  CHECK(broken(0x200 + 272, 0xFFFFFFF0));             // triangles out of the file
+  CHECK(broken(0x200 + 276, 0xFFFFFFFC));             // their size
+  CHECK(broken(0x200 + 276, 35));                     // not whole triangles
+  std::vector<uint8_t> nan = good;
+  putU32(nan, 0x200 + 256, 0x7fc00000u);              // position NaN
+  CHECK(!parseChituboxProject(nan, parts, err));
+  // supports pointing outside the file are left out, the model stays
+  std::vector<uint8_t> d = good;
+  putU32(d, 0x200 + 680 + 4, 0xFFFFFF00u);
+  CHECK(parseChituboxProject(d, parts, err) && parts.size() == 1 && parts[0].supports.empty());
+  CHECK(!parseChituboxProject(std::vector<uint8_t>(good.begin(), good.begin() + 8), parts, err));
+}
+
+TEST(chitubox_machine_files) {
+  // the shape of a CHITUBOX machine file: settings are objects with "currentvalue", and megabytes of other settings
+  const std::string file = "\xEF\xBB\xBF" R"j({"create_time":"x","printerinfo":{"vendor":"ACME",
+    "output_slice_suffixs":"CHITUBOX slicer(*.pwmx);;CHITUBOX slicer(*.ctb);;CHITUBOX slicer(*.goo)",
+    "machinetype":{"type":"string","currentvalue":"ACME Box 8K"},"machinename":{"currentvalue":"ACME Box 8K"},
+    "projecttype":{"currentvalue":0,"showlist":["Normal","LCD_mirror","DLP_normal"]},
+    "resolutionx":{"currentvalue":7680},"resolutiony":{"currentvalue":4320},"machinewidth":{"currentvalue":165.12},
+    "machinedepth":{"currentvalue":92.88},"machineheight":{"currentvalue":160},
+    "bbuildareaoffsetenable":{"currentvalue":true},"buildareaoffsetleft":{"currentvalue":2.4},
+    "buildareaoffsetright":{"currentvalue":2.4},"buildareaoffsettop":{"currentvalue":2},"buildareaoffsetbottom":{"currentvalue":1}},
+    "support":{"big":[1,2,{"a":"]}"}]},"current_material":0,
+    "material":[{"name":"Default","current_slice":0,"slice":[{"print":{"layerheight":{"currentvalue":0.03},
+      "bottomlayercount":{"currentvalue":6},"normalexposuretime":{"currentvalue":2.2},
+      "bottomlayerexposuretime":{"currentvalue":30},"normallayerliftheight":{"currentvalue":5},
+      "normallayerliftspeed":{"currentvalue":65},"normalresttimeafterretract":{"currentvalue":1.5}},
+      "advanced":{"normallightintensitypwm":{"currentvalue":200},"bantialiasing":{"currentvalue":true}},
+      "resin":{"name":{"currentvalue":"Standard"},"resindensity":{"currentvalue":1.1}}}]}]})j";
+  CatalogEntry e;
+  std::string why;
+  bool unsupported = true;
+  CHECK(readChituboxMachine(file, "Folder", e, why, &unsupported) && !unsupported);
+  const PrinterProfile& p = e.printer;
+  CHECK(p.id == "ctbx-acme-box-8k" && p.name == "ACME Box 8K" && p.vendor == "Folder");  // the folder names the maker
+  CHECK(p.format == FileFormat::Ctb5 && p.xres == 7680 && p.yres == 4320 && p.sizeX == 165.12 && p.sizeZ == 160);
+  CHECK(p.ctb.projectorType == 0 && !p.flipImageX && !p.flipImageY);  // Normal: as it is
+  CHECK(p.area.enabled && p.area.left == 2.4 && p.area.back == 2 && p.area.front == 1);
+  CHECK(e.print.layerHeight == 0.03 && e.print.bottomLayers == 6 && e.print.exposure == 2.2);
+  CHECK(e.print.liftHeight == 5 && e.print.liftSpeed == 65 && e.print.waitBeforeCure == 1.5 && e.print.pwm == 200);
+  CHECK(e.print.antiAlias == 2 && e.resin.name == "Standard");
+
+  std::string other = file;
+  other.replace(other.find("(*.pwmx);;CHITUBOX slicer(*.ctb);;CHITUBOX slicer(*.goo)"), 56, "(*.pwmx);;x(*.cxdlp)");
+  CHECK(!readChituboxMachine(other, "Folder", e, why, &unsupported) && unsupported && why == "pwmx, cxdlp");
+  CHECK(!readChituboxMachine("{ broken", "Folder", e, why, &unsupported) && !unsupported);
+
+  // the converted machines shipped with the program read as a catalog, Saturns mirrored in X like the calibrated ones
+  Catalog built;
+  CHECK(built.loadFile(RS_DATA_DIR "/printers/chitubox/machines.json", why) && built.entries().size() > 50);
+  for (const CatalogEntry& m : built.entries())
+    if (m.printer.format == FileFormat::Ctb5 && m.printer.ctb.projectorType == 1) CHECK(m.printer.flipImageX && !m.printer.flipImageY);
 }
 
 TEST(ctb_end_to_end_small_printer) {

@@ -8,6 +8,13 @@ namespace rs {
 
 enum class FileFormat { Goo51, Ctb5 };
 
+// The part of the plate the printer may use, set in from its edges ("Build Area Offset" of the reference), mm:
+// left, right, back, front. Off, the whole plate is used. Only placement and the checks use it; the image is not cut.
+struct BuildArea {
+  bool enabled = false;
+  double left = 0, right = 0, back = 0, front = 0;
+};
+
 // Constants of the CTB container that the printer ignores or that depend on the model rather
 // than on the job. Defaults come from a file written for the ELEGOO Saturn 4 Ultra.
 struct CtbConsts {
@@ -35,6 +42,21 @@ struct PrinterProfile {
   int partitions = 2;                                    // image sections per layer (columns)
   int pixelBitWidth = 3;                                 // gray quantisation used by the file format
   bool flipImageX = false, flipImageY = false;           // geometric flips applied while rasterising
+  BuildArea area;
+  // The usable rectangle in platform coordinates (the middle of the plate is 0, 0).
+  void usableArea(double& x0, double& y0, double& x1, double& y1) const {
+    const bool on = area.enabled;
+    x0 = -sizeX / 2 + (on ? area.left : 0);
+    x1 = sizeX / 2 - (on ? area.right : 0);
+    y0 = -sizeY / 2 + (on ? area.front : 0);
+    y1 = sizeY / 2 - (on ? area.back : 0);
+  }
+  // Whether the XY extent fits the usable rectangle.
+  bool fitsArea(double minX, double minY, double maxX, double maxY) const {
+    double x0, y0, x1, y1;
+    usableArea(x0, y0, x1, y1);
+    return minX >= x0 - 1e-9 && maxX <= x1 + 1e-9 && minY >= y0 - 1e-9 && maxY <= y1 + 1e-9;
+  }
   // The vendor slicer places the model origin at pixel offset (+shiftX, +shiftY) from the image centre.
   double originShiftX = 0, originShiftY = 0;
   // Print-time estimate calibrated against the vendor slicer: a fixed per-layer overhead on top of the

@@ -49,6 +49,7 @@
 #include "PrinterDialog.h"
 #include "Settings.h"
 #include "ShortcutsDialog.h"
+#include "rs/chitubox_project.h"
 #include "rs/mesh_io.h"
 
 namespace {
@@ -82,17 +83,50 @@ QFrame* separator(bool vertical) {
 
 QString u8(const char* s) { return lang::tr(s); }
 
+// What one file brings: a model, or (a CHITUBOX project) several models with their places on the plate.
 struct Loaded {
+  struct Part {
+    QString name;
+    rs::Mesh mesh;
+    bool placed = false;          // x, y (centre of its box) and lift come from the file
+    double x = 0, y = 0, lift = 0;
+  };
   QString path;
-  rs::Mesh mesh;
+  std::vector<Part> parts;
   std::string err;
   bool ok = false;
 };
 
+// A CHITUBOX project: every model where it stood, its supports as a model of their own next to it. The model and its
+// supports keep their heights relative to each other; the lowest of the two stands on the plate.
+bool decodeChitubox(Loaded& l) {
+  std::vector<rs::ChituboxPart> parts;
+  if (!rs::loadChituboxProject(l.path.toStdString(), parts, l.err)) return false;
+  for (rs::ChituboxPart& p : parts) {
+    const rs::Box mb = p.mesh.bounds();
+    const rs::Box sb = p.supports.empty() ? rs::Box{} : p.supports.bounds();
+    const double floor = sb.valid() ? std::min(mb.mn.z, sb.mn.z) : mb.mn.z;
+    const QString name = QString::fromUtf8(p.name.c_str());
+    l.parts.push_back({name, std::move(p.mesh), true, p.position.x + mb.center().x, p.position.y + mb.center().y,
+                       mb.mn.z - floor});
+    if (sb.valid())
+      l.parts.push_back({lang::tr("%1 · поддержки CHITUBOX").arg(name), std::move(p.supports), true,
+                         p.position.x + sb.center().x, p.position.y + sb.center().y, sb.mn.z - floor});
+  }
+  return true;
+}
+
 Loaded decodeModel(const QString& path) {
   Loaded l;
   l.path = path;
-  l.ok = rs::loadMesh(path.toStdString(), l.mesh, l.err);
+  if (path.endsWith(".chitubox", Qt::CaseInsensitive)) {
+    l.ok = decodeChitubox(l);
+    return l;
+  }
+  Loaded::Part part;
+  part.name = QFileInfo(path).completeBaseName();
+  l.ok = rs::loadMesh(path.toStdString(), part.mesh, l.err);
+  if (l.ok) l.parts.push_back(std::move(part));
   return l;
 }
 
@@ -147,6 +181,7 @@ struct MainWindow::LoadState {
   size_t launched = 0, consumed = 0;
   int added = 0, firstNew = 0;
   bool wasEmpty = false, cancelled = false;
+  bool keepLayout = false;  // a CHITUBOX project placed its models: no automatic arrangement
   QElapsedTimer timer;
   QTimer tick;
 };
@@ -1315,8 +1350,11 @@ void MainWindow::buildCommands() {
   addCmd(mModel, gModel, "tf.center", u8("Поставить в центр платформы"), "", [this, need] {
     if (!need()) return;
     scene_.pushUndo();
+    double ax0, ay0, ax1, ay1;
+    state_.printer.usableArea(ax0, ay0, ax1, ay1);
     for (int i : scene_.selection()) {
-      scene_.at(i).pl.position.x = scene_.at(i).pl.position.y = 0;
+      scene_.at(i).pl.position.x = (ax0 + ax1) / 2;
+      scene_.at(i).pl.position.y = (ay0 + ay1) / 2;
       scene_.touch(i);
     }
   });
@@ -1561,8 +1599,11 @@ void MainWindow::showAbout() {
 void MainWindow::centerSelection() {
   const rs::Box b = scene_.selectionBox();
   if (!b.valid()) return;
+  double ax0, ay0, ax1, ay1;  // to the middle of the usable part of the plate
+  state_.printer.usableArea(ax0, ay0, ax1, ay1);
   const rs::Vec3 c = b.center();
-  if (std::fabs(c.x) > 1e-9 || std::fabs(c.y) > 1e-9) scene_.translateSelected({-c.x, -c.y, 0});
+  const double dx = (ax0 + ax1) / 2 - c.x, dy = (ay0 + ay1) / 2 - c.y;
+  if (std::fabs(dx) > 1e-9 || std::fabs(dy) > 1e-9) scene_.translateSelected({dx, dy, 0});
 }
 
 void MainWindow::newProject() {
@@ -1637,7 +1678,9 @@ void MainWindow::copyDialog() {
   stack->addWidget(fill);
   v->addWidget(stack);
 
-  const double platX = state_.printer.sizeX, platY = state_.printer.sizeY;
+  double ax0, ay0, ax1, ay1;  // the usable part of the plate
+  state_.printer.usableArea(ax0, ay0, ax1, ay1);
+  const double platX = ax1 - ax0, platY = ay1 - ay0, platCx = (ax0 + ax1) / 2, platCy = (ay0 + ay1) / 2;
   bool sumEdited = false;
   auto syncSum = [&] {
     if (mode->currentIndex() == 1) {
@@ -1676,7 +1719,7 @@ void MainWindow::copyDialog() {
   s.setValue("copy/fgap", fgap->value());
   s.setValue("copy/fmargin", fmargin->value());
   const int made = mode->currentIndex() == 1
-                       ? scene_.fillPlatform(platX, platY, fgap->value(), fmargin->value())
+                       ? scene_.fillPlatform(platX, platY, fgap->value(), fmargin->value(), platCx, platCy)
                        : scene_.copyArray(nx->value(), ny->value(), dx->value(), dy->value(), sum->value());
   statusBar()->showMessage(made > 0 ? u8("Создано копий: %1").arg(made) : u8("Копии не созданы: модель не помещается или сетка пуста"), 6000);
 }
@@ -1855,7 +1898,9 @@ void MainWindow::runQuickActions() {
         ++ctx->done;
       } else if (id == "fill") {
         scene_.setSelection(ctx->targets);
-        const int made = scene_.fillPlatform(state_.printer.sizeX, state_.printer.sizeY, p.fillGap, p.fillMargin);
+        double ax0, ay0, ax1, ay1;
+        state_.printer.usableArea(ax0, ay0, ax1, ay1);
+        const int made = scene_.fillPlatform(ax1 - ax0, ay1 - ay0, p.fillGap, p.fillMargin, (ax0 + ax1) / 2, (ay0 + ay1) / 2);
         if (made > 0) {
           ctx->targets = scene_.selection();  // the copies take part in the next steps
           ctx->journal << okMark + title + u8(": создано копий %1").arg(made);
@@ -2220,8 +2265,7 @@ void MainWindow::refreshStatus() {
   const rs::PrinterProfile& pr = state_.printer;
   bool outside = false;
   if (b.valid())
-    outside = b.mn.x < -pr.sizeX / 2 || b.mx.x > pr.sizeX / 2 || b.mn.y < -pr.sizeY / 2 || b.mx.y > pr.sizeY / 2 ||
-              b.mx.z > pr.sizeZ;
+    outside = !pr.fitsArea(b.mn.x, b.mn.y, b.mx.x, b.mx.y) || b.mx.z > pr.sizeZ;
   sbFit_->setText(outside ? u8("   <span style='color:#e26a6a'>Модель выходит за пределы платформы</span>")
                           : u8("   Платформа %1 × %2 мм").arg(pr.sizeX, 0, 'f', 1).arg(pr.sizeY, 0, 'f', 2));
   sliceBtn_->setEnabled(scene_.count() > 0);
@@ -2256,7 +2300,7 @@ int MainWindow::loadModels(const QStringList& given) {
   if (paths.isEmpty()) return 0;
   const QStringList files = expandPaths(paths);
   if (files.isEmpty()) {
-    statusBar()->showMessage(u8("Модели не найдены (STL, OBJ, 3MF, PLY)"), 5000);
+    statusBar()->showMessage(u8("Модели не найдены (STL, OBJ, 3MF, PLY, CHITUBOX)"), 5000);
     return 0;
   }
   if (load_) {  // more files while loading: they join the queue
@@ -2295,8 +2339,18 @@ void MainWindow::loadTick() {
     ++st.consumed;
     const QFileInfo fi(l.path);
     if (l.ok) {
-      scene_.add(fi.completeBaseName(), std::move(l.mesh), fi.fileName());
-      ++st.added;
+      for (Loaded::Part& part : l.parts) {
+        const int idx = scene_.add(part.name, std::move(part.mesh), fi.fileName());
+        if (part.placed) {
+          ModelItem& it = scene_.at(idx);
+          it.pl.position.x = part.x;
+          it.pl.position.y = part.y;
+          it.lift = part.lift;
+          scene_.touch(idx);
+          st.keepLayout = true;
+        }
+        ++st.added;
+      }
     } else {
       st.errors << fi.fileName() + ": " + QString::fromStdString(l.err);
     }
@@ -2315,7 +2369,7 @@ void MainWindow::finishLoading() {
   const std::shared_ptr<LoadState> st = load_;
   st->tick.stop();
   if (st->added > 0) {
-    if (scene_.count() > 1) autoArrange();
+    if (scene_.count() > 1 && !st->keepLayout) autoArrange();
     std::vector<int> fresh;
     for (int i = st->firstNew; i < scene_.count(); ++i) fresh.push_back(i);
     scene_.setSelection(fresh);
@@ -2349,7 +2403,7 @@ void MainWindow::finishLoading() {
 void MainWindow::openFiles() {
   const QStringList files = QFileDialog::getOpenFileNames(
       this, u8("Открыть модели"), state_.lastDir,
-      u8("Модели и проекты (*.stl *.obj *.3mf *.ply *.rsproj);;Все файлы (*)"));
+      u8("Модели и проекты (*.stl *.obj *.3mf *.ply *.rsproj *.chitubox);;Проект CHITUBOX (*.chitubox);;Все файлы (*)"));
   if (files.isEmpty()) return;
   loadModels(files);
   state_.save();

@@ -519,7 +519,7 @@ void SlicePage::updateNumbers() {
   QStringList w;
   const rs::Box b = scene_->combinedBox();
   const rs::PrinterProfile& pr = state_->printer;
-  if (b.valid() && (b.mn.x < -pr.sizeX / 2 || b.mx.x > pr.sizeX / 2 || b.mn.y < -pr.sizeY / 2 || b.mx.y > pr.sizeY / 2))
+  if (b.valid() && !pr.fitsArea(b.mn.x, b.mn.y, b.mx.x, b.mx.y))
     w << lang::tr("Часть модели выходит за область печати и будет обрезана.");
   if (b.valid() && b.mx.z > pr.sizeZ) w << lang::tr("Модель выше рабочей высоты принтера.");
   for (int i = 0; i < scene_->count(); ++i)

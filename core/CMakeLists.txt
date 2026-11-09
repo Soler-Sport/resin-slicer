@@ -18,6 +18,8 @@ add_library(rs_core STATIC
   src/json.cpp
   src/catalog.cpp
   src/supports.cpp
+  src/chitubox_machines.cpp
+  src/chitubox_project.cpp
   src/meshtools.cpp
 )
 target_include_directories(rs_core PUBLIC include)

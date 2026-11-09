@@ -14,6 +14,10 @@
 #include <QInputDialog>
 #include <QMenu>
 #include <QMessageBox>
+#include <QPainter>
+#include <QSignalBlocker>
+#include <QStyle>
+#include <QStyleFactory>
 #include <QScrollArea>
 #include <QTabWidget>
 #include <QTcpSocket>
@@ -113,6 +117,11 @@ AddPrinterDialog::AddPrinterDialog(AppState& state, QWidget* parent) : QDialog(p
   search_->setClearButtonEnabled(true);
   tree_ = new QTreeWidget;
   tree_->setObjectName("bigTree");
+  // the Windows 11 style marks the selected row with a bar left of it; the style sheet draws the selection instead
+  if (QStyle* plain = QStyleFactory::create("Fusion")) {
+    plain->setParent(tree_);
+    tree_->setStyle(plain);
+  }
   tree_->setHeaderHidden(true);
   tree_->setRootIsDecorated(false);  // manufacturers are plain headings, always open
   tree_->setIndentation(14);
@@ -120,6 +129,14 @@ AddPrinterDialog::AddPrinterDialog(AppState& state, QWidget* parent) : QDialog(p
   right->addWidget(rightTitle);
   right->addWidget(search_);
   right->addWidget(tree_, 1);
+  if (!state_.imported.entries().empty() || state_.importSkipped > 0) {
+    auto* note = new QLabel(u8("Из CHITUBOX: принтеров %1; ещё %2 машин CHITUBOX пишут форматы, которых у нас нет")
+                                .arg(state_.imported.entries().size())
+                                .arg(state_.importSkipped));
+    note->setObjectName("muted");
+    note->setWordWrap(true);
+    right->addWidget(note);
+  }
   body->addLayout(right, 1);
 
   auto* b = new QHBoxLayout;
@@ -146,6 +163,9 @@ AddPrinterDialog::AddPrinterDialog(AppState& state, QWidget* parent) : QDialog(p
     if (cur && cur->data(Qt::UserRole).toString() != "+custom") tree_->clearSelection();
     updateNext();
   });
+  // the current item changes before it is selected: "Next" follows the selection itself too
+  connect(tree_, &QTreeWidget::itemSelectionChanged, this, &AddPrinterDialog::updateNext);
+  connect(cards_, &QListWidget::itemSelectionChanged, this, &AddPrinterDialog::updateNext);
   connect(tree_, &QTreeWidget::itemClicked, this, [this](QTreeWidgetItem* it) {
     const QVariant v = it->data(0, Qt::UserRole + 1);
     if (!v.isValid()) return;  // not a heading
@@ -237,6 +257,9 @@ void AddPrinterDialog::refreshTree() {
       const QString id = QString::fromStdString(e->printer.id);
       auto* child = new QTreeWidgetItem(top, QStringList(QString::fromStdString(e->printer.name)));
       child->setData(0, Qt::UserRole, id);
+      if (state_.imported.find(e->printer.id))
+        child->setToolTip(0, u8("Из файлов CHITUBOX: формат %1 на этом принтере не проверялся")
+                                 .arg(e->printer.format == rs::FileFormat::Ctb5 ? "CTB v5" : "Goo v5.1"));
       if (state_.myPrinters.contains(id)) {  // already in the list: dimmer
         child->setForeground(0, QColor("#8a8f98"));
         child->setToolTip(0, u8("Уже в вашем списке"));
@@ -327,7 +350,11 @@ PrinterDialog::PrinterDialog(AppState& state, QWidget* parent, int startTab) : Q
   connect(impF, &QToolButton::clicked, this, &PrinterDialog::profileImport);
   for (auto* s : {sizeX_, sizeY_}) connect(s, qOverload<double>(&QDoubleSpinBox::valueChanged), this, &PrinterDialog::updatePixelSize);
   for (auto* s : {xres_, yres_}) connect(s, qOverload<int>(&QSpinBox::valueChanged), this, &PrinterDialog::updatePixelSize);
-  connect(format_, qOverload<int>(&QComboBox::currentIndexChanged), this, [this](int i) { ctbGroup_->setEnabled(i == 1); });
+  connect(format_, qOverload<int>(&QComboBox::currentIndexChanged), this, [this](int i) {
+    ctbGroup_->setEnabled(i == 1);
+    mirrorX_->setVisible(i != 1);
+    mirrorY_->setVisible(i != 1);
+  });
   push();
 }
 
@@ -342,6 +369,72 @@ QWidget* PrinterDialog::buildPrinterTab() {
   mirrorY_ = new QCheckBox(u8("Флаг зеркала по Y в файле (Goo)"));
   flipX_ = new QCheckBox(u8("Отражать изображение по X при растеризации"));
   flipY_ = new QCheckBox(u8("Отражать изображение по Y при растеризации"));
+  projector_ = new QComboBox;
+  projector_->addItem("Normal");
+  projector_->addItem("LCD_mirror");
+  projector_->addItem("DLP_normal");
+  projector_->addItem(u8("Своё (флажки отражения ниже)"));
+  projector_->setToolTip(u8("Normal: изображение как есть. LCD_mirror: изображение отражается по X, как у ELEGOO "
+                            "Saturn (сверено с CHITUBOX). DLP_normal: как есть, в заголовок CTB пишется тип 2 (не сверялось)."));
+  // Normal / LCD_mirror / DLP_normal: the flips of the image and the projector type of the CTB header
+  connect(projector_, qOverload<int>(&QComboBox::activated), this, [this](int i) {
+    if (i > 2) return;
+    const QSignalBlocker bx(flipX_), by(flipY_);
+    flipX_->setChecked(i == 1);
+    flipY_->setChecked(false);
+    projectorType_ = static_cast<uint32_t>(i);
+  });
+  for (QCheckBox* c : {flipX_, flipY_}) connect(c, &QCheckBox::toggled, this, &PrinterDialog::syncProjector);
+
+  areaOn_ = new QCheckBox(u8("Отступы области печати"));
+  areaOn_->setToolTip(u8("Печатать только внутри области, отступающей от краёв платы: туда раскладываются модели, "
+                         "по ней проверяется выход за край. Изображение не обрезается."));
+  areaLeft_ = dspin(0, 500, 0.1, 3, u8(" мм"));
+  areaRight_ = dspin(0, 500, 0.1, 3, u8(" мм"));
+  areaBack_ = dspin(0, 500, 0.1, 3, u8(" мм"));
+  areaFront_ = dspin(0, 500, 0.1, 3, u8(" мм"));
+  areaBox_ = new QWidget;
+  {
+    // a sketch like the reference's: the plate, the usable area in it and the four offsets a, b, c, d
+    QPixmap pm(150, 100);
+    pm.fill(Qt::transparent);
+    QPainter p(&pm);
+    p.setRenderHint(QPainter::Antialiasing);
+    p.setPen(QPen(QColor("#8a8f98"), 1));
+    p.drawRect(QRectF(0.5, 0.5, 149, 99));
+    p.setPen(QPen(QColor("#c9cdd2"), 1, Qt::DashLine));
+    p.setBrush(QColor(255, 255, 255, 18));
+    p.drawRect(QRectF(26.5, 22.5, 97, 55));
+    p.setPen(QColor("#c9cdd2"));
+    QFont font = p.font();
+    font.setPixelSize(11);
+    p.setFont(font);
+    p.drawText(QRectF(2, 40, 22, 14), Qt::AlignCenter, "a");
+    p.drawText(QRectF(126, 40, 22, 14), Qt::AlignCenter, "b");
+    p.drawText(QRectF(64, 4, 22, 14), Qt::AlignCenter, "c");
+    p.drawText(QRectF(64, 82, 22, 14), Qt::AlignCenter, "d");
+    p.end();
+    auto* sketch = new QLabel;
+    sketch->setPixmap(pm);
+    auto* g = new QGridLayout(areaBox_);
+    g->setContentsMargins(0, 4, 0, 4);
+    g->addWidget(sketch, 0, 0, 2, 1);
+    const struct {
+      const char* label;
+      QDoubleSpinBox* box;
+      int row, col;
+      const char* tip;
+    } cells[] = {{"a", areaLeft_, 0, 1, "Отступ слева"}, {"b", areaRight_, 0, 3, "Отступ справа"},
+                 {"c", areaBack_, 1, 1, "Отступ сзади"}, {"d", areaFront_, 1, 3, "Отступ спереди"}};
+    for (const auto& c : cells) {
+      auto* l = new QLabel(QString::fromLatin1(c.label));
+      l->setToolTip(u8(c.tip));
+      c.box->setToolTip(u8(c.tip));
+      g->addWidget(l, c.row, c.col, Qt::AlignRight);
+      g->addWidget(c.box, c.row, c.col + 1);
+    }
+  }
+  connect(areaOn_, &QCheckBox::toggled, areaBox_, &QWidget::setEnabled);
   formatInfo_ = new QLabel;
   formatInfo_->setObjectName("muted");
   formatInfo_->setWordWrap(true);
@@ -358,6 +451,9 @@ QWidget* PrinterDialog::buildPrinterTab() {
   f->addRow(u8("Область печати X"), sizeX_);
   f->addRow(u8("Область печати Y"), sizeY_);
   f->addRow(u8("Высота Z"), sizeZ_);
+  f->addRow(areaOn_);
+  f->addRow(areaBox_);
+  f->addRow(u8("Тип проектора"), projector_);
   f->addRow(mirrorX_);
   f->addRow(mirrorY_);
   f->addRow(flipX_);
@@ -375,6 +471,27 @@ QWidget* PrinterDialog::buildPrinterTab() {
   });
   f->addRow(factory);
   return w;
+}
+
+// Shows which projector type the flips (and, for CTB, the header value) amount to; "own" when they match none.
+void PrinterDialog::syncProjector() {
+  const bool fx = flipX_->isChecked(), fy = flipY_->isChecked();
+  const bool ctb = state_.printer.format == rs::FileFormat::Ctb5;
+  int i = 3;
+  if (fx && !fy && (!ctb || projectorType_ == 1)) i = 1;
+  else if (!fx && !fy && ctb && projectorType_ == 2) i = 2;
+  else if (!fx && !fy && (!ctb || projectorType_ == 0)) i = 0;
+  projector_->setCurrentIndex(i);
+}
+
+// Rest times (after cure, after lift, before cure) or the light-off delay: the rows of the other mode are hidden.
+void PrinterDialog::syncWaitMode() {
+  const bool rest = waitMode_->currentIndex() == 0;
+  for (size_t i = 1; i <= 4 && i < rows_.size(); ++i) {
+    const bool show = (i == 4) != rest;
+    for (QWidget* w : {static_cast<QWidget*>(rows_[i].lw), static_cast<QWidget*>(rows_[i].nw), static_cast<QWidget*>(rows_[i].bw)})
+      if (w) w->setVisible(show);
+  }
 }
 
 QWidget* PrinterDialog::buildResinTab() {
@@ -399,7 +516,12 @@ QWidget* PrinterDialog::buildPrintTab() {
   bottomLayers_ = ispin(0, 1000);
   transition_ = ispin(0, 1000);
   transitionExclusive_ = new QCheckBox(u8("Переход до k/(N+1): последний переходный слой не достигает обычной экспозиции"));
-  delayIsWait_ = new QCheckBox(u8("Задержка выключения света — время ожидания (а не пауза перед подъёмом)"));
+  waitMode_ = new QComboBox;
+  waitMode_->addItem(u8("Время отдыха"));
+  waitMode_->addItem(u8("Задержка выключения света"));
+  waitMode_->setToolTip(u8("Время отдыха: паузы после засветки, после подъёма и до засветки. Задержка выключения "
+                           "света: одна пауза между слоями. В файл Goo пишется выбранный режим."));
+  connect(waitMode_, qOverload<int>(&QComboBox::currentIndexChanged), this, &PrinterDialog::syncWaitMode);
   aa_ = new QComboBox;
   graylevels::fill(aa_);
 
@@ -412,41 +534,60 @@ QWidget* PrinterDialog::buildPrintTab() {
   lf->addRow(u8("Сглаживание"), aa_);
   v->addWidget(layers);
 
+  // by group, in the order of a layer's cycle; the group says what a row is about, so the labels stay short
   rows_ = {
-      {"Экспозиция, с", &rs::PrintProfile::exposure, &rs::PrintProfile::bottomExposure, 0.1, 600, 0.1, 2},
+      {"Время, с", &rs::PrintProfile::exposure, &rs::PrintProfile::bottomExposure, 0.1, 600, 0.1, 2},
+      {"После засветки, с", &rs::PrintProfile::waitAfterCure, &rs::PrintProfile::bottomWaitAfterCure, 0, 600, 0.1, 2},
+      {"После подъёма, с", &rs::PrintProfile::waitAfterLift, &rs::PrintProfile::bottomWaitAfterLift, 0, 600, 0.1, 2},
+      {"До засветки, с", &rs::PrintProfile::waitBeforeCure, &rs::PrintProfile::bottomWaitBeforeCure, 0, 600, 0.1, 2},
       {"Задержка выключения света, с", &rs::PrintProfile::lightOffDelay, &rs::PrintProfile::bottomLightOffDelay, 0, 600, 0.1, 2},
-      {"Пауза до засветки, с", &rs::PrintProfile::waitBeforeCure, &rs::PrintProfile::bottomWaitBeforeCure, 0, 600, 0.1, 2},
-      {"Пауза после засветки, с", &rs::PrintProfile::waitAfterCure, &rs::PrintProfile::bottomWaitAfterCure, 0, 600, 0.1, 2},
-      {"Пауза после подъёма, с", &rs::PrintProfile::waitAfterLift, &rs::PrintProfile::bottomWaitAfterLift, 0, 600, 0.1, 2},
-      {"Подъём 1, мм", &rs::PrintProfile::liftHeight, &rs::PrintProfile::bottomLiftHeight, 0, 500, 0.5, 3},
-      {"Скорость подъёма 1, мм/мин", &rs::PrintProfile::liftSpeed, &rs::PrintProfile::bottomLiftSpeed, 0, 5000, 5, 2},
-      {"Подъём 2, мм", &rs::PrintProfile::liftHeight2, &rs::PrintProfile::bottomLiftHeight2, 0, 500, 0.5, 3},
-      {"Скорость подъёма 2, мм/мин", &rs::PrintProfile::liftSpeed2, &rs::PrintProfile::bottomLiftSpeed2, 0, 5000, 5, 2},
-      {"Скорость опускания 1, мм/мин", &rs::PrintProfile::retractSpeed, &rs::PrintProfile::bottomRetractSpeed, 0, 5000, 5, 2},
-      {"Скорость опускания 2, мм/мин", &rs::PrintProfile::retractSpeed2, &rs::PrintProfile::bottomRetractSpeed2, 0, 5000, 5, 2},
+      {"Высота 1, мм", &rs::PrintProfile::liftHeight, &rs::PrintProfile::bottomLiftHeight, 0, 500, 0.5, 3},
+      {"Скорость 1, мм/мин", &rs::PrintProfile::liftSpeed, &rs::PrintProfile::bottomLiftSpeed, 0, 5000, 5, 2},
+      {"Высота 2, мм", &rs::PrintProfile::liftHeight2, &rs::PrintProfile::bottomLiftHeight2, 0, 500, 0.5, 3},
+      {"Скорость 2, мм/мин", &rs::PrintProfile::liftSpeed2, &rs::PrintProfile::bottomLiftSpeed2, 0, 5000, 5, 2},
+      {"Скорость 1, мм/мин", &rs::PrintProfile::retractSpeed, &rs::PrintProfile::bottomRetractSpeed, 0, 5000, 5, 2},
+      {"Скорость 2, мм/мин", &rs::PrintProfile::retractSpeed2, &rs::PrintProfile::bottomRetractSpeed2, 0, 5000, 5, 2},
   };
-  auto* motion = new QGroupBox(u8("Экспозиция и движение платформы"));
-  auto* g = new QGridLayout(motion);
-  g->addWidget(new QLabel(u8("Обычные слои")), 0, 1, Qt::AlignHCenter);
-  g->addWidget(new QLabel(u8("Нижние слои")), 0, 2, Qt::AlignHCenter);
-  int r = 1;
   for (PrintRow& row : rows_) {
     row.nw = dspin(row.lo, row.hi, row.step, row.decimals);
     row.bw = dspin(row.lo, row.hi, row.step, row.decimals);
-    g->addWidget(new QLabel(u8(row.label)), r, 0);
-    g->addWidget(row.nw, r, 1);
-    g->addWidget(row.bw, r, 2);
-    ++r;
   }
   pwm_ = ispin(0, 255);
   bottomPwm_ = ispin(0, 255);
-  g->addWidget(new QLabel(u8("Яркость света (ШИМ), 0–255")), r, 0);
-  g->addWidget(pwm_, r, 1);
-  g->addWidget(bottomPwm_, r, 2);
-  g->setColumnStretch(1, 1);
-  g->setColumnStretch(2, 1);
-  v->addWidget(motion);
-  v->addWidget(delayIsWait_);
+  // one box per group, each with the two columns; the label column has one width so the fields line up
+  auto group = [&](const char* title, int first, int last, const char* leadLabel = nullptr, QWidget* lead = nullptr) {
+    auto* box = new QGroupBox(u8(title));
+    auto* g = new QGridLayout(box);
+    g->setColumnMinimumWidth(0, 200);
+    g->setColumnStretch(1, 1);
+    g->setColumnStretch(2, 1);
+    g->addWidget(new QLabel(u8("Обычные слои")), 0, 1, Qt::AlignHCenter);
+    g->addWidget(new QLabel(u8("Нижние слои")), 0, 2, Qt::AlignHCenter);
+    int r = 1;
+    if (lead) {  // a choice that the rows below depend on, first
+      g->addWidget(new QLabel(u8(leadLabel)), r, 0);
+      g->addWidget(lead, r, 1, 1, 2);
+      ++r;
+    }
+    for (int i = first; i <= last; ++i, ++r) {
+      PrintRow& row = rows_[static_cast<size_t>(i)];
+      row.lw = new QLabel(u8(row.label));
+      g->addWidget(row.lw, r, 0);
+      g->addWidget(row.nw, r, 1);
+      g->addWidget(row.bw, r, 2);
+    }
+    v->addWidget(box);
+    return std::make_pair(g, r);
+  };
+  {
+    auto [g, r] = group("Экспозиция", 0, 0);
+    g->addWidget(new QLabel(u8("Яркость (ШИМ), 0–255")), r, 0);
+    g->addWidget(pwm_, r, 1);
+    g->addWidget(bottomPwm_, r, 2);
+  }
+  group("Паузы", 1, 4, "Режим ожидания", waitMode_);
+  group("Подъём платформы", 5, 8);
+  group("Опускание платформы", 9, 10);
   v->addStretch();
   return w;
 }
@@ -556,14 +697,25 @@ void PrinterDialog::push() {
   sizeZ_->setValue(p.sizeZ);
   mirrorX_->setChecked(p.mirrorX);
   mirrorY_->setChecked(p.mirrorY);
-  flipX_->setChecked(p.flipImageX);
-  flipY_->setChecked(p.flipImageY);
+  {
+    const QSignalBlocker bx(flipX_), by(flipY_);
+    flipX_->setChecked(p.flipImageX);
+    flipY_->setChecked(p.flipImageY);
+  }
+  projectorType_ = p.ctb.projectorType;
+  areaOn_->setChecked(p.area.enabled);
+  areaBox_->setEnabled(p.area.enabled);
+  areaLeft_->setValue(p.area.left);
+  areaRight_->setValue(p.area.right);
+  areaBack_->setValue(p.area.back);
+  areaFront_->setValue(p.area.front);
   const bool ctb = p.format == rs::FileFormat::Ctb5;
   formatInfo_->setText(u8("Формат файла: %1 · сетевой протокол: %2")
                            .arg(ctb ? "CTB v5 (.ctb)" : "Goo v5.1 (.goo)",
                                 p.protocol.empty() ? u8("—") : QString::fromStdString(p.protocol)));
-  mirrorX_->setEnabled(!ctb);
-  mirrorY_->setEnabled(!ctb);
+  mirrorX_->setVisible(!ctb);  // header flags of the Goo format: nothing to set for other formats
+  mirrorY_->setVisible(!ctb);
+  syncProjector();
 
   const rs::ResinProfile& r = state_.resin;
   resinName_->setText(QString::fromStdString(r.name));
@@ -576,7 +728,8 @@ void PrinterDialog::push() {
   bottomLayers_->setValue(q.bottomLayers);
   transition_->setValue(q.transitionLayers);
   transitionExclusive_->setChecked(q.transitionExclusiveEnd);
-  delayIsWait_->setChecked(q.delayIsWaitTime);
+  waitMode_->setCurrentIndex(q.delayIsWaitTime ? 0 : 1);
+  syncWaitMode();
   graylevels::show(aa_, q);
   for (PrintRow& row : rows_) {
     row.nw->setValue(q.*row.normal);
@@ -618,6 +771,12 @@ void PrinterDialog::pull() {
   p.mirrorY = mirrorY_->isChecked();
   p.flipImageX = flipX_->isChecked();
   p.flipImageY = flipY_->isChecked();
+  p.ctb.projectorType = projectorType_;
+  p.area.enabled = areaOn_->isChecked();
+  p.area.left = areaLeft_->value();
+  p.area.right = areaRight_->value();
+  p.area.back = areaBack_->value();
+  p.area.front = areaFront_->value();
   p.format = format_->currentIndex() == 1 ? rs::FileFormat::Ctb5 : rs::FileFormat::Goo51;
   p.machineType = machineType_->text().toStdString();
   p.vendor = vendor_->text().toStdString();
@@ -648,7 +807,7 @@ void PrinterDialog::pull() {
   q.bottomLayers = bottomLayers_->value();
   q.transitionLayers = transition_->value();
   q.transitionExclusiveEnd = transitionExclusive_->isChecked();
-  q.delayIsWaitTime = delayIsWait_->isChecked();
+  q.delayIsWaitTime = waitMode_->currentIndex() == 0;
   graylevels::store(aa_, q);
   for (const PrintRow& row : rows_) {
     q.*row.normal = row.nw->value();

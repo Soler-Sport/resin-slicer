@@ -66,6 +66,7 @@ class PrinterDialog : public QDialog {
     int decimals;
     QDoubleSpinBox* nw = nullptr;
     QDoubleSpinBox* bw = nullptr;
+    QLabel* lw = nullptr;
   };
 
   QWidget* buildPrinterTab();
@@ -97,6 +98,14 @@ class PrinterDialog : public QDialog {
   QSpinBox *xres_, *yres_;
   QDoubleSpinBox *sizeX_, *sizeY_, *sizeZ_;
   QCheckBox *mirrorX_, *mirrorY_, *flipX_, *flipY_;
+  // the projector type (Normal / LCD_mirror / DLP_normal, or the flips set by hand) and the CTB value it writes
+  QComboBox* projector_;
+  uint32_t projectorType_ = 1;
+  void syncProjector();
+  // the usable part of the plate
+  QCheckBox* areaOn_;
+  QDoubleSpinBox *areaLeft_, *areaRight_, *areaBack_, *areaFront_;
+  QWidget* areaBox_;
   QLabel* pixelInfo_;
   // resin
   QLineEdit *resinName_, *resinType_;
@@ -104,7 +113,10 @@ class PrinterDialog : public QDialog {
   // print
   QDoubleSpinBox* layerH_;
   QSpinBox *bottomLayers_, *transition_, *pwm_, *bottomPwm_;
-  QCheckBox *transitionExclusive_, *delayIsWait_;
+  QCheckBox* transitionExclusive_;
+  // how the printer waits between layers: rest times (0) or the light-off delay (1); only its fields are shown
+  QComboBox* waitMode_;
+  void syncWaitMode();
   QComboBox* aa_;
   std::vector<PrintRow> rows_;
   // advanced

@@ -4,6 +4,7 @@
 #include <QCoreApplication>
 #include <QDir>
 #include <QFile>
+#include <QFileInfo>
 #include <QSettings>
 #include <QTemporaryDir>
 #include <cstdio>
@@ -33,7 +34,7 @@ TEST(printer_list_comes_from_files) {
   AppState s;
   s.load();
   CHECK(s.startupError.isEmpty());
-  CHECK(s.catalog.entries().size() == 3 && s.shipped.entries().size() == 3);
+  CHECK(s.shipped.entries().size() == 3 && s.catalog.entries().size() == 3 + s.imported.entries().size());
   CHECK(!s.printerId.empty() && s.catalog.find(s.printerId));
   CHECK(s.myPrinters.size() == 3);
   CHECK(s.profiles.size() == 1 && s.profiles[0].name == QString::fromUtf8("Стандартный"));
@@ -129,24 +130,131 @@ TEST(saved_printers_get_the_corrected_image_flip_once) {
     {"id":"elegoo-saturn-4-ultra-16k","name":"S16","machineType":"ELEGOO Saturn 4 Ultra 16K","format":"ctb5","resolution":[15120,6230],
      "size":[211.68,118.37,220],"partitions":1,"pixelBits":7,"flip":[false,false]},
     {"id":"elegoo-saturn-4-ultra","name":"S12","machineType":"ELEGOO Saturn 4 Ultra","format":"ctb5","resolution":[11520,5120],
-     "size":[218.88,122.88,220],"partitions":1,"pixelBits":7,"flip":[true,false]},
+     "size":[218.88,122.88,220],"partitions":1,"pixelBits":7,"flip":[true,true]},
     {"id":"elegoo-jupiter-2","name":"J2","machineType":"ELEGOO Jupiter 2","format":"goo5.1","resolution":[15120,6230],
      "size":[302.4,161.98,300],"partitions":2,"pixelBits":3,"flip":[false,false]}]})");
   f.close();
   AppState s;
   s.load();
-  CHECK(s.catalog.find("elegoo-saturn-4-ultra-16k")->printer.flipImageY);
+  const rs::PrinterProfile& s16 = s.catalog.find("elegoo-saturn-4-ultra-16k")->printer;
+  CHECK(s16.flipImageX && !s16.flipImageY);
   const rs::PrinterProfile& hand = s.catalog.find("elegoo-saturn-4-ultra")->printer;
-  CHECK(hand.flipImageX && !hand.flipImageY);
-  CHECK(!s.catalog.find("elegoo-jupiter-2")->printer.flipImageY);
+  CHECK(hand.flipImageX && hand.flipImageY);
+  CHECK(!s.catalog.find("elegoo-jupiter-2")->printer.flipImageX);
 
   // only once: turning it off afterwards stays off
   s.selectPrinter("elegoo-saturn-4-ultra-16k");
-  s.printer.flipImageY = false;
+  s.printer.flipImageX = false;
   s.saveCurrentPrinter();
   AppState again;
   again.load();
-  CHECK(!again.catalog.find("elegoo-saturn-4-ultra-16k")->printer.flipImageY);
+  CHECK(!again.catalog.find("elegoo-saturn-4-ultra-16k")->printer.flipImageX);
+}
+
+// Copies saved after the first correction carry the rows flipped (flip [false, true]); they take the columns flip once.
+TEST(saved_printers_move_the_flip_from_rows_to_columns_once) {
+  Sandbox sb;
+  QDir().mkpath(sb.dir.path() + "/user");
+  QFile f(sb.dir.path() + "/user/printers.json");
+  CHECK(f.open(QIODevice::WriteOnly));
+  f.write(R"({"printers":[
+    {"id":"elegoo-saturn-4-ultra-16k","name":"S16","machineType":"ELEGOO Saturn 4 Ultra 16K","format":"ctb5","resolution":[15120,6230],
+     "size":[211.68,118.37,220],"partitions":1,"pixelBits":7,"flip":[false,true]},
+    {"id":"my-saturn","name":"Mine","machineType":"ELEGOO Saturn 4 Ultra","format":"ctb5","resolution":[11520,5120],
+     "size":[218.88,122.88,220],"partitions":1,"pixelBits":7,"flip":[false,true]},
+    {"id":"other","name":"Other","machineType":"Acme One","format":"ctb5","resolution":[1000,500],
+     "size":[100,50,80],"partitions":1,"pixelBits":7,"flip":[false,true]}]})");
+  f.close();
+  AppState s;
+  s.load();
+  for (const char* id : {"elegoo-saturn-4-ultra-16k", "my-saturn"}) {
+    const rs::PrinterProfile& p = s.catalog.find(id)->printer;
+    CHECK(p.flipImageX && !p.flipImageY);
+  }
+  const rs::PrinterProfile& other = s.catalog.find("other")->printer;  // not a Saturn: left as it is
+  CHECK(!other.flipImageX && other.flipImageY);
+
+  s.selectPrinter("my-saturn");  // a choice made afterwards stays
+  s.printer.flipImageX = false;
+  s.printer.flipImageY = true;
+  s.saveCurrentPrinter();
+  AppState again;
+  again.load();
+  CHECK(!again.catalog.find("my-saturn")->printer.flipImageX && again.catalog.find("my-saturn")->printer.flipImageY);
+}
+
+TEST(projector_type_and_build_area_survive_restart) {
+  Sandbox sb;
+  AppState s;
+  s.load();
+  s.selectPrinter("elegoo-saturn-4-ultra");
+  s.printer.ctb.projectorType = 0;
+  s.printer.area = {true, 2.4, 2.4, 2.0, 2.0};
+  s.saveCurrentPrinter();
+  s.save();
+  AppState again;
+  again.load();
+  const rs::PrinterProfile& p = again.catalog.find("elegoo-saturn-4-ultra")->printer;
+  CHECK(p.ctb.projectorType == 0);
+  CHECK(p.area.enabled && p.area.left == 2.4 && p.area.right == 2.4 && p.area.back == 2.0 && p.area.front == 2.0);
+}
+
+// The printers converted from CHITUBOX ship with the program: nothing is read from an installed CHITUBOX at start.
+TEST(chitubox_machines_are_built_in) {
+  Sandbox sb;
+  AppState s;
+  s.load();
+  CHECK(s.startupError.isEmpty());
+  CHECK(s.imported.entries().size() > 50 && s.importSkipped > 0);
+  for (const rs::CatalogEntry& e : s.imported.entries()) {
+    CHECK(e.printer.id.rfind("ctbx-", 0) == 0 && s.catalog.find(e.printer.id) && s.isBuiltIn(e.printer.id));
+    CHECK(e.printer.machineType != "ELEGOO Saturn 4 Ultra" && e.printer.machineType != "ELEGOO Saturn 4 Ultra 16K");
+    CHECK(!s.myPrinters.contains(QString::fromStdString(e.printer.id)));  // in the catalog, not in the tabs by itself
+  }
+  CHECK(s.myPrinters.size() == 3);
+  CHECK(!QFileInfo::exists(sb.dir.path() + "/user/chitubox_printers.json"));  // no cache of a scan any more
+}
+
+// --export-chitubox: machine files into the shipped file, which the program then reads.
+TEST(chitubox_machines_are_converted_into_the_shipped_file) {
+  QTemporaryDir printers;
+  QFile::copy(RS_DATA_DIR "/printers/elegoo-saturn-4-ultra.json", printers.path() + "/elegoo-saturn-4-ultra.json");
+  Sandbox sb(printers.path().toLocal8Bit());
+  const QString mc = sb.dir.path() + "/machinecfg/Acme";
+  QDir().mkpath(mc);
+  auto write = [&](const QString& name, const char* type, const char* formats) {
+    QFile f(mc + "/" + name + ".cfgx");
+    CHECK(f.open(QIODevice::WriteOnly));
+    f.write(QString(R"j({"printerinfo":{"vendor":"ACME","output_slice_suffixs":"x(%2)",
+      "machinetype":{"currentvalue":"%1"},"machinename":{"currentvalue":"%1"},"projecttype":{"currentvalue":1},
+      "resolutionx":{"currentvalue":1000},"resolutiony":{"currentvalue":500},"machinewidth":{"currentvalue":100},
+      "machinedepth":{"currentvalue":50},"machineheight":{"currentvalue":80}}})j").arg(type, formats).toUtf8());
+  };
+  write("A1", "ACME One", "*.ctb");
+  write("A2", "ACME Two", "*.pwmx");
+  write("S4", "ELEGOO Saturn 4 Ultra", "*.ctb");  // the shipped, calibrated entry stays
+  QString report;
+  CHECK(AppState::exportChituboxMachines({sb.dir.path() + "/machinecfg"}, printers.path() + "/chitubox/machines.json", &report));
+  CHECK(report.startsWith("3 files, 1 printers, 1 in other formats, 0 broken"));
+  AppState s;
+  s.load();
+  CHECK(s.imported.entries().size() == 1 && s.importSkipped == 1);
+  const rs::CatalogEntry* one = s.catalog.find("ctbx-acme-one");
+  CHECK(one && one->printer.vendor == "Acme" && one->printer.flipImageX && !one->printer.flipImageY && one->printer.ctb.projectorType == 1);
+  CHECK(s.isBuiltIn("ctbx-acme-one"));
+  CHECK(!s.myPrinters.contains("ctbx-acme-one"));  // in the catalog, not in the printer tabs by itself
+
+  // the machine files are not read at start: a new one counts only after the next conversion
+  write("A3", "ACME Three", "*.goo");
+  AppState again;
+  again.load();
+  CHECK(again.catalog.find("ctbx-acme-one") && !again.catalog.find("ctbx-acme-three"));
+  CHECK(AppState::exportChituboxMachines({sb.dir.path() + "/machinecfg"}, printers.path() + "/chitubox/machines.json", &report));
+  AppState third;
+  third.load();
+  const rs::CatalogEntry* three = third.catalog.find("ctbx-acme-three");
+  CHECK(three && three->printer.format == rs::FileFormat::Goo51 && three->printer.mirrorX && !three->printer.flipImageX && !three->printer.flipImageY);
+  CHECK(!AppState::exportChituboxMachines({sb.dir.path() + "/nothing"}, sb.dir.path() + "/x.json", &report));
 }
 
 TEST(custom_printers_can_be_added_and_removed) {

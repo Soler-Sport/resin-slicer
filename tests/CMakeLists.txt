@@ -31,5 +31,15 @@ if(RS_BUILD_APP)
     target_link_libraries(rs_scalex_tests PRIVATE Qt6::Core)
     target_include_directories(rs_scalex_tests PRIVATE ${CMAKE_SOURCE_DIR}/app)
     add_test(NAME rs_scalex_tests COMMAND rs_scalex_tests)
+
+    # input helpers of the GUI on real widgets, drawn off-screen
+    find_package(Qt6 COMPONENTS Widgets QUIET)
+    add_executable(rs_widget_tests test_widgets.cpp)
+    target_link_libraries(rs_widget_tests PRIVATE Qt6::Core Qt6::Gui Qt6::Widgets)
+    target_include_directories(rs_widget_tests PRIVATE ${CMAKE_SOURCE_DIR}/app)
+    add_test(NAME rs_widget_tests COMMAND rs_widget_tests)
+    # the off-screen platform is not deployed next to the exe: take it from the Qt installation
+    get_filename_component(RS_QT_PLATFORMS "${Qt6_DIR}/../../../plugins/platforms" ABSOLUTE)
+    set_tests_properties(rs_widget_tests PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM_PLUGIN_PATH=${RS_QT_PLATFORMS}" TIMEOUT 60)
   endif()
 endif()

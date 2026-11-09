@@ -93,7 +93,8 @@ class Scene : public QObject {
   int copyArray(int nx, int ny, double gapX, double gapY, int sum);
   // Fills the platform (centred, `margin` kept free at the edges) with copies of the selection on a grid with the
   // given gap, then centres the whole set. Returns the number of copies made (0 when not even two fit).
-  int fillPlatform(double platformX, double platformY, double gap, double margin);
+  // The filled set is centred on (cx, cy): the middle of the usable part of the plate.
+  int fillPlatform(double platformX, double platformY, double gap, double margin, double cx = 0, double cy = 0);
   // How many copies fillPlatform would make for the current selection.
   int fillCount(double platformX, double platformY, double gap, double margin) const;
   // Call after editing `pl`, `lift` or `visible` of item i.
