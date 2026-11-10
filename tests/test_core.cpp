@@ -26,6 +26,7 @@
 #include "rs/supports.h"
 #include "rs/chitubox_machines.h"
 #include "rs/chitubox_project.h"
+#include "rs/lychee_project.h"
 #include "rs/vuf.h"
 #include "test_main.h"
 
@@ -690,6 +691,73 @@ TEST(chitubox_projects) {
   putU32(d, 0x200 + 680 + 4, 0xFFFFFF00u);
   CHECK(parseChituboxProject(d, parts, err) && parts.size() == 1 && parts[0].supports.empty());
   CHECK(!parseChituboxProject(std::vector<uint8_t>(good.begin(), good.begin() + 8), parts, err));
+}
+
+// A Lychee project laid out like the sample files: the archive table, a preview, an (unreadable) scene and one mesh.
+TEST(lychee_projects) {
+  const Mesh box = Mesh::makeBox(10, 20, 30);
+  std::vector<uint8_t> mesh(20);
+  putU32(mesh, 0, 2);
+  putU32(mesh, 4, 12);
+  putU32(mesh, 8, static_cast<uint32_t>(box.t.size() * 3));
+  putU32(mesh, 12, static_cast<uint32_t>(box.v.size() * 3));
+  for (const Tri& t : box.t)
+    for (uint32_t i : {t.a, t.b, t.c}) {
+      mesh.resize(mesh.size() + 4);
+      putU32(mesh, mesh.size() - 4, i);
+    }
+  for (const Vec3& v : box.v)
+    for (double c : {v.x, v.y, v.z}) {
+      mesh.resize(mesh.size() + 4);
+      putF32(mesh, mesh.size() - 4, static_cast<float>(c));
+    }
+  const std::string scene = "\x3f\x38\x78\x0b encrypted";
+  const std::string table = "{\"version\":\"3.1.0\",\"mangoFiles\":{\"ab12.bin\":{\"size\":" + std::to_string(mesh.size()) +
+                            ",\"offset\":\"0\"},\"scene.bin\":{\"size\":" + std::to_string(scene.size()) +
+                            ",\"offset\":\"" + std::to_string(mesh.size()) + "\"}}}";
+  const uint32_t header = static_cast<uint32_t>(8 + table.size() + 4);  // padded like the samples
+  std::vector<uint8_t> d(16);
+  putU32(d, 0, 4);
+  putU32(d, 4, header);
+  putU32(d, 8, header - 4);
+  putU32(d, 12, static_cast<uint32_t>(table.size()));
+  d.insert(d.end(), table.begin(), table.end());
+  d.resize(8 + header, 0);
+  d.insert(d.end(), mesh.begin(), mesh.end());
+  d.insert(d.end(), scene.begin(), scene.end());
+
+  std::vector<LycheePart> parts;
+  std::string err;
+  CHECK(parseLycheeProject(d, parts, err) && parts.size() == 1 && parts[0].file == "ab12.bin");
+  CHECK(parts[0].mesh.t.size() == 12 && std::fabs(parts[0].mesh.volume() - 6000) < 1e-3);
+
+  auto broken = [&](size_t at, uint32_t v) {
+    std::vector<uint8_t> b = d;
+    putU32(b, at, v);
+    return !parseLycheeProject(b, parts, err);
+  };
+  const size_t meshAt = 8 + header;
+  CHECK(broken(0, 5));                        // not an archive
+  CHECK(broken(4, 0xFFFFFFF0u));              // table past the end
+  CHECK(broken(12, 0xFFFFFFF0u));             // table longer than the header
+  CHECK(broken(meshAt, 3));                   // unknown mesh version
+  CHECK(broken(meshAt + 8, 0xFFFFFFF0u));     // index count that does not match the size
+  CHECK(broken(meshAt + 20, 1000));           // a vertex index past the vertices
+  CHECK(!parseLycheeProject(std::vector<uint8_t>(d.begin(), d.begin() + 40), parts, err));
+
+  // real projects, when RS_LYS_SAMPLES names a folder of them: every mesh reads
+  if (const char* dir = std::getenv("RS_LYS_SAMPLES")) {
+    std::error_code ec;
+    int seen = 0;
+    for (const auto& e : std::filesystem::directory_iterator(fsPath(dir), ec)) {
+      if (e.path().extension() != ".lys") continue;
+      const auto u = e.path().u8string();
+      CHECK(loadLycheeProject(std::string(u.begin(), u.end()), parts, err) && !parts.empty());
+      ++seen;
+    }
+    std::printf("    %d Lychee sample projects read\n", seen);
+    CHECK(seen > 0);
+  }
 }
 
 TEST(chitubox_machine_files) {

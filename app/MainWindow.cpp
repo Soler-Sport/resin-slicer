@@ -50,6 +50,7 @@
 #include "Settings.h"
 #include "ShortcutsDialog.h"
 #include "rs/chitubox_project.h"
+#include "rs/lychee_project.h"
 #include "rs/mesh_io.h"
 
 namespace {
@@ -95,6 +96,7 @@ struct Loaded {
   std::vector<Part> parts;
   std::string err;
   bool ok = false;
+  bool lychee = false;  // models of a Lychee project: their placement, scale and supports could not be read
 };
 
 // A CHITUBOX project: every model where it stood, its supports as a model of their own next to it. The model and its
@@ -121,6 +123,19 @@ Loaded decodeModel(const QString& path) {
   l.path = path;
   if (path.endsWith(".chitubox", Qt::CaseInsensitive)) {
     l.ok = decodeChitubox(l);
+    return l;
+  }
+  if (path.endsWith(".lys", Qt::CaseInsensitive)) {
+    std::vector<rs::LycheePart> parts;
+    l.ok = rs::loadLycheeProject(path.toStdString(), parts, l.err);
+    l.lychee = l.ok;
+    const QString base = QFileInfo(path).completeBaseName();
+    for (size_t i = 0; i < parts.size(); ++i) {
+      Loaded::Part part;
+      part.name = parts.size() == 1 ? base : QString("%1 (%2)").arg(base).arg(i + 1);
+      part.mesh = std::move(parts[i].mesh);
+      l.parts.push_back(std::move(part));
+    }
     return l;
   }
   Loaded::Part part;
@@ -182,6 +197,7 @@ struct MainWindow::LoadState {
   int added = 0, firstNew = 0;
   bool wasEmpty = false, cancelled = false;
   bool keepLayout = false;  // a CHITUBOX project placed its models: no automatic arrangement
+  bool lychee = false;      // a Lychee project came in (as models only)
   QElapsedTimer timer;
   QTimer tick;
 };
@@ -2300,7 +2316,7 @@ int MainWindow::loadModels(const QStringList& given) {
   if (paths.isEmpty()) return 0;
   const QStringList files = expandPaths(paths);
   if (files.isEmpty()) {
-    statusBar()->showMessage(u8("Модели не найдены (STL, OBJ, 3MF, PLY, CHITUBOX)"), 5000);
+    statusBar()->showMessage(u8("Модели не найдены (STL, OBJ, 3MF, PLY, CHITUBOX, Lychee)"), 5000);
     return 0;
   }
   if (load_) {  // more files while loading: they join the queue
@@ -2339,6 +2355,7 @@ void MainWindow::loadTick() {
     ++st.consumed;
     const QFileInfo fi(l.path);
     if (l.ok) {
+      st.lychee |= l.lychee;
       for (Loaded::Part& part : l.parts) {
         const int idx = scene_.add(part.name, std::move(part.mesh), fi.fileName());
         if (part.placed) {
@@ -2387,8 +2404,10 @@ void MainWindow::finishLoading() {
                                : u8("%1 моделей").arg(st->added);
       setProjectName(name);
     }
-    statusBar()->showMessage(
-        u8("Загружено моделей: %1 за %2 с").arg(st->added).arg(st->timer.elapsed() / 1000.0, 0, 'f', 1), 6000);
+    QString msg = u8("Загружено моделей: %1 за %2 с").arg(st->added).arg(st->timer.elapsed() / 1000.0, 0, 'f', 1);
+    if (st->lychee)
+      msg += u8(" · Lychee: модели в исходном виде; масштаб, поворот, место и поддержки из проекта не прочитаны");
+    statusBar()->showMessage(msg, st->lychee ? 15000 : 6000);
   } else if (st->cancelled) {
     statusBar()->showMessage(u8("Загрузка прервана"), 5000);
   }
@@ -2403,7 +2422,8 @@ void MainWindow::finishLoading() {
 void MainWindow::openFiles() {
   const QStringList files = QFileDialog::getOpenFileNames(
       this, u8("Открыть модели"), state_.lastDir,
-      u8("Модели и проекты (*.stl *.obj *.3mf *.ply *.rsproj *.chitubox);;Проект CHITUBOX (*.chitubox);;Все файлы (*)"));
+      u8("Модели и проекты (*.stl *.obj *.3mf *.ply *.rsproj *.chitubox *.lys);;Проект CHITUBOX (*.chitubox);;"
+         "Проект Lychee (*.lys);;Все файлы (*)"));
   if (files.isEmpty()) return;
   loadModels(files);
   state_.save();

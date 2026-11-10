@@ -20,6 +20,7 @@ add_library(rs_core STATIC
   src/supports.cpp
   src/chitubox_machines.cpp
   src/chitubox_project.cpp
+  src/lychee_project.cpp
   src/meshtools.cpp
 )
 target_include_directories(rs_core PUBLIC include)
