@@ -20,6 +20,7 @@ add_library(rs_core STATIC
   src/supports.cpp
   src/chitubox_machines.cpp
   src/chitubox_project.cpp
+  src/calibration.cpp
   src/lychee_project.cpp
   src/msgpack.cpp
   src/meshtools.cpp

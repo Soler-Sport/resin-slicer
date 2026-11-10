@@ -52,6 +52,7 @@
 #include "PrinterDialog.h"
 #include "Settings.h"
 #include "ShortcutsDialog.h"
+#include "rs/calibration.h"
 #include "rs/chitubox_project.h"
 #include "rs/lychee_project.h"
 #include "rs/mesh_io.h"
@@ -1324,6 +1325,7 @@ void MainWindow::buildCommands() {
   addCmd(mFile, gFile, "file.open", u8("Открыть модели…"), "Ctrl+O", [this] { openFiles(); });
   addCmd(mFile, gFile, "file.openFolder", u8("Открыть папку с моделями…"), "Ctrl+Shift+O", [this] { openFolder(); });
   addCmd(mFile, gFile, "file.export", u8("Экспорт STL…"), "Ctrl+E", [this] { exportStl(); });
+  addCmd(mFile, gFile, "calib.matrix", u8("Калибровка: матрица экспозиций…"), "", [this] { calibrationDialog(); }, false);
   mFile->addSeparator();
   addCmd(mFile, gFile, "printer.add", u8("Добавить принтер…"), "", [this] { addPrinterToList(); }, false);
   addCmd(mFile, gFile, "printer.settings", u8("Параметры принтера и печати…"), "", [this] {
@@ -1905,6 +1907,117 @@ void MainWindow::addTextPrimitive() {
   s.setValue("text/italic", italic->isChecked());
   addTextSized(text->text(), font->currentFont().family(), size->value(), thick->value(), bold->isChecked(),
                italic->isChecked());
+}
+
+// --------------------------------------------------------------------------- calibration
+
+void MainWindow::calibrationDialog() {
+  QSettings s = appSettings();
+  rs::ExposureMatrixSpec def;
+  QDialog dlg(this);
+  dlg.setWindowTitle(u8("Матрица экспозиций"));
+  auto* form = new QFormLayout(&dlg);
+  auto* note = new QLabel(u8("Плита кирпичиков: каждому светит своё время, все печатаются за один раз. По кирпичикам видно, "
+                             "когда света мало (мягкие, оплывают) и когда много (отверстия 0,4–1 мм заплывают)."));
+  note->setWordWrap(true);
+  note->setMinimumWidth(360);
+  note->setObjectName("muted");
+  form->addRow(note);
+  auto* cols = new QSpinBox;
+  cols->setRange(1, 16);
+  cols->setValue(s.value("calibration/columns", def.columns).toInt());
+  auto* rows = new QSpinBox;
+  rows->setRange(1, 16);
+  rows->setValue(s.value("calibration/rows", def.rows).toInt());
+  auto* first = dspin(0.1, 600, 0.1, 2, u8(" с"));
+  first->setValue(s.value("calibration/first", state_.print.exposure * 0.6).toDouble());
+  first->setToolTip(u8("Самое короткое время. По умолчанию — 0,6 от обычной экспозиции профиля."));
+  auto* step = dspin(0, 60, 0.1, 2, u8(" с"));
+  step->setValue(s.value("calibration/step", def.step).toDouble());
+  step->setToolTip(u8("На сколько каждый следующий кирпичик светит дольше (по рядам, слева направо)"));
+  auto* size = dspin(8, 100, 1, 1, u8(" мм"));
+  size->setValue(s.value("calibration/size", def.brickSize).toDouble());
+  auto* gap = dspin(0, 50, 1, 1, u8(" мм"));
+  gap->setValue(s.value("calibration/gap", def.gap).toDouble());
+  auto* height = dspin(0.5, 50, 0.5, 1, u8(" мм"));
+  height->setValue(s.value("calibration/height", def.height).toDouble());
+  height->setToolTip(u8("Высота кирпичиков над нижними слоями. Чем выше, тем дольше печать."));
+  auto* summary = new QLabel;
+  summary->setObjectName("muted");
+  form->addRow(u8("Кирпичиков по X"), cols);
+  form->addRow(u8("Рядов по Y"), rows);
+  form->addRow(u8("Первое время"), first);
+  form->addRow(u8("Шаг"), step);
+  form->addRow(u8("Сторона кирпичика"), size);
+  form->addRow(u8("Промежуток"), gap);
+  form->addRow(u8("Высота"), height);
+  form->addRow(summary);
+  auto* box = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
+  box->button(QDialogButtonBox::Ok)->setText(u8("Нарезать и сохранить…"));
+  box->button(QDialogButtonBox::Cancel)->setText(u8("Отмена"));
+  form->addRow(box);
+  auto spec = [&] {
+    rs::ExposureMatrixSpec m;
+    m.columns = cols->value();
+    m.rows = rows->value();
+    m.firstExposure = first->value();
+    m.step = step->value();
+    m.brickSize = size->value();
+    m.gap = gap->value();
+    m.height = height->value();
+    return m;
+  };
+  auto update = [&] {
+    const rs::ExposureMatrixSpec m = spec();
+    const int n = m.columns * m.rows;
+    const double w = m.columns * m.brickSize + (m.columns - 1) * m.gap, d = m.rows * m.brickSize + (m.rows - 1) * m.gap;
+    summary->setText(u8("Кирпичиков: %1, времена %2 … %3 с · занимает %4 × %5 мм")
+                         .arg(n)
+                         .arg(QString::fromStdString(rs::exposureLabel(m.firstExposure)),
+                              QString::fromStdString(rs::exposureLabel(rs::exposureMatrixTime(m, n - 1))))
+                         .arg(w, 0, 'f', 0)
+                         .arg(d, 0, 'f', 0));
+  };
+  for (QDoubleSpinBox* w : {first, step, size, gap, height})
+    connect(w, qOverload<double>(&QDoubleSpinBox::valueChanged), &dlg, update);
+  connect(cols, qOverload<int>(&QSpinBox::valueChanged), &dlg, update);
+  connect(rows, qOverload<int>(&QSpinBox::valueChanged), &dlg, update);
+  update();
+  connect(box, &QDialogButtonBox::accepted, &dlg, &QDialog::accept);
+  connect(box, &QDialogButtonBox::rejected, &dlg, &QDialog::reject);
+  if (dlg.exec() != QDialog::Accepted) return;
+  const rs::ExposureMatrixSpec m = spec();
+  s.setValue("calibration/columns", m.columns);
+  s.setValue("calibration/rows", m.rows);
+  s.setValue("calibration/first", m.firstExposure);
+  s.setValue("calibration/step", m.step);
+  s.setValue("calibration/size", m.brickSize);
+  s.setValue("calibration/gap", m.gap);
+  s.setValue("calibration/height", m.height);
+
+  const QString ext = QString::fromLatin1(state_.printer.fileExtension());
+  const QString path = QFileDialog::getSaveFileName(
+      this, u8("Сохранить калибровочную печать"),
+      QDir(state_.lastDir.isEmpty() ? QDir::homePath() : state_.lastDir).filePath("exposure-matrix" + ext),
+      QString("%1 (*%2)").arg(ext == ".ctb" ? "CTB" : "Goo", ext));
+  if (path.isEmpty()) return;
+  QApplication::setOverrideCursor(Qt::WaitCursor);
+  std::string err;
+  rs::SliceReport report;
+  const bool ok = rs::sliceExposureMatrix(m, state_.printer, state_.print, state_.resin,
+                                          (path.endsWith(ext, Qt::CaseInsensitive) ? path : path + ext).toStdString(),
+                                          &report, err);
+  QApplication::restoreOverrideCursor();
+  if (!ok) {
+    QMessageBox::warning(this, u8("Не удалось сделать калибровочную печать"), QString::fromStdString(err));
+    return;
+  }
+  const QString line = u8("Матрица экспозиций записана: %1 кирпичиков, слоёв %2, печать около %3 мин")
+                           .arg(m.columns * m.rows)
+                           .arg(report.layerCount)
+                           .arg(static_cast<int>(report.printSeconds / 60.0 + 0.5));
+  showToast({line}, true);
+  statusBar()->showMessage(line, 8000);
 }
 
 // --------------------------------------------------------------------------- quick actions

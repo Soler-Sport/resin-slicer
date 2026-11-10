@@ -169,6 +169,7 @@ class MainWindow : public QMainWindow {
   void copyDialog();
   void addPrimitive(rs::PrimitiveKind kind);
   void addTextPrimitive();
+  void calibrationDialog();  // the exposure matrix test print
   void runQuickActions();
   void editQuickActions();
   void setProjectName(const QString& name);

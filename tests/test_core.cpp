@@ -25,6 +25,7 @@
 #include "rs/slicer.h"
 #include "rs/supports.h"
 #include "rs/chitubox_machines.h"
+#include "rs/calibration.h"
 #include "rs/chitubox_project.h"
 #include "rs/lychee_project.h"
 #include "rs/vuf.h"
@@ -561,6 +562,91 @@ TEST(compensation_changes_the_layers_it_is_asked_for) {
   p.contourOffset = 0.1;  // grows every layer by 0.1 each side
   cured(p, grown);
   CHECK(std::fabs(grown[0] - 20.2 * 20.2) < 1 && std::fabs(grown[5] - 20.2 * 20.2) < 1);
+}
+
+// The exposure matrix: every brick gets its own time, from repeated exposures of the same height.
+TEST(exposure_matrix_gives_every_brick_its_time) {
+  CHECK(exposureLabel(2) == "2" && exposureLabel(2.5) == "2.5" && exposureLabel(2.55) == "2.55" && exposureLabel(10) == "10");
+
+  // a brick: the square, four holes, and the time written as holes that do not overlap
+  auto area = [](const std::vector<Contour>& cs) {
+    double sum = 0;
+    for (const Contour& c : cs) {
+      double a = 0;
+      for (size_t i = 0; i < c.size(); ++i) a += c[i].x * c[(i + 1) % c.size()].y - c[(i + 1) % c.size()].x * c[i].y;
+      sum += a / 2;
+    }
+    return sum;
+  };
+  const std::vector<Contour> brick = exposureBrick(14, "2.5", false);
+  CHECK(brick.size() == 1 + 4 + 5 + 1 + 5);
+  double circles = 0;
+  for (double d : {0.4, 0.6, 0.8, 1.0}) circles += 0.5 * 24 * (d / 2) * (d / 2) * std::sin(2 * 3.14159265358979323846 / 24);
+  CHECK(std::fabs(area(brick) - (196 - circles - (4.05 + 0.25 + 4.05))) < 1e-9);
+  CHECK(std::fabs(area(exposureBrick(14, "2.5", true)) - 196) < 1e-9);
+  CHECK(exposureBrick(14, "2.5", true).size() == 1);
+
+  Catalog cat = shippedCatalog();
+  PrinterProfile pr = cat.find("elegoo-saturn-4-ultra")->printer;
+  pr.xres = 1152;  // a tenth of the panel keeps the test quick
+  pr.yres = 512;
+  PrintProfile print = cat.find("elegoo-saturn-4-ultra")->print;
+  print.layerHeight = 0.1;
+  print.bottomLayers = 2;
+  print.bottomExposure = 20;
+  print.transitionLayers = 5;  // the matrix leaves them out
+  print.antiAlias = 1;
+  ExposureMatrixSpec spec;
+  spec.columns = 2;
+  spec.rows = 2;
+  spec.firstExposure = 2;
+  spec.step = 1;  // 2, 3, 4, 5 s
+  spec.height = 1;
+  const std::string path = tempPath("matrix.ctb");
+  std::string err;
+  SliceReport rep;
+  CHECK(sliceExposureMatrix(spec, pr, print, cat.find("elegoo-saturn-4-ultra")->resin, path, &rep, err));
+  CtbInfo info;
+  CHECK(readCtbInfo(path, info, err) && info.crcOk && info.signatureOk);
+  CHECK(info.layerCount == 2 + 10 * 4 && info.bottomLayers == 2 && rep.layerCount == 42);
+  CHECK(std::fabs(info.layers[0].exposure - 20) < 1e-6 && std::fabs(info.layers[1].exposure - 20) < 1e-6);
+  const double sums[4] = {2, 1, 1, 1};
+  double lit[4] = {};
+  for (int g = 0; g < 10; ++g) {
+    double total = 0;
+    for (int j = 0; j < 4; ++j) {
+      const CtbInfo::Layer& L = info.layers[static_cast<size_t>(2 + g * 4 + j)];
+      CHECK(std::fabs(L.z - (3 + g) * 0.1) < 1e-4);  // the four exposures of a height are at the same height
+      CHECK(std::fabs(L.exposure - sums[j]) < 1e-6);
+      total += L.exposure;
+      if (g == 3) lit[j] = L.areaMm2;
+    }
+    CHECK(std::fabs(total - 5) < 1e-6);  // the longest brick gets the longest time
+  }
+  CHECK(lit[0] > lit[1] && lit[1] > lit[2] && lit[2] > lit[3]);  // a brick drops out after each exposure
+  CHECK(lit[3] > 0.2 * lit[0] && lit[3] < 0.3 * lit[0]);         // four bricks, then one
+  std::vector<uint8_t> level;
+  CHECK(readCtbLayer(path, info, 2, level, err));
+  size_t any = 0;
+  for (uint8_t v : level) any += v != 0;
+  CHECK(any > 0);
+
+  // a matrix that does not fit, or is not valid, is refused
+  ExposureMatrixSpec big = spec;
+  big.columns = 30;
+  CHECK(!sliceExposureMatrix(big, pr, print, ResinProfile{}, path, nullptr, err) && err.find("fit") != std::string::npos);
+  big = spec;
+  big.firstExposure = 0;
+  CHECK(!sliceExposureMatrix(big, pr, print, ResinProfile{}, path, nullptr, err));
+
+  // the Goo format, with image sections
+  PrinterProfile gp = smallPrinter();
+  PrintProfile gprint = defaultPrintProfile();
+  gprint.layerHeight = 0.1;
+  gprint.bottomLayers = 2;
+  CHECK(sliceExposureMatrix(spec, gp, gprint, defaultResin(), tempPath("matrix.goo"), &rep, err));
+  GooInfo g;
+  CHECK(readGooInfo(tempPath("matrix.goo"), g, err) && g.md5Ok && g.layerCount == 42);
 }
 
 TEST(hole_is_preserved) {

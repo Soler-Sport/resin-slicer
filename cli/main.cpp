@@ -12,6 +12,7 @@
 #include <string>
 #include <vector>
 
+#include "rs/calibration.h"
 #include "rs/catalog.h"
 #include "rs/ctb.h"
 #include "rs/goo_reader.h"
@@ -60,6 +61,8 @@ void usage() {
       "      --scale <factor>\n"
       "      --gap <mm>              spacing between several models (default 5)\n"
       "      --threads <n>\n"
+      "  rs_cli calib -o out.goo|out.ctb [--printer <id>] [--cols n] [--rows n] [--first <s>] [--step <s>]\n"
+      "      [--size <mm>] [--gap <mm>] [--height <mm>]   exposure matrix: a brick per time, one print\n"
       "  rs_cli info  <file.goo>\n"
       "  rs_cli layer <file.goo> <index> <out.pgm>\n"
       "  rs_cli box   <sx> <sy> <sz> <out.stl>");
@@ -237,6 +240,62 @@ int cmdSlice(int argc, char** argv) {
   return 0;
 }
 
+int cmdCalib(int argc, char** argv) {
+  Catalog catalog;
+  std::string cerr_;
+  if (!loadCatalog(catalog, argc, argv, cerr_)) {
+    std::fprintf(stderr, "error: %s\n", cerr_.c_str());
+    return 1;
+  }
+  std::string printerId = catalog.entries().front().printer.id, out;
+  for (int i = 2; i + 1 < argc; ++i)
+    if (std::string(argv[i]) == "--printer") printerId = argv[i + 1];
+  const CatalogEntry* entry = catalog.find(printerId);
+  if (!entry) {
+    std::fprintf(stderr, "error: unknown printer '%s' (see: rs_cli printers)\n", printerId.c_str());
+    return 1;
+  }
+  PrintProfile print = entry->print;
+  ExposureMatrixSpec spec;
+  for (int i = 2; i < argc; ++i) {
+    std::string a = argv[i];
+    auto val = [&]() -> const char* { return i + 1 < argc ? argv[++i] : (usage(), std::exit(1), ""); };
+    if (a == "-o") out = val();
+    else if (a == "--printer" || a == "--catalog" || a == "--printers-dir") val();
+    else if (a == "--cols") spec.columns = std::atoi(val());
+    else if (a == "--rows") spec.rows = std::atoi(val());
+    else if (a == "--first") spec.firstExposure = std::atof(val());
+    else if (a == "--step") spec.step = std::atof(val());
+    else if (a == "--size") spec.brickSize = std::atof(val());
+    else if (a == "--gap") spec.gap = std::atof(val());
+    else if (a == "--height") spec.height = std::atof(val());
+    else if (a == "--layer-height") print.layerHeight = std::atof(val());
+    else if (a == "--bottom-exposure") print.bottomExposure = std::atof(val());
+    else if (a == "--bottom-layers") print.bottomLayers = std::atoi(val());
+    else if (a == "--aa") print.antiAlias = std::atoi(val());
+    else if (a == "--gray") print.grayLevels = std::atoi(val());
+    else {
+      std::fprintf(stderr, "unknown option %s\n", a.c_str());
+      return 1;
+    }
+  }
+  if (out.empty()) {
+    usage();
+    return 1;
+  }
+  std::string err;
+  SliceReport report;
+  if (!sliceExposureMatrix(spec, entry->printer, print, entry->resin, out, &report, err)) {
+    std::fprintf(stderr, "error: %s\n", err.c_str());
+    return 1;
+  }
+  std::printf("wrote %s: %d bricks, times %s .. %s s, %d layers, estimated print time %.0f min\n", out.c_str(),
+              spec.columns * spec.rows, exposureLabel(spec.firstExposure).c_str(),
+              exposureLabel(exposureMatrixTime(spec, spec.columns * spec.rows - 1)).c_str(), report.layerCount,
+              report.printSeconds / 60.0);
+  return 0;
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -247,6 +306,7 @@ int main(int argc, char** argv) {
   g_exeDir = std::filesystem::absolute(argv[0]).parent_path().string();
   const std::string cmd = argv[1];
   if (cmd == "slice") return cmdSlice(argc, argv);
+  if (cmd == "calib") return cmdCalib(argc, argv);
   if (cmd == "printers") {
     Catalog c;
     std::string e;
