@@ -452,6 +452,50 @@ TEST(supports_by_hand) {
   CHECK(!rs::buildSupport(shelf, pt, ground, sup));
 }
 
+// Picked supports are moved, resized and deleted by replacing the model's list: world coordinates in and out, the
+// counters follow, one undo step.
+TEST(support_list_is_replaced_in_world_coordinates) {
+  Scene s;
+  const int i = addBox(s, 10);
+  s.at(i).lift = 5;
+  s.touch(i);
+  const rs::SupportCatalog cat = rs::defaultSupportCatalog();
+  rs::SupportPoint pt;
+  pt.n = {0, 0, -1};
+  pt.kind = rs::SupportKind::Manual;
+  pt.size = *cat.size("spl1");
+  std::vector<rs::Support> list;
+  for (double x : {-2.0, 0.0, 2.0}) {
+    pt.p = {x, 0, 5};
+    rs::Support sup;
+    CHECK(rs::buildSupport(s.at(i).world, pt, *cat.preset("asp0"), sup));
+    list.push_back(sup);
+  }
+  s.setSupportList(i, list);
+  CHECK(s.at(i).supports && s.at(i).supports->supports.size() == 3);
+  CHECK(s.at(i).supports->report.made[static_cast<size_t>(rs::SupportKind::Manual)] == 3);
+
+  // after a move of the model, the list comes out where the supports are now
+  s.select(i);
+  s.translateSelected({4, 0, 0});
+  std::vector<rs::Support> now = s.supportsWorld(i);
+  CHECK(now.size() == 3 && std::fabs(now[1].tip.x - 4) < 1e-9);
+
+  // move the middle one, drop the last: one step back brings all three
+  pt.p = {7, 3, 5};
+  rs::Support moved;
+  CHECK(rs::buildSupport(s.at(i).world, pt, *cat.preset("asp0"), moved));
+  now[1] = moved;
+  now.pop_back();
+  s.setSupportList(i, now);
+  const std::vector<rs::Support> after = s.supportsWorld(i);
+  CHECK(after.size() == 2 && std::fabs(after[1].tip.x - 7) < 1e-9 && std::fabs(after[1].tip.y - 3) < 1e-9);
+  CHECK(s.at(i).supports->report.made[static_cast<size_t>(rs::SupportKind::Manual)] == 2);
+  CHECK(s.undo() && s.supportsWorld(i).size() == 3);
+  s.setSupportList(i, {});
+  CHECK(!s.at(i).supports);
+}
+
 TEST(hollowing_is_undone_and_copied_with_the_model) {
   Scene s;
   addBox(s);

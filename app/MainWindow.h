@@ -176,6 +176,14 @@ class MainWindow : public QMainWindow {
   void runAutoSupports();
   // A support placed by hand at a point of model i (a click on it in the "Опоры" mode).
   void addManualSupport(int i, const QVector3D& point, const QVector3D& normal);
+  // Picked supports: move one to another point, give them all the chosen size, delete them.
+  void moveSupport(int i, int k, const QVector3D& point, const QVector3D& normal);
+  void resizePickedSupports();
+  void deletePickedSupports();
+  // A support from `point` / `normal` on model i (world), of the given size and kind, by the three passes of the
+  // automatic supports; false (with a message) when none fits.
+  bool makeSupport(int i, const rs::Vec3& point, const rs::Vec3& normal, const rs::SupportSize& size,
+                   rs::SupportKind kind, rs::Support& out);
   void supportTick();
   void refreshSupportInfo();
 
@@ -238,6 +246,8 @@ class MainWindow : public QMainWindow {
             *supGround_ = nullptr;
   QDoubleSpinBox* supLiftH_ = nullptr;
   QPushButton* supRun_ = nullptr;
+  QPushButton *supResize_ = nullptr, *supDelete_ = nullptr;  // act on the picked supports
+  QLabel* supPicked_ = nullptr;
   QLabel* supInfo_ = nullptr;
 
   struct MeshJob;

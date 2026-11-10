@@ -252,6 +252,16 @@ Viewport::Viewport(Scene* scene, QWidget* parent) : QOpenGLWidget(parent), scene
     dirty_ = true;
     hoverSupModel_ = hoverSup_ = -1;  // the supports may have changed under the highlight
     hoverSupGpu_ = Gpu();
+    // picked supports that are gone (undo, another plate) leave the selection
+    std::vector<std::pair<int, int>> keep;
+    for (const auto& [m, k] : supSel_)
+      if (m < scene_->count() && scene_->at(m).supports && k < static_cast<int>(scene_->at(m).supports->supports.size()))
+        keep.push_back({m, k});
+    if (keep.size() != supSel_.size()) {
+      supSel_ = std::move(keep);
+      emit supportSelectionChanged();
+    }
+    supSelDirty_ = true;
     update();
   });
   connect(scene_, &Scene::selectionChanged, this, [this] {
@@ -947,6 +957,38 @@ void Viewport::paintGL() {
       glEnable(GL_DEPTH_TEST);
     }
   }
+  // the picked supports, amber over everything
+  if (supportEdit_ && !supSel_.empty()) {
+    if (supSelDirty_) {
+      supSelGpu_.clear();
+      for (size_t a = 0; a < supSel_.size();) {
+        const int model = supSel_[a].first;
+        std::vector<rs::Support> list;
+        for (; a < supSel_.size() && supSel_[a].first == model; ++a)
+          list.push_back(scene_->at(model).supports->supports[static_cast<size_t>(supSel_[a].second)]);
+        const rs::Mesh m = rs::supportMesh(list);
+        std::vector<float> v;
+        for (const rs::Tri& t : m.t) {
+          const rs::Vec3 &a3 = m.v[t.a], &b3 = m.v[t.b], &c3 = m.v[t.c];
+          rs::Vec3 n = rs::cross(b3 - a3, c3 - a3);
+          const double l = rs::length(n);
+          if (l > 0) n = n * (1.0 / l);
+          for (const rs::Vec3* q : {&a3, &b3, &c3})
+            pushV(v, static_cast<float>(q->x), static_cast<float>(q->y), static_cast<float>(q->z),
+                  static_cast<float>(n.x), static_cast<float>(n.y), static_cast<float>(n.z));
+        }
+        supSelGpu_.push_back({model, upload(v)});
+      }
+      supSelDirty_ = false;
+    }
+    glDisable(GL_DEPTH_TEST);
+    for (const auto& [model, gpu] : supSelGpu_) {
+      if (model >= scene_->count() || !scene_->at(model).visible) continue;
+      setModel(supportMatrix(scene_->at(model)));
+      draw(gpu, GL_TRIANGLES, QVector4D(0.98f, 0.72f, 0.20f, 0.9f), false);
+    }
+    glEnable(GL_DEPTH_TEST);
+  }
   setModel(QMatrix4x4());
   prog_.setUniformValue("clipZ", 1e9f);
 
@@ -1132,9 +1174,23 @@ Viewport::Ray Viewport::rayAt(const QPoint& p) const {
 
 int Viewport::pick(const QPoint& p) const { return pickHit(p, nullptr); }
 
+void Viewport::setSupportSelection(std::vector<std::pair<int, int>> sel) {
+  std::sort(sel.begin(), sel.end());
+  sel.erase(std::unique(sel.begin(), sel.end()), sel.end());
+  if (sel == supSel_) return;
+  supSel_ = std::move(sel);
+  supSelDirty_ = true;
+  emit supportSelectionChanged();
+  update();
+}
+
+void Viewport::clearSupportSelection() { setSupportSelection({}); }
+
 void Viewport::setSupportEdit(bool on) {
   if (on == supportEdit_) return;
   supportEdit_ = on;
+  supDrag_ = SupDrag();
+  if (!on) clearSupportSelection();
   hoverSupModel_ = hoverSup_ = -1;
   hoverSupGpu_ = Gpu();
   setCursor(Qt::ArrowCursor);
@@ -1547,15 +1603,39 @@ void Viewport::mousePressEvent(QMouseEvent* e) {
   if (supportEdit_) {
     int m = -1, k = -1;
     if (e->modifiers() & Qt::ControlModifier) {
-      if (pickSupport(e->pos(), m, k)) emit supportRemoveRequested(m, k);
+      if (pickSupport(e->pos(), m, k)) {
+        clearSupportSelection();
+        emit supportRemoveRequested(m, k);
+      }
+      return;
+    }
+    // a support under the cursor is picked (Shift: added to the picked ones or taken out), and dragging it moves
+    // its tip over the model
+    if (pickSupport(e->pos(), m, k)) {
+      std::vector<std::pair<int, int>> sel = supSel_;
+      const auto at = std::find(sel.begin(), sel.end(), std::make_pair(m, k));
+      if (e->modifiers() & Qt::ShiftModifier) {
+        if (at != sel.end()) sel.erase(at);
+        else sel.push_back({m, k});
+      } else if (at == sel.end()) {
+        sel = {{m, k}};
+      }
+      setSupportSelection(sel);
+      if (!(e->modifiers() & Qt::ShiftModifier)) {
+        supDrag_.pending = true;
+        supDrag_.model = m;
+        supDrag_.index = k;
+      }
       return;
     }
     QVector3D hit, n;
     const int i = pickHit(e->pos(), &hit, &n);
     if (i >= 0) {
+      clearSupportSelection();
       emit supportAddRequested(i, hit, n);
       return;
     }
+    clearSupportSelection();
   }
   const int h = hitTest(e->pos());
   if (h >= 0) {
@@ -1652,6 +1732,14 @@ void Viewport::mouseMoveEvent(QMouseEvent* e) {
     if ((e->pos() - pressPos_).manhattanLength() > 2) updateDrag(e->pos(), e->modifiers());
     return;
   }
+  if ((e->buttons() & Qt::LeftButton) && supDrag_.pending) {
+    if (moved_) {
+      QVector3D hit;
+      setCursor(pickHit(e->pos(), &hit) == supDrag_.model ? Qt::CrossCursor : Qt::ForbiddenCursor);
+      emit gizmoInfo(lang::tr("Перенос поддержки: отпустите над моделью, где должна быть точка касания (Esc — отмена)"));
+    }
+    return;
+  }
   if ((e->buttons() & Qt::LeftButton) && mdrag_.pending) {
     if (moved_) updateModelDrag(e->pos(), e->modifiers());
     return;
@@ -1719,6 +1807,17 @@ void Viewport::mouseReleaseEvent(QMouseEvent* e) {
     endDrag(true);
     return;
   }
+  if (supDrag_.pending) {
+    const SupDrag d = supDrag_;
+    supDrag_ = SupDrag();
+    emit gizmoInfo(QString());
+    setCursor(Qt::ArrowCursor);
+    if (moved_) {
+      QVector3D hit, n;
+      if (pickHit(e->pos(), &hit, &n) == d.model) emit supportMoveRequested(d.model, d.index, hit, n);
+    }
+    return;
+  }
   if (mdrag_.pending || mdrag_.active) {
     const bool commit = mdrag_.active;
     mdrag_.pending = false;
@@ -1744,6 +1843,20 @@ void Viewport::wheelEvent(QWheelEvent* e) {
 }
 
 void Viewport::keyPressEvent(QKeyEvent* e) {
+  if (supportEdit_ && e->key() == Qt::Key_Escape && (supDrag_.pending || !supSel_.empty())) {
+    if (supDrag_.pending) {
+      supDrag_ = SupDrag();
+      emit gizmoInfo(QString());
+      setCursor(Qt::ArrowCursor);
+    } else {
+      clearSupportSelection();
+    }
+    return;
+  }
+  if (supportEdit_ && (e->key() == Qt::Key_Delete || e->key() == Qt::Key_Backspace) && !supSel_.empty()) {
+    emit supportDeleteRequested();
+    return;
+  }
   if (e->key() == Qt::Key_Escape && drag_.active) {
     endDrag(false);
     return;

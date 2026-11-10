@@ -39,6 +39,9 @@ class Viewport : public QOpenGLWidget, protected QOpenGLFunctions {
   // to remove it; the camera works as always. With Ctrl held the support under the cursor is highlighted.
   void setSupportEdit(bool on);
   bool supportEdit() const { return supportEdit_; }
+  // Supports picked while editing them: (model, index in its list), sorted.
+  const std::vector<std::pair<int, int>>& selectedSupports() const { return supSel_; }
+  void clearSupportSelection();
   // Drain holes: a left click on a model asks for a hole there, Ctrl+click on a hole asks to remove it.
   void setHoleEdit(bool on);
   bool holeEdit() const { return holeEdit_; }
@@ -77,6 +80,10 @@ class Viewport : public QOpenGLWidget, protected QOpenGLFunctions {
   // Support editing: a click on model `index` at `point` (world) whose surface faces `normal`.
   void supportAddRequested(int index, const QVector3D& point, const QVector3D& normal);
   void supportRemoveRequested(int index, int support);
+  // A picked support dragged so that its tip lands at `point` (world) on its model, whose surface faces `normal`.
+  void supportMoveRequested(int index, int support, const QVector3D& point, const QVector3D& normal);
+  void supportDeleteRequested();  // Delete pressed with supports picked
+  void supportSelectionChanged();
   void holeAddRequested(int index, const QVector3D& point, const QVector3D& normal);
   void holeRemoveRequested(int index, int hole);
   // Live readout while a gizmo handle is dragged; empty when the drag ends.
@@ -172,6 +179,14 @@ class Viewport : public QOpenGLWidget, protected QOpenGLFunctions {
   bool supportEdit_ = false;
   int hoverSupModel_ = -1, hoverSup_ = -1;  // highlighted while editing supports
   Gpu hoverSupGpu_;
+  std::vector<std::pair<int, int>> supSel_;        // picked supports
+  std::vector<std::pair<int, Gpu>> supSelGpu_;     // their geometry per model, rebuilt when it changed
+  bool supSelDirty_ = true;
+  struct SupDrag {
+    bool pending = false;
+    int model = -1, index = -1;
+  } supDrag_;
+  void setSupportSelection(std::vector<std::pair<int, int>> sel);
   Shading shading_ = Shading::Standard;
   void (QOPENGLF_APIENTRY* polygonMode_)(GLenum, GLenum) = nullptr;
   bool freeOverlap_ = true;

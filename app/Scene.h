@@ -122,6 +122,10 @@ class Scene : public QObject {
   void addSupport(int i, const rs::Support& s);
   void removeSupport(int i, int k);
   rs::Mesh supportWorld(int i) const;
+  // The supports of model i in world coordinates of now, and their replacement by another list (one undo step;
+  // an empty list removes them). Used to move, resize and delete supports picked by hand.
+  std::vector<rs::Support> supportsWorld(int i) const;
+  void setSupportList(int i, const std::vector<rs::Support>& world);
 
   // --- the solid itself: repair and hollowing replace the mesh of a model (and of nobody else: copies keep theirs
   // unless they are changed too). Not undo steps by themselves (call pushUndo first).

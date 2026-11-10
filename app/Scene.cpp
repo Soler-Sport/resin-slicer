@@ -822,6 +822,49 @@ void Scene::removeSupport(int i, int k) {
   notify(true, false);
 }
 
+std::vector<rs::Support> Scene::supportsWorld(int i) const {
+  std::vector<rs::Support> out;
+  if (i < 0 || i >= count() || !items_[static_cast<size_t>(i)].supports) return out;
+  const ModelItem& m = items_[static_cast<size_t>(i)];
+  const rs::Vec3 sh = supportShift(m);
+  for (rs::Support s : m.supports->supports) {
+    for (rs::Vec3* p : {&s.tip, &s.tipJoin, &s.knee, &s.base}) *p = *p + sh;
+    out.push_back(s);
+  }
+  return out;
+}
+
+void Scene::setSupportList(int i, const std::vector<rs::Support>& world) {
+  if (i < 0 || i >= count()) return;
+  ModelItem& m = items_[static_cast<size_t>(i)];
+  if (!m.supports && world.empty()) return;
+  pushUndo();
+  if (world.empty()) {
+    m.supports.reset();
+    notify(true, false);
+    return;
+  }
+  auto set = m.supports ? std::make_shared<SupportSet>(*m.supports) : std::make_shared<SupportSet>();
+  if (!m.supports) {
+    set->rotationDeg = m.pl.rotationDeg;
+    set->scale = m.pl.scale;
+    set->lift = m.lift;
+    set->x = m.pl.position.x;
+    set->y = m.pl.position.y;
+  }
+  for (const rs::Support& s : set->supports) countSupport(set->report, s, -1);
+  const rs::Vec3 back = rs::Vec3{} - supportShift(m);
+  set->supports.clear();
+  for (rs::Support s : world) {
+    for (rs::Vec3* p : {&s.tip, &s.tipJoin, &s.knee, &s.base}) *p = *p + back;
+    countSupport(set->report, s, +1);
+    set->supports.push_back(s);
+  }
+  set->mesh = std::make_shared<rs::Mesh>(rs::supportMesh(set->supports));
+  m.supports = std::move(set);
+  notify(true, false);
+}
+
 rs::Vec3 Scene::supportShift(const ModelItem& m) {
   if (!m.supports) return {};
   return {m.pl.position.x - m.supports->x, m.pl.position.y - m.supports->y, 0};

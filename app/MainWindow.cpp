@@ -2558,7 +2558,10 @@ QWidget* MainWindow::buildSupportPage(QWidget* header) {
   f->addLayout(lr);
 
   // supports by hand
-  auto* manual = new QLabel(u8("Вручную: клик по модели ставит поддержку, Ctrl+клик по поддержке удаляет её"));
+  auto* manual = new QLabel(u8("Клик по модели ставит поддержку, клик по поддержке выделяет её"));
+  manual->setToolTip(u8("Shift+клик добавляет поддержку к выделенным или снимает её. Перетаскивание выделенной "
+                        "переносит точку касания по модели. Delete удаляет выделенные, Ctrl+клик удаляет поддержку "
+                        "сразу, Esc снимает выделение."));
   manual->setObjectName("muted");
   manual->setWordWrap(true);
   auto* sr = new QHBoxLayout;
@@ -2571,6 +2574,17 @@ QWidget* MainWindow::buildSupportPage(QWidget* header) {
   f->addSpacing(4);
   f->addWidget(manual);
   f->addLayout(sr);
+  auto* pickRow = new QHBoxLayout;
+  supResize_ = new QPushButton(u8("Сменить размер"));
+  supResize_->setToolTip(u8("Перестроить выделенные поддержки с размером из списка выше"));
+  supDelete_ = new QPushButton(u8("Удалить"));
+  supDelete_->setToolTip(u8("Удалить выделенные поддержки (Delete)"));
+  pickRow->addWidget(supResize_, 1);
+  pickRow->addWidget(supDelete_, 1);
+  f->addLayout(pickRow);
+  supPicked_ = new QLabel;
+  supPicked_->setObjectName("muted");
+  f->addWidget(supPicked_);
 
   supRun_ = new QPushButton(u8("Авто-поддержки"));
   supRun_->setObjectName("primary");
@@ -2599,6 +2613,18 @@ QWidget* MainWindow::buildSupportPage(QWidget* header) {
   connect(&scene_, &Scene::changed, this, &MainWindow::refreshSupportInfo);
   connect(&scene_, &Scene::selectionChanged, this, &MainWindow::refreshSupportInfo);
   connect(view_, &Viewport::supportAddRequested, this, &MainWindow::addManualSupport);
+  connect(view_, &Viewport::supportMoveRequested, this, &MainWindow::moveSupport);
+  connect(view_, &Viewport::supportDeleteRequested, this, &MainWindow::deletePickedSupports);
+  connect(supResize_, &QPushButton::clicked, this, &MainWindow::resizePickedSupports);
+  connect(supDelete_, &QPushButton::clicked, this, &MainWindow::deletePickedSupports);
+  auto pickedChanged = [this] {
+    const int n = static_cast<int>(view_->selectedSupports().size());
+    supResize_->setEnabled(n > 0);
+    supDelete_->setEnabled(n > 0);
+    supPicked_->setText(n > 0 ? u8("Выделено поддержек: %1").arg(n) : QString());
+  };
+  connect(view_, &Viewport::supportSelectionChanged, this, pickedChanged);
+  pickedChanged();
   connect(view_, &Viewport::supportRemoveRequested, this, [this](int i, int k) {
     scene_.removeSupport(i, k);
     statusBar()->showMessage(u8("Поддержка удалена"), 3000);
@@ -2776,6 +2802,95 @@ void MainWindow::supportTick() {
   line += u8(" · %1 с").arg(job->timer.elapsed() / 1000.0, 0, 'f', 1);
   showToast({line}, total > 0);
   statusBar()->showMessage(line, 6000);
+}
+
+bool MainWindow::makeSupport(int i, const rs::Vec3& point, const rs::Vec3& normal, const rs::SupportSize& size,
+                             rs::SupportKind kind, rs::Support& out) {
+  const rs::AutoSupportPreset* base = supportCat_.preset(supPreset_->currentData().toString().toStdString());
+  if (!base) return false;
+  rs::AutoSupportPreset preset = *base;
+  preset.onlyOnGround = supGround_->isChecked();
+  rs::SupportPoint pt;
+  pt.p = point;
+  pt.n = normal;
+  pt.kind = kind;
+  pt.size = size;
+  if (rs::buildSupport(scene_.at(i).world, pt, preset, out)) return true;
+  statusBar()->showMessage(u8("Сюда поддержку не поставить: до платформы не дойти, а опереть на модель нельзя"), 5000);
+  return false;
+}
+
+// The direction a support's tip comes from: from the contact point towards its joint (outwards from the model).
+static rs::Vec3 tipNormal(const rs::Support& s) {
+  const rs::Vec3 d = s.tipJoin - s.tip;
+  const double l = rs::length(d);
+  return l > 1e-9 ? d * (1.0 / l) : rs::Vec3{0, 0, -1};
+}
+
+void MainWindow::moveSupport(int i, int k, const QVector3D& point, const QVector3D& normal) {
+  if (i < 0 || i >= scene_.count()) return;
+  std::vector<rs::Support> list = scene_.supportsWorld(i);
+  if (k < 0 || k >= static_cast<int>(list.size())) return;
+  if (normal.z() > 0.2f) {
+    statusBar()->showMessage(u8("Поддержку ставят на поверхность, обращённую вниз или вбок"), 4000);
+    return;
+  }
+  const rs::Support old = list[static_cast<size_t>(k)];
+  rs::Support s;
+  if (!makeSupport(i, {point.x(), point.y(), point.z()}, {normal.x(), normal.y(), normal.z()}, old.size, old.kind, s))
+    return;
+  list[static_cast<size_t>(k)] = s;
+  scene_.setSupportList(i, list);  // the same place in the list: the support stays picked
+  statusBar()->showMessage(u8("Поддержка перенесена"), 3000);
+}
+
+void MainWindow::resizePickedSupports() {
+  const rs::SupportSize* size = supportCat_.size(supSize_->currentData().toString().toStdString());
+  const std::vector<std::pair<int, int>> picked = view_->selectedSupports();
+  if (!size || picked.empty()) return;
+  int done = 0, failed = 0;
+  scene_.beginBatch();  // one undo step for all of them
+  for (size_t a = 0; a < picked.size();) {
+    const int model = picked[a].first;
+    std::vector<rs::Support> list = scene_.supportsWorld(model);
+    for (; a < picked.size() && picked[a].first == model; ++a) {
+      const int k = picked[a].second;
+      if (k >= static_cast<int>(list.size())) continue;
+      const rs::Support old = list[static_cast<size_t>(k)];
+      rs::Support s;
+      if (makeSupport(model, old.tip, tipNormal(old), *size, old.kind, s)) {
+        list[static_cast<size_t>(k)] = s;
+        ++done;
+      } else {
+        ++failed;
+      }
+    }
+    scene_.setSupportList(model, list);
+  }
+  scene_.endBatch();
+  QString msg = u8("Размер «%1»: поддержек %2").arg(QString::fromStdString(size->name)).arg(done);
+  if (failed) msg += u8(", не перестроено %1 (остались прежними)").arg(failed);
+  statusBar()->showMessage(msg, 5000);
+}
+
+void MainWindow::deletePickedSupports() {
+  const std::vector<std::pair<int, int>> picked = view_->selectedSupports();
+  if (picked.empty()) return;
+  view_->clearSupportSelection();
+  scene_.beginBatch();
+  for (size_t a = 0; a < picked.size();) {
+    const int model = picked[a].first;
+    std::vector<rs::Support> list = scene_.supportsWorld(model);
+    std::vector<char> drop(list.size(), 0);
+    for (; a < picked.size() && picked[a].first == model; ++a)
+      if (picked[a].second < static_cast<int>(list.size())) drop[static_cast<size_t>(picked[a].second)] = 1;
+    std::vector<rs::Support> kept;
+    for (size_t k = 0; k < list.size(); ++k)
+      if (!drop[k]) kept.push_back(list[k]);
+    scene_.setSupportList(model, kept);
+  }
+  scene_.endBatch();
+  statusBar()->showMessage(u8("Удалено поддержек: %1").arg(picked.size()), 3000);
 }
 
 void MainWindow::addManualSupport(int i, const QVector3D& point, const QVector3D& normal) {
