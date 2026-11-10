@@ -1,6 +1,6 @@
 // "Quick actions" (ChituAction in the reference): a one-key pipeline that takes the selected models through
-// scale, orientation, platform fill, layout, model export and slicing, in an order the user chooses, with named
-// profiles stored in a JSON file.
+// repair, scale, orientation, platform fill, layout, hollowing, supports, braces, a raft, model and project export and
+// slicing, in an order the user chooses, with named profiles stored in a JSON file.
 #pragma once
 
 #include <QCheckBox>
@@ -45,8 +45,23 @@ struct QuickProfile {
   QString saveDir;
   // open the "Отправка в ScaleX" window after the slice is saved
   bool openManager = false;
+  // repair: the basic one (holes, faces, repeated triangles, extra shells)
+  bool repair = false;
+  // hollowing with this wall (mm) and detail (2 rough, 3 usual, 5 high), as in the hollowing panel
+  bool hollow = false;
+  double hollowWall = 2, hollowDetail = 3;
+  // automatic supports, braces and a raft: with the settings of the supports tab
+  bool supports = false, braces = false, raft = false;
+  // save the scene as a project (.rsproj)
+  bool saveProject = false;
+  bool projectAsk = false;
+  QString projectDir;
 
-  static QStringList allSteps() { return {"scale", "orient", "fill", "layout", "export", "save"}; }
+  // The steps in their natural order: repair first, the editing of the models, then what is added under them, then
+  // what is written out.
+  static QStringList allSteps() {
+    return {"repair", "scale", "orient", "fill", "layout", "hollow", "supports", "braces", "raft", "export", "project", "save"};
+  }
   static QStringList defaultOrder() { return allSteps(); }
   static QString stepTitle(const QString& id);
   bool enabled(const QString& id) const;
@@ -87,7 +102,8 @@ class QuickActionsDialog : public QDialog {
   QListWidget* steps_;
   QStackedWidget* pages_;
   QComboBox *scaleMode_, *scaleAxis_;
-  QDoubleSpinBox *scalePercent_, *scaleSize_, *rotX_, *rotY_, *rotZ_, *fillGap_, *fillMargin_;
-  QCheckBox *exportAsk_, *saveAsk_, *managerOn_;
-  QLineEdit *exportDir_, *saveDir_;
+  QDoubleSpinBox *scalePercent_, *scaleSize_, *rotX_, *rotY_, *rotZ_, *fillGap_, *fillMargin_, *hollowWall_;
+  QComboBox* hollowDetail_;
+  QCheckBox *exportAsk_, *saveAsk_, *managerOn_, *projectAsk_;
+  QLineEdit *exportDir_, *saveDir_, *projectDir_;
 };

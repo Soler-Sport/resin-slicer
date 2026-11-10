@@ -207,7 +207,11 @@ class MainWindow : public QMainWindow {
   void showToolPage(int page, const QString& title);
   void refreshToolPanels();
   void refreshRepairPanel();
-  void runMeshJob(MeshAction action, const rs::RepairOptions& options = {});
+  // `hollow`: the cavity to make instead of the one the hollowing panel asks for (quick actions)
+  void runMeshJob(MeshAction action, const rs::RepairOptions& options = {}, const rs::HollowOptions* hollow = nullptr);
+  // Called once when the repair, hollowing or supports job running now has ended (done, cancelled or failed).
+  std::function<void(bool ok)> jobDone_;
+  void jobEnded(bool ok);
   void meshTick();
   void removeHollow();
   void addHoleAt(int i, const QVector3D& point, const QVector3D& normal);

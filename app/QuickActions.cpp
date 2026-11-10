@@ -18,6 +18,12 @@
 #include <algorithm>
 
 QString QuickProfile::stepTitle(const QString& id) {
+  if (id == "repair") return lang::tr("Ремонт моделей");
+  if (id == "hollow") return lang::tr("Полость");
+  if (id == "supports") return lang::tr("Авто-поддержки");
+  if (id == "braces") return lang::tr("Распорки между поддержками");
+  if (id == "raft") return lang::tr("Подложка");
+  if (id == "project") return lang::tr("Сохранение проекта");
   if (id == "scale") return lang::tr("Масштаб");
   if (id == "orient") return lang::tr("Ориентация (заданные углы)");
   if (id == "fill") return lang::tr("Заполнение платы копиями");
@@ -28,6 +34,12 @@ QString QuickProfile::stepTitle(const QString& id) {
 }
 
 bool QuickProfile::enabled(const QString& id) const {
+  if (id == "repair") return repair;
+  if (id == "hollow") return hollow;
+  if (id == "supports") return supports;
+  if (id == "braces") return braces;
+  if (id == "raft") return raft;
+  if (id == "project") return saveProject;
   if (id == "scale") return scale;
   if (id == "orient") return orient;
   if (id == "fill") return fill;
@@ -41,8 +53,19 @@ void QuickProfile::normalizeOrder() {
   QStringList clean;
   for (const QString& id : order)
     if (allSteps().contains(id) && !clean.contains(id)) clean << id;
-  for (const QString& id : allSteps())
-    if (!clean.contains(id)) clean << id;
+  // a step the profile does not know yet (an older file) goes where it belongs: after the step before it in the
+  // natural order, or first
+  const QStringList all = allSteps();
+  for (int k = 0; k < all.size(); ++k) {
+    if (clean.contains(all[k])) continue;
+    int at = 0;
+    for (int j = k - 1; j >= 0; --j)
+      if (clean.contains(all[j])) {
+        at = static_cast<int>(clean.indexOf(all[j])) + 1;
+        break;
+      }
+    clean.insert(at, all[k]);
+  }
   order = clean;
 }
 
@@ -55,9 +78,12 @@ QJsonObject toJson(const QuickProfile& p) {
   QJsonObject fill{{"on", p.fill}, {"gap", p.fillGap}, {"margin", p.fillMargin}};
   QJsonObject exp{{"on", p.exportModel}, {"ask", p.exportAsk}, {"dir", p.exportDir}};
   QJsonObject save{{"on", p.saveSlice}, {"ask", p.saveAsk}, {"dir", p.saveDir}};
+  QJsonObject hollow{{"on", p.hollow}, {"wall", p.hollowWall}, {"detail", p.hollowDetail}};
+  QJsonObject project{{"on", p.saveProject}, {"ask", p.projectAsk}, {"dir", p.projectDir}};
   return QJsonObject{{"name", p.name}, {"order", QJsonArray::fromStringList(p.order)}, {"scale", scale},
                      {"orient", orient}, {"fill", fill}, {"layout", p.layout}, {"exportModel", exp},
-                     {"saveSlice", save}, {"openManager", p.openManager}};
+                     {"saveSlice", save}, {"openManager", p.openManager}, {"repair", p.repair}, {"hollow", hollow},
+                     {"supports", p.supports}, {"braces", p.braces}, {"raft", p.raft}, {"saveProject", project}};
 }
 
 QuickProfile fromJson(const QJsonObject& o) {
@@ -96,6 +122,18 @@ QuickProfile fromJson(const QJsonObject& o) {
   p.saveAsk = v.value("ask").toBool(p.saveAsk);
   p.saveDir = v.value("dir").toString();
   p.openManager = o.value("openManager").toBool(p.openManager);
+  p.repair = o.value("repair").toBool(p.repair);
+  const QJsonObject h = o.value("hollow").toObject();
+  p.hollow = h.value("on").toBool(p.hollow);
+  p.hollowWall = std::clamp(h.value("wall").toDouble(p.hollowWall), 0.5, 20.0);
+  p.hollowDetail = std::clamp(h.value("detail").toDouble(p.hollowDetail), 1.0, 8.0);
+  p.supports = o.value("supports").toBool(p.supports);
+  p.braces = o.value("braces").toBool(p.braces);
+  p.raft = o.value("raft").toBool(p.raft);
+  const QJsonObject pj = o.value("saveProject").toObject();
+  p.saveProject = pj.value("on").toBool(p.saveProject);
+  p.projectAsk = pj.value("ask").toBool(p.projectAsk);
+  p.projectDir = pj.value("dir").toString();
   return p;
 }
 
@@ -184,7 +222,38 @@ QWidget* QuickActionsDialog::page(const QString& id) {
   auto* v = new QVBoxLayout(w);
   auto* form = new QFormLayout;
   auto u8 = [](const char* s) { return lang::tr(s); };
-  if (id == "scale") {
+  auto note = [&](const char* text) {
+    auto* l = new QLabel(u8(text));
+    l->setWordWrap(true);
+    l->setObjectName("muted");
+    form->addRow(l);
+  };
+  if (id == "repair") {
+    note("Базовый ремонт каждой модели: закрывает дыры, исправляет ориентацию граней, убирает повторные треугольники и "
+         "лишние оболочки. Работает в фоне, ход виден в строке состояния.");
+  } else if (id == "hollow") {
+    hollowWall_ = spin(0.5, 20, 0.5, 1, u8(" мм"));
+    hollowDetail_ = new QComboBox;
+    hollowDetail_->addItem(u8("Черновая"), 2.0);
+    hollowDetail_->addItem(u8("Обычная"), 3.0);
+    hollowDetail_->addItem(u8("Высокая"), 5.0);
+    form->addRow(u8("Толщина стенки"), hollowWall_);
+    form->addRow(u8("Точность"), hollowDetail_);
+    note("Модель, у которой стенка заняла бы всё, остаётся сплошной. Дренажные отверстия шаг не ставит.");
+  } else if (id == "supports") {
+    note("Авто-поддержки на всех моделях шага, с настройками вкладки «Поддержки»: пресет, острова, нависания, "
+         "стабилизация и подъём модели над платформой.");
+  } else if (id == "braces") {
+    note("Распорки между колоннами поддержек с шагом и «Крестом» из вкладки «Поддержки». Нужен шаг «Авто-поддержки» "
+         "перед этим (или поддержки, уже стоящие на моделях).");
+  } else if (id == "raft") {
+    note("Подложка с толщиной и полем из вкладки «Поддержки». Нужны поддержки на столе и подъём модели выше толщины "
+         "подложки.");
+  } else if (id == "project") {
+    projectAsk_ = new QCheckBox(u8("Спрашивать путь (откроется окно сохранения)"));
+    form->addRow(projectAsk_);
+    projectDir_ = dirRow(form, u8("Папка"));
+  } else if (id == "scale") {
     scaleMode_ = new QComboBox;
     scaleMode_->addItem(u8("в процентах"));
     scaleMode_->addItem(u8("до заданного размера"));
@@ -372,6 +441,10 @@ void QuickActionsDialog::push() {
   rotZ_->setValue(p.rotZ);
   fillGap_->setValue(p.fillGap);
   fillMargin_->setValue(p.fillMargin);
+  hollowWall_->setValue(p.hollowWall);
+  hollowDetail_->setCurrentIndex(std::max(0, hollowDetail_->findData(p.hollowDetail)));
+  projectAsk_->setChecked(p.projectAsk);
+  projectDir_->setText(p.projectDir);
   exportAsk_->setChecked(p.exportAsk);
   exportDir_->setText(p.exportDir);
   saveAsk_->setChecked(p.saveAsk);
@@ -392,6 +465,12 @@ void QuickActionsDialog::pull() {
     else if (id == "orient") p.orient = on;
     else if (id == "fill") p.fill = on;
     else if (id == "layout") p.layout = on;
+    else if (id == "repair") p.repair = on;
+    else if (id == "hollow") p.hollow = on;
+    else if (id == "supports") p.supports = on;
+    else if (id == "braces") p.braces = on;
+    else if (id == "raft") p.raft = on;
+    else if (id == "project") p.saveProject = on;
     else if (id == "export") p.exportModel = on;
     else if (id == "save") p.saveSlice = on;
   }
@@ -405,6 +484,10 @@ void QuickActionsDialog::pull() {
   p.rotZ = rotZ_->value();
   p.fillGap = fillGap_->value();
   p.fillMargin = fillMargin_->value();
+  p.hollowWall = hollowWall_->value();
+  p.hollowDetail = hollowDetail_->currentData().toDouble();
+  p.projectAsk = projectAsk_->isChecked();
+  p.projectDir = projectDir_->text();
   p.exportAsk = exportAsk_->isChecked();
   p.exportDir = exportDir_->text();
   p.saveAsk = saveAsk_->isChecked();

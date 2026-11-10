@@ -2130,7 +2130,88 @@ void MainWindow::runQuickActions() {
       if (!p.enabled(id)) continue;
       const QString title = QuickProfile::stepTitle(id);
 
-      if (id == "scale") {
+      if (id == "repair" || id == "hollow" || id == "supports") {
+        // background jobs: the step goes on when the job has ended (see jobEnded). The jobs make their own undo steps,
+        // so the one of the editing steps so far ends here and a new one starts after.
+        scene_.setSelection(ctx->targets);
+        if (ctx->batch) {
+          scene_.endBatch();
+          ctx->batch = false;
+        }
+        auto resume = [this, ctx] {
+          if (!ctx->batch) {
+            scene_.beginBatch();
+            ctx->batch = true;
+          }
+        };
+        jobDone_ = [this, ctx, next, resume, title, id, okMark, badMark](bool ok) {
+          int n = 0;
+          for (int i : ctx->targets)
+            if (i < scene_.count())
+              n += id == "supports" ? (scene_.at(i).supports ? 1 : 0) : id == "hollow" ? (scene_.at(i).solid ? 1 : 0) : 1;
+          const QString what = id == "supports" ? u8("поддержки у моделей: %1") : id == "hollow" ? u8("полость в моделях: %1")
+                                                                                                  : u8("моделей: %1");
+          if (ok && n > 0) {
+            ctx->journal << okMark + title + ": " + what.arg(n);
+            ++ctx->done;
+          } else {
+            ctx->journal << badMark + title + (ok ? u8(": ничего не изменилось") : u8(": не выполнено"));
+            ++ctx->failed;
+          }
+          QTimer::singleShot(0, this, [resume, next] {  // out of the tick that ended the job
+            resume();
+            if (*next) (*next)();
+          });
+        };
+        if (id == "supports") {
+          runAutoSupports();
+        } else {
+          rs::HollowOptions h;
+          h.wall = p.hollowWall;
+          h.voxel = p.hollowWall / std::max(1.0, p.hollowDetail);
+          runMeshJob(id == "repair" ? MeshAction::Repair : MeshAction::Hollow, {}, id == "hollow" ? &h : nullptr);
+        }
+        if (id == "supports" ? !supportJob_ : !meshJob_) {  // refused: another operation is running
+          jobDone_ = nullptr;
+          resume();
+          ctx->journal << badMark + title + u8(": не запущено, идёт другая операция");
+          ++ctx->failed;
+          continue;
+        }
+        return;
+      } else if (id == "braces") {
+        rs::BraceOptions o;
+        o.stepZ = supBraceStep_->value();
+        o.cross = supBraceCross_->isChecked();
+        const int n = scene_.addBraces(ctx->targets, o);
+        ctx->journal << (n ? okMark + title + u8(": распорок %1").arg(n)
+                           : badMark + title + u8(": некуда поставить (нужны две колонны поддержек на столе рядом)"));
+        n ? ++ctx->done : ++ctx->failed;
+      } else if (id == "raft") {
+        int made = 0;
+        QString why;
+        for (int i : ctx->targets) {
+          QString one;
+          if (scene_.setRaft(i, true, supRaftT_->value(), supRaftM_->value(), &one)) ++made;
+          else if (why.isEmpty()) why = one;
+        }
+        ctx->journal << (made ? okMark + title + u8(": моделей %1").arg(made) : badMark + title + ": " + why);
+        made ? ++ctx->done : ++ctx->failed;
+      } else if (id == "project") {
+        const QString path = pickPath(p.projectAsk, p.projectDir, ".rsproj", u8("Проект (*.rsproj)"), u8("Сохранить проект"));
+        if (path.isEmpty()) {
+          ctx->journal << u8("— ") + title + u8(": отменено, конвейер остановлен");
+          finish();
+          return;
+        }
+        if (saveProjectTo(path)) {
+          ctx->journal << okMark + title + ": " + QDir::toNativeSeparators(path);
+          ++ctx->done;
+        } else {
+          ctx->journal << badMark + title + u8(": не записан");
+          ++ctx->failed;
+        }
+      } else if (id == "scale") {
         int n = 0;
         for (int i : ctx->targets) {
           scene_.setSelection({i});
@@ -3096,6 +3177,7 @@ void MainWindow::supportTick() {
   supRun_->setEnabled(true);
   if (job->ctl.cancel) {
     statusBar()->showMessage(u8("Поддержки: отменено"), 4000);
+    jobEnded(false);
     return;
   }
   int total = 0, cancelled = 0, models = 0;
@@ -3118,6 +3200,7 @@ void MainWindow::supportTick() {
   line += u8(" · %1 с").arg(job->timer.elapsed() / 1000.0, 0, 'f', 1);
   showToast({line}, total > 0);
   statusBar()->showMessage(line, 6000);
+  jobEnded(total > 0);
 }
 
 bool MainWindow::makeSupport(int i, const rs::Vec3& point, const rs::Vec3& normal, const rs::SupportSize& size,
@@ -3279,11 +3362,12 @@ void MainWindow::addManualSupport(int i, const QVector3D& point, const QVector3D
 bool MainWindow::waitForSupports(int timeoutMs) {
   QElapsedTimer t;
   t.start();
-  while ((supportJob_ || meshJob_) && t.elapsed() < timeoutMs) {
+  // a quick action pipeline hands over from one job to the next on the event loop: it is waited for as a whole
+  while ((supportJob_ || meshJob_ || quickRunning_) && t.elapsed() < timeoutMs) {
     QCoreApplication::processEvents(QEventLoop::AllEvents, 30);
     QThread::msleep(5);
   }
-  return !supportJob_ && !meshJob_;
+  return !supportJob_ && !meshJob_ && !quickRunning_;
 }
 
 // --- repair, hollowing, drain holes
@@ -3524,7 +3608,13 @@ void MainWindow::refreshRepairPanel() {
   repairInfo_->setText(html);
 }
 
-void MainWindow::runMeshJob(MeshAction action, const rs::RepairOptions& options) {
+void MainWindow::jobEnded(bool ok) {
+  auto done = std::move(jobDone_);
+  jobDone_ = nullptr;
+  if (done) done(ok);
+}
+
+void MainWindow::runMeshJob(MeshAction action, const rs::RepairOptions& options, const rs::HollowOptions* hollow) {
   if (meshJob_ || supportJob_ || load_) {
     statusBar()->showMessage(u8("Дождитесь окончания текущей операции"), 4000);
     return;
@@ -3538,8 +3628,12 @@ void MainWindow::runMeshJob(MeshAction action, const rs::RepairOptions& options)
   job->action = action;
   job->repairOptions = options;
   if (action == MeshAction::Hollow) {
-    job->hollowOptions.wall = hollowWall_->value();
-    job->hollowOptions.voxel = hollowWall_->value() / hollowDetail_->currentData().toDouble();
+    if (hollow) {
+      job->hollowOptions = *hollow;
+    } else {
+      job->hollowOptions.wall = hollowWall_->value();
+      job->hollowOptions.voxel = hollowWall_->value() / hollowDetail_->currentData().toDouble();
+    }
   }
   for (int i : rows) {
     const ModelItem& m = scene_.at(i);
@@ -3611,6 +3705,7 @@ void MainWindow::meshTick() {
   hideProgress();
   if (job->ctl.cancel) {
     statusBar()->showMessage(u8("Отменено"), 4000);
+    jobEnded(false);
     return;
   }
 
@@ -3626,6 +3721,7 @@ void MainWindow::meshTick() {
                                   : u8("Ошибок нет: моделей проверено %1").arg(job->tasks.size());
     showToast({line}, problems == 0);
     statusBar()->showMessage(line, 6000);
+    jobEnded(true);
     return;
   }
 
@@ -3691,6 +3787,7 @@ void MainWindow::meshTick() {
   }
   showToast(lines, ok);
   statusBar()->showMessage(lines.join(" · "), 8000);
+  jobEnded(ok);
 }
 
 void MainWindow::removeHollow() {

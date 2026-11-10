@@ -7,6 +7,7 @@
 #include <cstdio>
 
 #include "DecimalKeys.h"
+#include "QuickActions.h"
 #include "test_main.h"
 
 namespace {
@@ -40,6 +41,23 @@ TEST(dot_and_comma_both_type_the_decimal_separator) {
   CHECK(std::abs(typed(ru, "0,05") - 0.05) < 1e-9);
   CHECK(std::abs(typed(en, "0,05") - 0.05) < 1e-9);  // a comma in an English field
   CHECK(std::abs(typed(en, "12.5") - 12.5) < 1e-9);
+}
+
+// Quick action profiles: steps an older file does not know are put where they belong, and all the new settings are kept.
+TEST(quick_profiles_gain_the_new_steps_in_their_places) {
+  QuickProfile old;
+  old.order = {"scale", "orient", "fill", "layout", "export", "save"};  // the six steps of an older version
+  old.normalizeOrder();
+  CHECK(old.order == QuickProfile::allSteps());
+  CHECK(old.order.indexOf("hollow") == old.order.indexOf("layout") + 1);
+  CHECK(old.order.indexOf("project") == old.order.indexOf("export") + 1);
+
+  QuickProfile odd;
+  odd.order = {"save", "bogus", "scale", "save"};  // unknown and repeated ids go, the rest is complete
+  odd.normalizeOrder();
+  CHECK(odd.order.size() == QuickProfile::allSteps().size());
+  for (const QString& id : QuickProfile::allSteps()) CHECK(odd.order.count(id) == 1);
+  CHECK(odd.order.indexOf("save") < odd.order.indexOf("scale"));  // the order the user gave is kept
 }
 
 int main(int argc, char** argv) {
