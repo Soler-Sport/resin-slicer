@@ -801,7 +801,7 @@ void Scene::addSupport(int i, const rs::Support& s) {
   for (rs::Vec3* p : {&local.tip, &local.tipJoin, &local.knee, &local.base}) *p = *p + back;
   set->supports.push_back(local);
   countSupport(set->report, local, +1);
-  set->mesh = std::make_shared<rs::Mesh>(rs::supportMesh(set->supports));
+  set->mesh = supportSetMesh(*set);
   m.supports = std::move(set);
   notify(true, false);
 }
@@ -814,10 +814,10 @@ void Scene::removeSupport(int i, int k) {
   auto set = std::make_shared<SupportSet>(*m.supports);
   countSupport(set->report, set->supports[static_cast<size_t>(k)], -1);
   set->supports.erase(set->supports.begin() + k);
-  if (set->supports.empty()) {
+  if (set->supports.empty() && !set->raft) {
     m.supports.reset();
   } else {
-    set->mesh = std::make_shared<rs::Mesh>(rs::supportMesh(set->supports));
+    set->mesh = supportSetMesh(*set);
     m.supports = std::move(set);
   }
   notify(true, false);
@@ -835,12 +835,90 @@ std::vector<rs::Support> Scene::supportsWorld(int i) const {
   return out;
 }
 
+std::shared_ptr<rs::Mesh> supportSetMesh(const SupportSet& s) {
+  auto m = std::make_shared<rs::Mesh>(rs::supportMesh(s.supports));
+  if (s.raft) m->append(rs::makeRaft(s.supports, s.footprint, {s.raftThickness, s.raftMargin}));
+  return m;
+}
+
+int Scene::addBraces(const std::vector<int>& rows, const rs::BraceOptions& o) {
+  int made = 0;
+  beginBatch();
+  for (int i : rows) {
+    if (i < 0 || i >= count() || !items_[static_cast<size_t>(i)].supports) continue;
+    std::vector<rs::Support> keep;
+    for (const rs::Support& s : supportsWorld(i))
+      if (!s.brace) keep.push_back(s);
+    const std::vector<rs::Support> bars = rs::makeBraces(items_[static_cast<size_t>(i)].world, keep, o);
+    made += static_cast<int>(bars.size());
+    keep.insert(keep.end(), bars.begin(), bars.end());
+    setSupportList(i, keep);
+  }
+  endBatch();
+  return made;
+}
+
+int Scene::removeBraces(const std::vector<int>& rows) {
+  int removed = 0;
+  beginBatch();
+  for (int i : rows) {
+    if (i < 0 || i >= count() || !items_[static_cast<size_t>(i)].supports) continue;
+    std::vector<rs::Support> keep;
+    const std::vector<rs::Support> all = supportsWorld(i);
+    for (const rs::Support& s : all)
+      if (!s.brace) keep.push_back(s);
+    if (keep.size() == all.size()) continue;
+    removed += static_cast<int>(all.size() - keep.size());
+    setSupportList(i, keep);
+  }
+  endBatch();
+  return removed;
+}
+
+bool Scene::setRaft(int i, bool on, double thickness, double margin, QString* why) {
+  if (i < 0 || i >= count()) return false;
+  ModelItem& m = items_[static_cast<size_t>(i)];
+  if (!on) {
+    if (!m.supports || !m.supports->raft) return true;
+  } else {
+    if (!m.supports) {
+      if (why) *why = lang::tr("У модели нет поддержек: подложке не на что встать");
+      return false;
+    }
+    if (m.lift < thickness - 1e-9) {
+      if (why) *why = lang::tr("Модель стоит ниже, чем толщина подложки: поднимите её хотя бы на %1 мм").arg(thickness);
+      return false;
+    }
+  }
+  auto set = std::make_shared<SupportSet>(*m.supports);
+  set->raft = on;
+  set->footprint.clear();
+  if (on) {
+    set->raftThickness = thickness;
+    set->raftMargin = margin;
+    std::vector<rs::Vec2> pts;
+    pts.reserve(m.world.v.size());
+    for (const rs::Vec3& v : m.world.v) pts.push_back({v.x, v.y});
+    const rs::Vec3 shift = supportShift(m);  // from the coordinates of now to those of the set
+    for (const rs::Vec2& p : rs::convexHull(std::move(pts))) set->footprint.push_back({p.x - shift.x, p.y - shift.y});
+    if (rs::makeRaft(set->supports, set->footprint, {thickness, margin}).empty()) {
+      if (why) *why = lang::tr("Под подложку нечего ставить: у поддержек нет оснований на столе");
+      return false;
+    }
+  }
+  pushUndo();
+  set->mesh = supportSetMesh(*set);
+  m.supports = std::move(set);
+  notify(true, false);
+  return true;
+}
+
 void Scene::setSupportList(int i, const std::vector<rs::Support>& world) {
   if (i < 0 || i >= count()) return;
   ModelItem& m = items_[static_cast<size_t>(i)];
   if (!m.supports && world.empty()) return;
   pushUndo();
-  if (world.empty()) {
+  if (world.empty() && !m.supports->raft) {
     m.supports.reset();
     notify(true, false);
     return;
@@ -861,7 +939,7 @@ void Scene::setSupportList(int i, const std::vector<rs::Support>& world) {
     countSupport(set->report, s, +1);
     set->supports.push_back(s);
   }
-  set->mesh = std::make_shared<rs::Mesh>(rs::supportMesh(set->supports));
+  set->mesh = supportSetMesh(*set);
   m.supports = std::move(set);
   notify(true, false);
 }

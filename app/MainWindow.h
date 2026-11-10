@@ -184,6 +184,8 @@ class MainWindow : public QMainWindow {
   void moveSupport(int i, int k, const QVector3D& point, const QVector3D& normal);
   void resizePickedSupports();
   void deletePickedSupports();
+  void bracesCommand(bool on);  // braces between the columns of the supports (or none)
+  void raftCommand(bool on);    // a raft under the supports (or none)
   // A support from `point` / `normal` on model i (world), of the given size and kind, by the three passes of the
   // automatic supports; false (with a message) when none fits.
   bool makeSupport(int i, const rs::Vec3& point, const rs::Vec3& normal, const rs::SupportSize& size,
@@ -251,6 +253,8 @@ class MainWindow : public QMainWindow {
   QDoubleSpinBox* supLiftH_ = nullptr;
   QPushButton* supRun_ = nullptr;
   QPushButton *supResize_ = nullptr, *supDelete_ = nullptr;  // act on the picked supports
+  QDoubleSpinBox *supBraceStep_ = nullptr, *supRaftT_ = nullptr, *supRaftM_ = nullptr;
+  QCheckBox* supBraceCross_ = nullptr;
   QLabel* supPicked_ = nullptr;
   QLabel* supInfo_ = nullptr;
 

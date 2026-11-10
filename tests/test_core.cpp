@@ -1299,6 +1299,84 @@ TEST(supports_cone_tip_down_island_and_overhangs) {
   CHECK(lowest < 5.1);
 }
 
+// A pillar the way the automatic supports make one: tip over the model, a straight column down to the plate.
+static Support testPillar(double x, double y, double top) {
+  Support s;
+  s.kind = SupportKind::Manual;
+  s.tip = {x, y, top + 1};
+  s.tipJoin = s.knee = {x, y, top};
+  s.base = {x, y, 0};
+  return s;
+}
+
+TEST(braces_join_neighbouring_columns) {
+  const Mesh none;
+  const std::vector<Support> two = {testPillar(0, 0, 20), testPillar(6, 0, 20)};
+  BraceOptions o;
+  o.cross = false;
+  // levels from 2.5 up to 19.5 mm, 6 mm apart: 2.5, 8.5, 14.5, and the top one at 19.5
+  std::vector<Support> b = makeBraces(none, two, o);
+  CHECK(b.size() == 4);
+  for (const Support& s : b) {
+    CHECK(s.brace && s.kind == SupportKind::Reinforcement && s.size.columnD == 0.8);
+    CHECK(std::fabs(s.tip.x) < 1e-9 && std::fabs(s.base.x - 6) < 1e-9 && s.tip.z == s.base.z);
+    CHECK(s.tip.z > 2 && s.tip.z < 20);
+  }
+  // crossed: a bar at the lowest and the highest level, and the two diagonals of every gap
+  o.cross = true;
+  b = makeBraces(none, two, o);
+  CHECK(b.size() == 2 + 2 * 3);
+  int diagonals = 0;
+  for (const Support& s : b) diagonals += s.tip.z != s.base.z;
+  CHECK(diagonals == 6);
+  // far apart, or too short to hold a bar: none
+  CHECK(makeBraces(none, {testPillar(0, 0, 20), testPillar(30, 0, 20)}, o).empty());
+  CHECK(makeBraces(none, {testPillar(0, 0, 3), testPillar(6, 0, 3)}, o).empty());
+  // a third column between them is in the way of the long bar, which is left out; the short ones stay
+  const std::vector<Support> three = {testPillar(0, 0, 20), testPillar(5, 0.1, 20), testPillar(10, 0, 20)};
+  o.neighbours = 2;
+  b = makeBraces(none, three, o);
+  bool longBar = false;
+  for (const Support& s : b) longBar |= std::fabs(s.tip.x - s.base.x) > 9;
+  CHECK(!b.empty() && !longBar);
+  // a wall between the columns stops the bars
+  Mesh wall = Mesh::makeBox(1, 20, 30);
+  wall.translate({3, 0, 0});
+  CHECK(makeBraces(wall, two, o).empty());
+  // supports standing on the model get none
+  Support onModel = testPillar(3, 3, 20);
+  onModel.onModel = true;
+  CHECK(makeBraces(none, {testPillar(0, 0, 20), onModel}, o).empty());
+  // the bars are part of the supports' mesh
+  std::vector<Support> all = two;
+  const std::vector<Support> bars = makeBraces(none, two, o);
+  all.insert(all.end(), bars.begin(), bars.end());
+  CHECK(supportMesh(all).volume() > supportMesh(two).volume());
+}
+
+TEST(raft_covers_the_bases_and_the_footprint) {
+  const std::vector<Support> two = {testPillar(0, 0, 20), testPillar(10, 0, 20)};
+  RaftOptions o;
+  o.thickness = 1.5;
+  o.margin = 3;
+  Mesh r = makeRaft(two, {}, o);
+  CHECK(!r.empty());
+  const Box b = r.bounds();
+  const double reach = 5.5 / 2 + 3;  // base disc radius and margin
+  CHECK(std::fabs(b.mn.z) < 1e-9 && std::fabs(b.mx.z - 1.5) < 1e-9);
+  CHECK(std::fabs(b.mn.x + reach) < 0.1 && std::fabs(b.mx.x - 10 - reach) < 0.1);
+  CHECK(std::fabs(b.mn.y + reach) < 0.1 && std::fabs(b.mx.y - reach) < 0.1);
+  CHECK(r.volume() > 0.8 * b.size().x * b.size().y * 1.5 && r.volume() < b.size().x * b.size().y * 1.5);
+  // the footprint of the model widens it
+  const Mesh w = makeRaft(two, {{-8, -6}, {18, -6}, {18, 6}, {-8, 6}}, o);
+  CHECK(w.bounds().mn.x < b.mn.x - 4 && w.bounds().mx.y > b.mx.y + 2);
+  // nothing stands on the plate: no raft; supports on the model do not count
+  Support onModel = testPillar(0, 0, 20);
+  onModel.onModel = true;
+  CHECK(makeRaft({onModel}, {{0, 0}, {5, 0}, {0, 5}}, o).empty() && makeRaft({}, {}, o).empty());
+  CHECK(makeRaft(two, {}, RaftOptions{0, 3}).empty());
+}
+
 TEST(supports_steep_walls_need_none) {
   // an upright cylinder on the plate: no island above the plate, no face looking down
   std::vector<Support> s;

@@ -1433,6 +1433,11 @@ void MainWindow::buildCommands() {
   addCmd(mSupport, gSupport, "support.mode", u8("Режим «Поддержки»"), "", [this] { modes_->setCurrentIndex(kModeSupports); });
   addCmd(mSupport, gSupport, "support.auto", u8("Авто-поддержки для выбранных (или всех) моделей"), "",
          [this] { runAutoSupports(); });
+  addCmd(mSupport, gSupport, "support.braces", u8("Поставить распорки между поддержками"), "",
+         [this] { bracesCommand(true); });
+  addCmd(mSupport, gSupport, "support.bracesOff", u8("Убрать распорки"), "", [this] { bracesCommand(false); });
+  addCmd(mSupport, gSupport, "support.raft", u8("Сделать подложку под поддержками"), "", [this] { raftCommand(true); });
+  addCmd(mSupport, gSupport, "support.raftOff", u8("Убрать подложку"), "", [this] { raftCommand(false); });
   addCmd(mSupport, gSupport, "support.clear", u8("Удалить поддержки выбранных (или всех) моделей"), "", [this] {
     const int n = scene_.clearSupports(supportTargets());
     statusBar()->showMessage(n ? u8("Поддержки удалены у моделей: %1").arg(n) : u8("Поддержек нет"), 4000);
@@ -2715,6 +2720,54 @@ QWidget* MainWindow::buildSupportPage(QWidget* header) {
   supPicked_->setObjectName("muted");
   f->addWidget(supPicked_);
 
+  // braces between the columns, a raft under them
+  f->addSpacing(2);
+  {
+    const QSettings st = appSettings();
+    auto* br = new QHBoxLayout;
+    br->addWidget(new QLabel(u8("Шаг распорок")));
+    supBraceStep_ = dspin(2, 30, 1, 1, u8(" мм"));
+    supBraceStep_->setValue(st.value("supports/braceStep", 6.0).toDouble());
+    supBraceStep_->setToolTip(u8("Расстояние по высоте между уровнями распорок"));
+    supBraceCross_ = new QCheckBox(u8("Крест"));
+    supBraceCross_->setChecked(st.value("supports/braceCross", true).toBool());
+    supBraceCross_->setToolTip(u8("Диагонали между уровнями вместо перекладины на каждом"));
+    br->addWidget(supBraceStep_, 1);
+    br->addWidget(supBraceCross_);
+    f->addLayout(br);
+    auto* br2 = new QHBoxLayout;
+    auto* braceOn = new QPushButton(u8("Поставить распорки"));
+    auto* braceOff = new QPushButton(u8("Убрать"));
+    tips_.push_back({braceOn, "support.braces"});
+    tips_.push_back({braceOff, "support.bracesOff"});
+    br2->addWidget(braceOn, 2);
+    br2->addWidget(braceOff, 1);
+    f->addLayout(br2);
+    connect(braceOn, &QPushButton::clicked, this, [this] { bracesCommand(true); });
+    connect(braceOff, &QPushButton::clicked, this, [this] { bracesCommand(false); });
+    auto* rf = new QHBoxLayout;
+    rf->addWidget(new QLabel(u8("Подложка")));
+    supRaftT_ = dspin(0.3, 5, 0.1, 1, u8(" мм"));
+    supRaftT_->setValue(st.value("supports/raftThickness", 1.0).toDouble());
+    supRaftT_->setToolTip(u8("Толщина подложки. Модель должна стоять выше неё (пункт «Поднять на»)"));
+    supRaftM_ = dspin(0, 20, 0.5, 1, u8(" мм"));
+    supRaftM_->setValue(st.value("supports/raftMargin", 3.0).toDouble());
+    supRaftM_->setToolTip(u8("Сколько подложка выступает за основания поддержек и за контур модели"));
+    rf->addWidget(supRaftT_, 1);
+    rf->addWidget(supRaftM_, 1);
+    f->addLayout(rf);
+    auto* rf2 = new QHBoxLayout;
+    auto* raftOn = new QPushButton(u8("Сделать подложку"));
+    auto* raftOff = new QPushButton(u8("Убрать"));
+    tips_.push_back({raftOn, "support.raft"});
+    tips_.push_back({raftOff, "support.raftOff"});
+    rf2->addWidget(raftOn, 2);
+    rf2->addWidget(raftOff, 1);
+    f->addLayout(rf2);
+    connect(raftOn, &QPushButton::clicked, this, [this] { raftCommand(true); });
+    connect(raftOff, &QPushButton::clicked, this, [this] { raftCommand(false); });
+  }
+
   supRun_ = new QPushButton(u8("Авто-поддержки"));
   supRun_->setObjectName("primary");
   supRun_->setMinimumHeight(34);
@@ -2751,6 +2804,7 @@ QWidget* MainWindow::buildSupportPage(QWidget* header) {
     supResize_->setEnabled(n > 0);
     supDelete_->setEnabled(n > 0);
     supPicked_->setText(n > 0 ? u8("Выделено поддержек: %1").arg(n) : QString());
+    supPicked_->setVisible(n > 0);  // no empty line while nothing is picked
   };
   connect(view_, &Viewport::supportSelectionChanged, this, pickedChanged);
   pickedChanged();
@@ -3000,6 +3054,47 @@ void MainWindow::resizePickedSupports() {
   QString msg = u8("Размер «%1»: поддержек %2").arg(QString::fromStdString(size->name)).arg(done);
   if (failed) msg += u8(", не перестроено %1 (остались прежними)").arg(failed);
   statusBar()->showMessage(msg, 5000);
+}
+
+void MainWindow::bracesCommand(bool on) {
+  const std::vector<int> rows = supportTargets();
+  if (!on) {
+    const int n = scene_.removeBraces(rows);
+    statusBar()->showMessage(n ? u8("Распорок убрано: %1").arg(n) : u8("Распорок нет"), 4000);
+    return;
+  }
+  rs::BraceOptions o;
+  o.stepZ = supBraceStep_->value();
+  o.cross = supBraceCross_->isChecked();
+  QSettings s = appSettings();
+  s.setValue("supports/braceStep", o.stepZ);
+  s.setValue("supports/braceCross", o.cross);
+  const int n = scene_.addBraces(rows, o);
+  const QString line = n ? u8("Распорок: %1").arg(n)
+                         : u8("Распорки некуда поставить: нужны две колонны на столе рядом, но не вплотную, и не за моделью");
+  showToast({line}, n > 0);
+  statusBar()->showMessage(line, 5000);
+}
+
+void MainWindow::raftCommand(bool on) {
+  const std::vector<int> rows = supportTargets();
+  const double t = supRaftT_->value(), margin = supRaftM_->value();
+  if (on) {
+    QSettings s = appSettings();
+    s.setValue("supports/raftThickness", t);
+    s.setValue("supports/raftMargin", margin);
+  }
+  int done = 0;
+  QString why;
+  for (int i : rows) {
+    QString one;
+    if (scene_.setRaft(i, on, t, margin, &one)) ++done;
+    else if (why.isEmpty()) why = one;
+  }
+  QString line = on ? u8("Подложка: моделей %1").arg(done) : u8("Подложка убрана: моделей %1").arg(done);
+  if (!why.isEmpty()) line += " · " + why;
+  showToast({line}, done > 0);
+  statusBar()->showMessage(line, 7000);
 }
 
 void MainWindow::deletePickedSupports() {

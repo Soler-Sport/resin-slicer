@@ -10,6 +10,7 @@
 #include <vector>
 
 #include "rs/mesh.h"
+#include "rs/primitives.h"
 
 namespace rs {
 
@@ -113,6 +114,32 @@ std::vector<Support> buildSupports(const Mesh& model, const std::vector<SupportP
 
 // One support from one point (a support added by hand), by the same three passes; false when none fits.
 bool buildSupport(const Mesh& model, const SupportPoint& point, const AutoSupportPreset& preset, Support& out);
+
+// Braces between the columns of neighbouring supports on the plate (the plain pillars and the vertical part of the
+// leaning ones): bars at heights `stepZ` apart, horizontal or crossed. Pairs of near columns are joined (each support
+// with its `neighbours` nearest within `maxDistance` mm), a bar that would run through the model or through another
+// column is left out. Returns supports of kind Reinforcement with `brace` set, tip and base being the ends.
+struct BraceOptions {
+  double stepZ = 6;         // height between levels of bars, mm
+  double maxDistance = 14;  // longest bar (distance of the two columns), mm
+  int neighbours = 3;       // how many nearest columns each one is joined to
+  bool cross = true;        // diagonals between levels (an X) instead of a bar at every level
+  double diameter = 0.8;    // thickness of the bars, mm
+};
+std::vector<Support> makeBraces(const Mesh& model, const std::vector<Support>& supports, const BraceOptions& o = {});
+
+// A raft: a slab on the plate, `thickness` mm high, under all the supports that stand on the plate (their base discs
+// and `margin` mm around them) and under `footprint`, the outline of the model seen from above (convex hull points,
+// may be empty). Convex, resting on z = 0. The base discs of the supports lie inside it, so it fuses with them; the
+// model must stand higher than `thickness`. Empty when there is nothing to stand on it.
+struct RaftOptions {
+  double thickness = 1.0;
+  double margin = 3.0;
+};
+Mesh makeRaft(const std::vector<Support>& supports, const std::vector<Vec2>& footprint, const RaftOptions& o = {});
+
+// The convex hull of points, counter-clockwise, without repeated points.
+std::vector<Vec2> convexHull(std::vector<Vec2> points);
 
 // Closed, outward-facing solids of the supports (overlapping parts union under the non-zero fill rule).
 Mesh supportMesh(const std::vector<Support>& supports);

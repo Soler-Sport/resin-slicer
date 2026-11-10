@@ -26,7 +26,15 @@ struct SupportSet {
   double lift = 0;
   double x = 0, y = 0;             // the model position of that moment
   rs::SupportReport report;
+  // A raft under the supports (part of the set: it follows them, and is rebuilt when they change). The footprint is
+  // the outline of the model seen from above, in the coordinates of the set.
+  bool raft = false;
+  double raftThickness = 1, raftMargin = 3;
+  std::vector<rs::Vec2> footprint;
 };
+
+// The mesh of a set: its supports and, when there is one, its raft.
+std::shared_ptr<rs::Mesh> supportSetMesh(const SupportSet& set);
 
 struct ModelItem {
   QString name;
@@ -126,6 +134,13 @@ class Scene : public QObject {
   // an empty list removes them). Used to move, resize and delete supports picked by hand.
   std::vector<rs::Support> supportsWorld(int i) const;
   void setSupportList(int i, const std::vector<rs::Support>& world);
+  // Braces between the columns of the supports of the given models, replacing the ones there were (one undo step);
+  // returns how many bars were made. removeBraces returns how many it took away.
+  int addBraces(const std::vector<int>& rows, const rs::BraceOptions& o);
+  int removeBraces(const std::vector<int>& rows);
+  // A raft under the supports of model i, or none (one undo step). False, and `why` says why, when it cannot be had:
+  // no supports on the plate, or the model stands lower than the raft is thick.
+  bool setRaft(int i, bool on, double thickness, double margin, QString* why = nullptr);
 
   // --- the solid itself: repair and hollowing replace the mesh of a model (and of nobody else: copies keep theirs
   // unless they are changed too). Not undo steps by themselves (call pushUndo first).

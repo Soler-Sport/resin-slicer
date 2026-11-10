@@ -81,6 +81,12 @@ void readCounts(const QJsonValue& j, std::array<int, N>& a) {
   for (size_t i = 0; i < N && i < static_cast<size_t>(r.size()); ++i) a[i] = r[static_cast<qsizetype>(i)].toInt();
 }
 
+QJsonArray footprintJson(const std::vector<rs::Vec2>& pts) {
+  QJsonArray a;
+  for (const rs::Vec2& p : pts) a.append(QJsonArray{p.x, p.y});
+  return a;
+}
+
 QJsonObject supportsJson(const SupportSet& set) {
   QJsonArray list;
   for (const rs::Support& s : set.supports)
@@ -104,7 +110,11 @@ QJsonObject supportsJson(const SupportSet& set) {
           {"cancelled", counts(set.report.cancelled)},
           {"pillars", set.report.pillars},
           {"tilted", set.report.tilted},
-          {"onModel", set.report.onModel}};
+          {"onModel", set.report.onModel},
+          {"raft", set.raft},
+          {"raftThickness", set.raftThickness},
+          {"raftMargin", set.raftMargin},
+          {"footprint", footprintJson(set.footprint)}};
 }
 
 std::shared_ptr<const SupportSet> supportsFrom(const QJsonObject& j) {
@@ -135,7 +145,15 @@ std::shared_ptr<const SupportSet> supportsFrom(const QJsonObject& j) {
   set->report.pillars = j["pillars"].toInt();
   set->report.tilted = j["tilted"].toInt();
   set->report.onModel = j["onModel"].toInt();
-  set->mesh = std::make_shared<rs::Mesh>(rs::supportMesh(set->supports));
+  set->raft = j["raft"].toBool();
+  set->raftThickness = j["raftThickness"].toDouble(1);
+  set->raftMargin = j["raftMargin"].toDouble(3);
+  for (const QJsonValue& v : j["footprint"].toArray()) {
+    const QJsonArray p = v.toArray();
+    if (p.size() == 2 && std::isfinite(p[0].toDouble()) && std::isfinite(p[1].toDouble()))
+      set->footprint.push_back({p[0].toDouble(), p[1].toDouble()});
+  }
+  set->mesh = supportSetMesh(*set);
   return set;
 }
 

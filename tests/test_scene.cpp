@@ -6,6 +6,7 @@
 #include <cstdio>
 
 #include "Scene.h"
+#include "rs/supports.h"
 #include "test_main.h"
 
 namespace {
@@ -494,6 +495,82 @@ TEST(support_list_is_replaced_in_world_coordinates) {
   CHECK(s.undo() && s.supportsWorld(i).size() == 3);
   s.setSupportList(i, {});
   CHECK(!s.at(i).supports);
+}
+
+// Braces and a raft belong to the supports of a model: they go with it, come back with undo, are kept in a project.
+TEST(braces_and_raft_follow_the_supports) {
+  Scene s;
+  const int i = addBox(s, 10);
+  s.at(i).lift = 20;
+  s.touch(i);
+  const rs::SupportCatalog cat = rs::defaultSupportCatalog();
+  for (double x : {-3.0, 3.0}) {
+    rs::SupportPoint pt;
+    pt.p = {x, 0, 20};
+    pt.n = {0, 0, -1};
+    pt.kind = rs::SupportKind::Manual;
+    pt.size = *cat.size("spl1");
+    rs::Support sup;
+    CHECK(rs::buildSupport(s.at(i).world, pt, *cat.preset("asp0"), sup));
+    s.addSupport(i, sup);
+  }
+  auto bars = [&] {
+    int n = 0;
+    for (const rs::Support& x : s.supportsWorld(i)) n += x.brace;
+    return n;
+  };
+  CHECK(bars() == 0);
+  const int made = s.addBraces({i}, rs::BraceOptions{});
+  CHECK(made > 0 && bars() == made && s.at(i).supports->supports.size() == 2 + static_cast<size_t>(made));
+  CHECK(s.at(i).supports->report.total() == 2);  // bars are not supports of their own
+  // asking again replaces them rather than doubling them
+  CHECK(s.addBraces({i}, rs::BraceOptions{}) == made && bars() == made);
+  CHECK(s.undo() && bars() == made);
+  CHECK(s.removeBraces({i}) == made && bars() == 0);
+  CHECK(s.undo() && bars() == made);
+
+  // a raft: its mesh is in the supports' mesh, on the plate, wider than the bases by the margin
+  QString why;
+  const double before = s.supportWorld(i).bounds().mx.x;
+  CHECK(!s.setRaft(i, true, 25, 3, &why) && !why.isEmpty());  // the model stands at 20: a 25 mm raft is not possible
+  CHECK(!s.at(i).supports->raft);
+  CHECK(s.setRaft(i, true, 1.0, 3.0, &why));
+  const rs::Box raft = s.supportWorld(i).bounds();
+  CHECK(s.at(i).supports->raft && std::fabs(raft.mn.z) < 1e-9);
+  CHECK(raft.mx.x > before + 2 && raft.mx.x < 3 + 2.75 + 3 + 0.5 + 1e-9);
+  CHECK(s.undo() && !s.at(i).supports->raft && std::fabs(s.supportWorld(i).bounds().mx.x - before) < 1e-9);
+  CHECK(s.redo() && s.at(i).supports->raft);
+
+  // it moves with the model, and survives what is done to the supports
+  s.select(i);
+  s.translateSelected({4, 0, 0});
+  CHECK(std::fabs(s.supportWorld(i).bounds().mx.x - (raft.mx.x + 4)) < 1e-9);
+  s.removeBraces({i});
+  CHECK(std::fabs(s.supportWorld(i).bounds().mx.x - (raft.mx.x + 4)) < 1e-9);
+  std::vector<rs::Support> all = s.supportsWorld(i);
+  all.pop_back();
+  s.setSupportList(i, all);  // one support less: the raft is drawn again from what is left
+  // the base of the one at x = 3 reached 8.75 + 4; now the outline of the model (up to 4 + 5) and the margin set it
+  CHECK(s.at(i).supports->raft && s.supportWorld(i).bounds().mx.x < raft.mx.x + 4 - 0.5);
+  CHECK(std::fabs(s.supportWorld(i).bounds().mx.x - (4 + 5 + 3)) < 0.1);
+
+  // a project keeps it
+  const QString path = QDir(QDir::tempPath()).filePath("rs_scene_test_raft.rsproj");
+  QString err;
+  CHECK(s.saveProject(path, {}, &err));
+  Scene r;
+  CHECK(r.loadProject(path, nullptr, &err));
+  CHECK(r.at(0).supports && r.at(0).supports->raft && r.at(0).supports->raftThickness == 1.0 &&
+        r.at(0).supports->raftMargin == 3.0 && !r.at(0).supports->footprint.empty());
+  CHECK(std::fabs(r.supportWorld(0).volume() - s.supportWorld(i).volume()) < 1e-6);
+  QFile::remove(path);
+
+  // no supports: no raft
+  Scene t;
+  const int j = addBox(t, 10);
+  t.at(j).lift = 20;
+  t.touch(j);
+  CHECK(!t.setRaft(j, true, 1, 3, &why) && t.setRaft(j, false, 1, 3));
 }
 
 TEST(hollowing_is_undone_and_copied_with_the_model) {

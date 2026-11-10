@@ -1,6 +1,7 @@
 #include "rs/supports.h"
 
 #include <algorithm>
+#include <memory>
 #include <cmath>
 #include <cstring>
 #include <deque>
@@ -960,6 +961,158 @@ std::vector<Support> buildSupports(const Mesh& model, const std::vector<SupportP
 bool buildSupport(const Mesh& model, const SupportPoint& point, const AutoSupportPreset& preset, Support& out) {
   const TriGrid grid(model, 2.0);
   return placeSupport(grid, point, preset, out) != Placed::None;
+}
+
+namespace {
+
+// Distance of p from the segment a-b, seen from above.
+double flatDistance(const Vec3& p, const Vec3& a, const Vec3& b) {
+  const double abx = b.x - a.x, aby = b.y - a.y, len2 = abx * abx + aby * aby;
+  const double t = len2 > 1e-12 ? std::clamp(((p.x - a.x) * abx + (p.y - a.y) * aby) / len2, 0.0, 1.0) : 0.0;
+  return std::hypot(p.x - (a.x + abx * t), p.y - (a.y + aby * t));
+}
+
+// The convex hull of points, counter-clockwise (Andrew's monotone chain).
+std::vector<Vec2> hull(std::vector<Vec2> p) {
+  std::sort(p.begin(), p.end(), [](const Vec2& a, const Vec2& b) { return a.x != b.x ? a.x < b.x : a.y < b.y; });
+  p.erase(std::unique(p.begin(), p.end(), [](const Vec2& a, const Vec2& b) { return a.x == b.x && a.y == b.y; }), p.end());
+  if (p.size() < 3) return p;
+  auto turn = [](const Vec2& o, const Vec2& a, const Vec2& b) { return (a.x - o.x) * (b.y - o.y) - (a.y - o.y) * (b.x - o.x); };
+  std::vector<Vec2> h(2 * p.size());
+  size_t k = 0;
+  for (size_t i = 0; i < p.size(); ++i) {
+    while (k >= 2 && turn(h[k - 2], h[k - 1], p[i]) <= 0) --k;
+    h[k++] = p[i];
+  }
+  for (size_t i = p.size() - 1, lower = k + 1; i-- > 0;) {
+    while (k >= lower && turn(h[k - 2], h[k - 1], p[i]) <= 0) --k;
+    h[k++] = p[i];
+  }
+  h.resize(k - 1);
+  return h;
+}
+
+}  // namespace
+
+std::vector<Vec2> convexHull(std::vector<Vec2> points) { return hull(std::move(points)); }
+
+std::vector<Support> makeBraces(const Mesh& model, const std::vector<Support>& supports, const BraceOptions& o) {
+  struct Column {
+    size_t at;
+    double x, y, lo, hi, radius;
+  };
+  std::vector<Column> cols;
+  for (size_t i = 0; i < supports.size(); ++i) {
+    const Support& s = supports[i];
+    if (s.brace || s.onModel) continue;
+    // the vertical part: from over the base cone up to the knee (the tip cone and a leaning stretch are left alone)
+    const double lo = s.size.baseH + 1.5 + o.diameter / 2, hi = s.knee.z - 0.5;
+    if (hi - lo >= 0.5) cols.push_back({i, s.knee.x, s.knee.y, lo, hi, s.size.columnD / 2});
+  }
+  std::vector<Support> out;
+  if (cols.size() < 2 || !(o.stepZ > 0.1) || o.neighbours < 1) return out;
+  std::unique_ptr<TriGrid> gridPtr;
+  if (!model.empty()) gridPtr = std::make_unique<TriGrid>(model, 2.0);
+  auto barClear = [&](const Vec3& a, const Vec3& b) {
+    if (!gridPtr) return true;
+    const TriGrid& grid = *gridPtr;
+    Vec3 u, v;
+    basis(normalized(b - a), u, v);
+    const double r = o.diameter / 2 + kSafeDist / 2;
+    for (int k = -1; k < 6; ++k) {
+      const double ang = k * 60 * kDeg;
+      const Vec3 off = k < 0 ? Vec3{} : (u * std::cos(ang) + v * std::sin(ang)) * r;
+      if (grid.segmentHits(a + off, b + off)) return false;
+    }
+    return true;
+  };
+
+  // pairs: each column with its nearest ones
+  std::vector<std::pair<size_t, size_t>> pairs;
+  for (size_t i = 0; i < cols.size(); ++i) {
+    std::vector<std::pair<double, size_t>> near;
+    for (size_t j = 0; j < cols.size(); ++j) {
+      const double d = std::hypot(cols[i].x - cols[j].x, cols[i].y - cols[j].y);
+      if (j != i && d <= o.maxDistance && d > cols[i].radius + cols[j].radius + o.diameter) near.push_back({d, j});
+    }
+    std::sort(near.begin(), near.end());
+    for (size_t k = 0; k < near.size() && k < static_cast<size_t>(o.neighbours); ++k)
+      pairs.push_back({std::min(i, near[k].second), std::max(i, near[k].second)});
+  }
+  std::sort(pairs.begin(), pairs.end());
+  pairs.erase(std::unique(pairs.begin(), pairs.end()), pairs.end());
+
+  for (const auto& [ia, ib] : pairs) {
+    const Column &A = cols[ia], &B = cols[ib];
+    const double zlo = std::max(A.lo, B.lo), zhi = std::min(A.hi, B.hi);
+    if (zhi - zlo < 0.5) continue;
+    // another column in the way (seen from above) leaves this pair out
+    bool blocked = false;
+    for (size_t k = 0; k < cols.size() && !blocked; ++k) {
+      if (k == ia || k == ib || cols[k].hi < zlo || cols[k].lo > zhi) continue;
+      blocked = flatDistance({cols[k].x, cols[k].y, 0}, {A.x, A.y, 0}, {B.x, B.y, 0}) < cols[k].radius + o.diameter / 2 + 0.3;
+    }
+    if (blocked) continue;
+    std::vector<double> levels;
+    for (double z = zlo; z <= zhi + 1e-9; z += o.stepZ) levels.push_back(z);
+    if (levels.back() < zhi - o.stepZ / 2) levels.push_back(zhi);
+    if (levels.size() == 1 && zhi - zlo >= 0.5) levels.push_back(zhi);
+    SupportSize size = supports[A.at].size;
+    size.columnD = o.diameter;
+    auto bar = [&](double za, double zb) {
+      const Vec3 a{A.x, A.y, za}, b{B.x, B.y, zb};
+      if (!barClear(a, b)) return;
+      Support s;
+      s.kind = SupportKind::Reinforcement;
+      s.size = size;
+      s.brace = true;
+      s.onModel = true;
+      s.tip = s.tipJoin = s.knee = a;
+      s.base = b;
+      out.push_back(s);
+    };
+    if (o.cross && levels.size() > 1) {
+      bar(levels.front(), levels.front());
+      bar(levels.back(), levels.back());
+      for (size_t k = 0; k + 1 < levels.size(); ++k) {
+        bar(levels[k], levels[k + 1]);
+        bar(levels[k + 1], levels[k]);
+      }
+    } else {
+      for (double z : levels) bar(z, z);
+    }
+  }
+  return out;
+}
+
+Mesh makeRaft(const std::vector<Support>& supports, const std::vector<Vec2>& footprint, const RaftOptions& o) {
+  if (!(o.thickness > 0) || !(o.margin >= 0)) return {};
+  constexpr int kRing = 24;
+  std::vector<Vec2> pts;
+  // a disc of radius r around c, as the points of a polygon that holds it
+  auto around = [&](double cx, double cy, double r) {
+    const double rr = r / std::cos(kPi / kRing);
+    for (int k = 0; k < kRing; ++k) {
+      const double a = 2 * kPi * k / kRing;
+      pts.push_back({cx + rr * std::cos(a), cy + rr * std::sin(a)});
+    }
+  };
+  bool any = false;
+  for (const Support& s : supports)
+    if (!s.brace && !s.onModel) {
+      around(s.knee.x, s.knee.y, s.size.baseD / 2 + o.margin);
+      any = true;
+    }
+  if (!any) return {};
+  for (const Vec2& p : footprint) around(p.x, p.y, o.margin);
+  const std::vector<Vec2> h = hull(pts);
+  if (h.size() < 3) return {};
+  Mesh m = extrudeOutlines({h}, o.thickness);
+  if (m.empty()) return m;
+  Box b;  // the slab comes out centred: back to where its outline is
+  for (const Vec2& p : h) b.add(Vec3{p.x, p.y, 0});
+  m.translate({b.center().x, b.center().y, 0});
+  return m;
 }
 
 Mesh supportMesh(const std::vector<Support>& supports) {
