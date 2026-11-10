@@ -91,12 +91,18 @@ struct Loaded {
     rs::Mesh mesh;
     bool placed = false;          // x, y (centre of its box) and lift come from the file
     double x = 0, y = 0, lift = 0;
+    // a model of a Lychee project: its scale and turn, the supports made for it, and what Scene::add takes off the
+    // mesh (the centre of its box in x and y, its lowest z)
+    std::shared_ptr<rs::LycheeObject> lychee;
+    rs::Vec3 origin;
   };
   QString path;
   std::vector<Part> parts;
   std::string err;
   bool ok = false;
-  bool lychee = false;  // models of a Lychee project: their placement, scale and supports could not be read
+  bool lychee = false;      // a Lychee project
+  bool lycheeBare = false;  // ... whose scene did not read: the models came in as they were loaded into Lychee
+  int lycheeSupports = 0;
 };
 
 // A CHITUBOX project: every model where it stood, its supports as a model of their own next to it. The model and its
@@ -126,14 +132,30 @@ Loaded decodeModel(const QString& path) {
     return l;
   }
   if (path.endsWith(".lys", Qt::CaseInsensitive)) {
-    std::vector<rs::LycheePart> parts;
-    l.ok = rs::loadLycheeProject(path.toStdString(), parts, l.err);
+    rs::LycheeProject project;
+    l.ok = rs::loadLycheeProject(path.toStdString(), project, l.err);
     l.lychee = l.ok;
     const QString base = QFileInfo(path).completeBaseName();
-    for (size_t i = 0; i < parts.size(); ++i) {
+    if (project.objects.empty()) {  // the scene did not read: the meshes alone
+      l.lycheeBare = l.ok;
+      for (size_t i = 0; i < project.meshes.size(); ++i) {
+        Loaded::Part part;
+        part.name = project.meshes.size() == 1 ? base : QString("%1 (%2)").arg(base).arg(i + 1);
+        part.mesh = std::move(project.meshes[i]);
+        l.parts.push_back(std::move(part));
+      }
+      return l;
+    }
+    for (rs::LycheeObject& o : project.objects) {
       Loaded::Part part;
-      part.name = parts.size() == 1 ? base : QString("%1 (%2)").arg(base).arg(i + 1);
-      part.mesh = std::move(parts[i].mesh);
+      part.name = o.name.empty() ? base : QString::fromUtf8(o.name.c_str());
+      part.mesh = project.meshes[static_cast<size_t>(o.mesh)];  // two objects may share a mesh
+      const rs::Box b = part.mesh.bounds();
+      part.origin = {b.center().x, b.center().y, b.mn.z};
+      part.placed = true;
+      part.lift = std::max(0.0, o.position.z);
+      l.lycheeSupports += static_cast<int>(o.supports.size());
+      part.lychee = std::make_shared<rs::LycheeObject>(std::move(o));
       l.parts.push_back(std::move(part));
     }
     return l;
@@ -197,7 +219,9 @@ struct MainWindow::LoadState {
   int added = 0, firstNew = 0;
   bool wasEmpty = false, cancelled = false;
   bool keepLayout = false;  // a CHITUBOX project placed its models: no automatic arrangement
-  bool lychee = false;      // a Lychee project came in (as models only)
+  bool lychee = false;      // a Lychee project came in
+  bool lycheeBare = false;  // ... without its scene
+  int lycheeSupports = 0;
   QElapsedTimer timer;
   QTimer tick;
 };
@@ -2356,9 +2380,27 @@ void MainWindow::loadTick() {
     const QFileInfo fi(l.path);
     if (l.ok) {
       st.lychee |= l.lychee;
+      st.lycheeBare |= l.lycheeBare;
+      st.lycheeSupports += l.lycheeSupports;
       for (Loaded::Part& part : l.parts) {
         const int idx = scene_.add(part.name, std::move(part.mesh), fi.fileName());
-        if (part.placed) {
+        if (part.lychee) {
+          // Lychee puts a mesh point p at R * (scale * p) + (x, y, height); the scene keeps the mesh moved by
+          // `origin`, so its position makes up for that
+          const rs::LycheeObject& o = *part.lychee;
+          const rs::Mat3 r = rs::Mat3::rotationXYZ(o.rotationDeg.x, o.rotationDeg.y, o.rotationDeg.z);
+          const rs::Vec3 back = r.apply({part.origin.x * o.scale.x, part.origin.y * o.scale.y, part.origin.z * o.scale.z});
+          ModelItem& it = scene_.at(idx);
+          it.pl.rotationDeg = o.rotationDeg;
+          it.pl.scale = o.scale;
+          it.pl.position.x = o.position.x + back.x;
+          it.pl.position.y = o.position.y + back.y;
+          it.lift = part.lift;
+          scene_.touch(idx);
+          if (!o.supports.empty())
+            scene_.setSupportList(idx, rs::lycheeSupports(o, scene_.at(idx).pl.position - back));
+          st.keepLayout = true;
+        } else if (part.placed) {
           ModelItem& it = scene_.at(idx);
           it.pl.position.x = part.x;
           it.pl.position.y = part.y;
@@ -2405,8 +2447,10 @@ void MainWindow::finishLoading() {
       setProjectName(name);
     }
     QString msg = u8("Загружено моделей: %1 за %2 с").arg(st->added).arg(st->timer.elapsed() / 1000.0, 0, 'f', 1);
-    if (st->lychee)
+    if (st->lycheeBare)
       msg += u8(" · Lychee: модели в исходном виде; масштаб, поворот, место и поддержки из проекта не прочитаны");
+    else if (st->lychee)
+      msg += u8(" · Lychee: место, масштаб и поворот из проекта, поддержек: %1").arg(st->lycheeSupports);
     statusBar()->showMessage(msg, st->lychee ? 15000 : 6000);
   } else if (st->cancelled) {
     statusBar()->showMessage(u8("Загрузка прервана"), 5000);

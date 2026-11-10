@@ -90,7 +90,9 @@ QJsonObject supportsJson(const SupportSet& set) {
                             {"tipJoin", vec(s.tipJoin)},
                             {"knee", vec(s.knee)},
                             {"base", vec(s.base)},
-                            {"onModel", s.onModel}});
+                            {"onModel", s.onModel},
+                            {"footDir", vec(s.footDir)},
+                            {"brace", s.brace}});
   return {{"list", list},
           {"rotationDeg", vec(set.rotationDeg)},
           {"scale", vec(set.scale)},
@@ -118,6 +120,8 @@ std::shared_ptr<const SupportSet> supportsFrom(const QJsonObject& j) {
     readVec(o["knee"], s.knee);
     readVec(o["base"], s.base);
     s.onModel = o["onModel"].toBool();
+    readVec(o["footDir"], s.footDir);  // older projects have none: straight up
+    s.brace = o["brace"].toBool();
     set->supports.push_back(s);
   }
   readVec(j["rotationDeg"], set->rotationDeg);

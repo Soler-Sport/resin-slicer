@@ -693,9 +693,121 @@ TEST(chitubox_projects) {
   CHECK(!parseChituboxProject(std::vector<uint8_t>(good.begin(), good.begin() + 8), parts, err));
 }
 
-// A Lychee project laid out like the sample files: the archive table, a preview, an (unreadable) scene and one mesh.
+namespace {
+
+// MessagePack, as much as the scene of a Lychee project needs.
+struct Pack {
+  std::string b;
+  void str(const std::string& v) {
+    if (v.size() < 32) b += static_cast<char>(0xa0 | v.size());
+    else {
+      b += static_cast<char>(0xd9);
+      b += static_cast<char>(v.size());
+    }
+    b += v;
+  }
+  void num(double v) {
+    b += static_cast<char>(0xcb);
+    uint64_t u;
+    std::memcpy(&u, &v, 8);
+    for (int i = 7; i >= 0; --i) b += static_cast<char>(u >> (8 * i));
+  }
+  void boolean(bool v) { b += static_cast<char>(v ? 0xc3 : 0xc2); }
+  void nil() { b += static_cast<char>(0xc0); }
+  void map(size_t n) { b += static_cast<char>(0x80 | n); }
+  void key(const std::string& k) { str(k); }
+  void vec(const std::string& k, double x, double y, double z) {
+    key(k);
+    map(3);
+    key("x"); num(x);
+    key("y"); num(y);
+    key("z"); num(z);
+  }
+};
+
+// The bytes of a scene as a project holds them: the key added to them, over and over.
+std::string lycheeKeyed(std::string plain) {
+  static const char key[] = "a8ee1146-8d03-4b69-8a67-59009a3f9ee7";
+  for (size_t i = 0; i < plain.size(); ++i)
+    plain[i] = static_cast<char>(static_cast<uint8_t>(plain[i]) + static_cast<uint8_t>(key[i % 36]));
+  return plain;
+}
+
+// One support of the scene: tip and base as given, a tip leaving along (0, 0, -1) of the mesh.
+void packSupport(Pack& p, const std::string& id, const Vec3& tip, const Vec3& base, bool onModel, bool brace,
+                 double joinLength) {
+  p.key(id);
+  p.map(9);
+  p.key("objectIdTip"); p.str("o1");
+  p.vec("tip", tip.x, tip.y, tip.z);
+  p.vec("tipNormal", 0, 0, -1);
+  p.vec("base", base.x, base.y, base.z);
+  p.vec("baseNormal", 0, 0, 1);
+  p.key("isBaseTip"); p.boolean(onModel);
+  p.key("parentTipId");
+  if (brace) p.str("s1");
+  else p.nil();
+  p.key("mini"); p.boolean(false);
+  p.key("settings");
+  p.map(3);
+  p.key("tip");
+  p.map(3);
+  p.key("pointDiameter"); p.num(0.2);
+  p.key("diameter"); p.num(0.5);
+  p.key("length"); p.num(1);
+  p.key("base");
+  p.map(3);
+  p.key("diameter"); p.num(4);
+  p.key("length"); p.num(0.4);
+  p.key("joinLength"); p.num(joinLength);
+  p.key("baseTip");
+  p.map(3);
+  p.key("pointDiameter"); p.num(0.2);
+  p.key("diameter"); p.num(0.5);
+  p.key("length"); p.num(1);
+}
+
+// The scene of a project with one model (a box of 10 x 20 x 30, half size, a quarter turn about Z, at (10, 20) and
+// 5 mm above the plate) and four supports.
+std::string lycheeScene() {
+  Pack p;
+  p.map(2);
+  p.key("objects");
+  p.map(1);
+  p.key("present");
+  p.map(1);
+  p.key("byId");
+  p.map(1);
+  p.key("o1");
+  p.map(6);
+  p.key("name"); p.str("Box");
+  p.key("isOnScene"); p.boolean(true);
+  p.key("properties");
+  p.map(1);
+  p.key("lysHash"); p.str("ab12");
+  p.vec("position", 10, 20, 5);
+  p.vec("rotation", 0, 0, 90);
+  p.vec("scale", 0.5, 0.5, 0.5);
+  p.key("supports");
+  p.map(1);
+  p.key("present");
+  p.map(1);
+  p.key("byId");
+  p.map(4);
+  // mesh coordinates: the box is 10 x 20 x 30 around its centre, its underside at z = -15
+  // bases on the plate: from the model's place, in a frame turned with the model about the vertical
+  packSupport(p, "s1", {2, 4, -15}, {1, 2, 0}, false, false, 0.5);   // straight down to the plate, at (8, 21)
+  packSupport(p, "s2", {-2, 4, -15}, {4, 2, 0}, false, false, 2.5);  // leaning: its base at (8, 24), 5 mm aside
+  packSupport(p, "s3", {0, 0, 15}, {0, 0, 5}, true, false, 0.5);      // its lower end on the model
+  packSupport(p, "s4", {2, 4, -20}, {-2, 4, -20}, true, true, 0.5);   // a bar between s1 and s2
+  return lycheeKeyed(p.b);
+}
+
+}  // namespace
+
+// A Lychee project laid out like the sample files: the archive table, the scene and one mesh.
 TEST(lychee_projects) {
-  const Mesh box = Mesh::makeBox(10, 20, 30);
+  const Mesh box = Mesh::makeBox(10, 20, 30);  // z from 0 to 30; Lychee keeps meshes centred on their boxes
   std::vector<uint8_t> mesh(20);
   putU32(mesh, 0, 2);
   putU32(mesh, 4, 12);
@@ -707,56 +819,114 @@ TEST(lychee_projects) {
       putU32(mesh, mesh.size() - 4, i);
     }
   for (const Vec3& v : box.v)
-    for (double c : {v.x, v.y, v.z}) {
+    for (double c : {v.x, v.y, v.z - 15}) {
       mesh.resize(mesh.size() + 4);
       putF32(mesh, mesh.size() - 4, static_cast<float>(c));
     }
-  const std::string scene = "\x3f\x38\x78\x0b encrypted";
-  const std::string table = "{\"version\":\"3.1.0\",\"mangoFiles\":{\"ab12.bin\":{\"size\":" + std::to_string(mesh.size()) +
-                            ",\"offset\":\"0\"},\"scene.bin\":{\"size\":" + std::to_string(scene.size()) +
-                            ",\"offset\":\"" + std::to_string(mesh.size()) + "\"}}}";
-  const uint32_t header = static_cast<uint32_t>(8 + table.size() + 4);  // padded like the samples
-  std::vector<uint8_t> d(16);
-  putU32(d, 0, 4);
-  putU32(d, 4, header);
-  putU32(d, 8, header - 4);
-  putU32(d, 12, static_cast<uint32_t>(table.size()));
-  d.insert(d.end(), table.begin(), table.end());
-  d.resize(8 + header, 0);
-  d.insert(d.end(), mesh.begin(), mesh.end());
-  d.insert(d.end(), scene.begin(), scene.end());
+  size_t meshAt = 0;
+  auto project = [&](const std::string& scene) {
+    const std::string table = "{\"version\":\"3.1.0\",\"mangoFiles\":{\"ab12.bin\":{\"size\":" + std::to_string(mesh.size()) +
+                              ",\"offset\":\"0\"},\"scene.bin\":{\"size\":" + std::to_string(scene.size()) +
+                              ",\"offset\":\"" + std::to_string(mesh.size()) + "\"}}}";
+    const uint32_t header = static_cast<uint32_t>(8 + table.size() + 4);  // padded like the samples
+    std::vector<uint8_t> d(16);
+    putU32(d, 0, 4);
+    putU32(d, 4, header);
+    putU32(d, 8, header - 4);
+    putU32(d, 12, static_cast<uint32_t>(table.size()));
+    d.insert(d.end(), table.begin(), table.end());
+    d.resize(8 + header, 0);
+    meshAt = d.size();
+    d.insert(d.end(), mesh.begin(), mesh.end());
+    d.insert(d.end(), scene.begin(), scene.end());
+    return d;
+  };
+  const std::vector<uint8_t> d = project(lycheeScene());
+  const size_t meshStart = meshAt;
 
-  std::vector<LycheePart> parts;
+  LycheeProject pr;
   std::string err;
-  CHECK(parseLycheeProject(d, parts, err) && parts.size() == 1 && parts[0].file == "ab12.bin");
-  CHECK(parts[0].mesh.t.size() == 12 && std::fabs(parts[0].mesh.volume() - 6000) < 1e-3);
+  CHECK(parseLycheeProject(d, pr, err) && pr.meshes.size() == 1 && pr.meshFiles[0] == "ab12.bin");
+  CHECK(pr.meshes[0].t.size() == 12 && std::fabs(pr.meshes[0].volume() - 6000) < 1e-3);
+  CHECK(pr.sceneError.empty() && pr.objects.size() == 1);
+  const LycheeObject o = pr.objects[0];
+  CHECK(o.name == "Box" && o.mesh == 0 && o.supports.size() == 4);
+  CHECK(o.position.x == 10 && o.position.z == 5 && o.rotationDeg.z == 90 && o.scale.x == 0.5);
+
+  // Placed as the object says, a mesh point p stands at Rz(90) * (p / 2) + (10, 20, 5 + 7.5).
+  const std::vector<Support> sup = lycheeSupports(o, {10, 20, 12.5});
+  CHECK(sup.size() == 4);
+  auto near = [](const Vec3& a, double x, double y, double z) {
+    return std::fabs(a.x - x) < 1e-9 && std::fabs(a.y - y) < 1e-9 && std::fabs(a.z - z) < 1e-9;
+  };
+  // s1: the tip (2, 4, -15) of the mesh is (8, 21, 5) on the plate; the cone runs 1 mm down, the column straight down
+  CHECK(near(sup[0].tip, 8, 21, 5) && near(sup[0].tipJoin, 8, 21, 4) && near(sup[0].knee, 8, 21, 4));
+  CHECK(near(sup[0].base, 8, 21, 0) && !sup[0].onModel && !sup[0].brace);
+  CHECK(sup[0].size.contactD == 0.2 && sup[0].size.tipD == 0.5 && sup[0].size.columnD == 0.5 && sup[0].size.baseD == 4);
+  // s2: the base is where the scene puts it, the knee over it at the height the scene gives
+  CHECK(near(sup[1].tip, 8, 19, 5) && near(sup[1].tipJoin, 8, 19, 4));
+  CHECK(near(sup[1].knee, 8, 24, 2.5) && near(sup[1].base, 8, 24, 0));
+  // s3: the lower tip stands on the model, along the model's own up
+  CHECK(sup[2].onModel && near(sup[2].base, 10, 20, 15) && near(sup[2].footDir, 0, 0, 1));
+  // s4: a bar
+  CHECK(sup[3].brace && sup[3].kind == SupportKind::Reinforcement);
+  CHECK(near(sup[3].tip, 8, 21, 2.5) && near(sup[3].base, 8, 19, 2.5));
+  // put elsewhere, everything follows, the bases on the plate too
+  const std::vector<Support> moved = lycheeSupports(o, {13, 20, 12.5});
+  CHECK(near(moved[0].base, 11, 21, 0) && near(moved[1].knee, 11, 24, 2.5));
+  const Mesh sm = supportMesh(sup);
+  CHECK(!sm.empty() && sm.volume() > 0);
 
   auto broken = [&](size_t at, uint32_t v) {
     std::vector<uint8_t> b = d;
     putU32(b, at, v);
-    return !parseLycheeProject(b, parts, err);
+    return !parseLycheeProject(b, pr, err);
   };
-  const size_t meshAt = 8 + header;
-  CHECK(broken(0, 5));                        // not an archive
-  CHECK(broken(4, 0xFFFFFFF0u));              // table past the end
-  CHECK(broken(12, 0xFFFFFFF0u));             // table longer than the header
-  CHECK(broken(meshAt, 3));                   // unknown mesh version
-  CHECK(broken(meshAt + 8, 0xFFFFFFF0u));     // index count that does not match the size
-  CHECK(broken(meshAt + 20, 1000));           // a vertex index past the vertices
-  CHECK(!parseLycheeProject(std::vector<uint8_t>(d.begin(), d.begin() + 40), parts, err));
+  CHECK(broken(0, 5));                          // not an archive
+  CHECK(broken(4, 0xFFFFFFF0u));                // table past the end
+  CHECK(broken(12, 0xFFFFFFF0u));               // table longer than the header
+  CHECK(broken(meshStart, 3));                  // unknown mesh version
+  CHECK(broken(meshStart + 8, 0xFFFFFFF0u));    // index count that does not match the size
+  CHECK(broken(meshStart + 20, 1000));          // a vertex index past the vertices
+  CHECK(!parseLycheeProject(std::vector<uint8_t>(d.begin(), d.begin() + 40), pr, err));
 
-  // real projects, when RS_LYS_SAMPLES names a folder of them: every mesh reads
+  // a scene that does not read (other bytes, cut short, a map of 2^32 - 1 pairs) leaves the meshes and says why
+  for (const std::string& bad : {std::string("not the scene at all"), lycheeScene().substr(0, 60),
+                                 lycheeKeyed(std::string("\xdf\xff\xff\xff\xff", 5))}) {
+    CHECK(parseLycheeProject(project(bad), pr, err) && pr.meshes.size() == 1 && pr.objects.empty() &&
+          !pr.sceneError.empty());
+  }
+
+  // real projects, when RS_LYS_SAMPLES names a folder of them: every scene reads; with RS_LYS_DUMP the placed models
+  // and their supports are written there as STL, to compare with what Lychee exports
   if (const char* dir = std::getenv("RS_LYS_SAMPLES")) {
     std::error_code ec;
-    int seen = 0;
+    int seen = 0, supports = 0;
     for (const auto& e : std::filesystem::directory_iterator(fsPath(dir), ec)) {
       if (e.path().extension() != ".lys") continue;
       const auto u = e.path().u8string();
-      CHECK(loadLycheeProject(std::string(u.begin(), u.end()), parts, err) && !parts.empty());
+      CHECK(loadLycheeProject(std::string(u.begin(), u.end()), pr, err) && !pr.objects.empty());
       ++seen;
+      Mesh all;
+      for (const LycheeObject& obj : pr.objects) {
+        Placement pl;
+        pl.rotationDeg = obj.rotationDeg;
+        pl.scale = obj.scale;
+        Mesh m = pr.meshes[static_cast<size_t>(obj.mesh)].placed(pl);
+        const Vec3 shift{obj.position.x, obj.position.y, obj.position.z - m.bounds().mn.z};
+        m.translate(shift);
+        all.append(m);
+        const std::vector<Support> ss = lycheeSupports(obj, shift);
+        supports += static_cast<int>(ss.size());
+        all.append(supportMesh(ss));
+      }
+      if (const char* out = std::getenv("RS_LYS_DUMP")) {
+        const auto stem = e.path().stem().u8string();
+        CHECK(saveSTL(std::string(out) + "/" + std::string(stem.begin(), stem.end()) + ".stl", all, err));
+      }
     }
-    std::printf("    %d Lychee sample projects read\n", seen);
-    CHECK(seen > 0);
+    std::printf("    %d Lychee sample projects read, %d supports\n", seen, supports);
+    CHECK(seen > 0 && supports > 0);
   }
 }
 

@@ -81,6 +81,11 @@ struct Support {
   Vec3 knee;     // where a tilted column turns straight down (== tipJoin for a straight pillar)
   Vec3 base;     // on the plate (z = 0) or the contact point of the lower tip on the model
   bool onModel = false;
+  // The direction the lower tip of a support on the model leaves the surface in (straight up for the supports made
+  // here; a support taken from another program's project may stand on a slanted face).
+  Vec3 footDir{0, 0, 1};
+  // A bar between two supports, from `tip` to `base`, without tips or a base of its own.
+  bool brace = false;
 };
 
 struct SupportReport {

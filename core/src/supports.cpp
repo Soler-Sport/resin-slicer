@@ -967,6 +967,12 @@ Mesh supportMesh(const std::vector<Support>& supports) {
   for (const Support& s : supports) {
     const SupportSize& z = s.size;
     const double rc = z.columnD / 2;
+    if (s.brace) {
+      if (length(s.base - s.tip) > 1e-6) addFrustum(m, s.tip, s.base, rc, rc);
+      addSphere(m, s.tip, rc);
+      addSphere(m, s.base, rc);
+      continue;
+    }
     // tip: slightly into the model so the contact fuses with it
     const Vec3 d = normalized(s.tipJoin - s.tip);
     addFrustum(m, s.tip - d * 0.05, s.tipJoin, z.contactD / 2, z.tipD / 2);
@@ -976,9 +982,13 @@ Mesh supportMesh(const std::vector<Support>& supports) {
       addSphere(m, s.knee, rc);
     }
     if (s.onModel) {
-      const Vec3 foot = s.base + Vec3{0, 0, z.baseTipLength};
-      if (s.knee.z > foot.z) addFrustum(m, s.knee, foot, rc, rc);
-      addFrustum(m, s.base - Vec3{0, 0, 0.05}, foot, z.baseTipContactD / 2, z.baseTipD / 2);
+      const Vec3 up = length(s.footDir) > 1e-9 ? normalized(s.footDir) : Vec3{0, 0, 1};
+      const Vec3 foot = s.base + up * z.baseTipLength;
+      if (length(s.knee - foot) > 1e-6) {
+        addFrustum(m, s.knee, foot, rc, rc);
+        addSphere(m, foot, rc);
+      }
+      addFrustum(m, s.base - up * 0.05, foot, z.baseTipContactD / 2, z.baseTipD / 2);
       continue;
     }
     // base on the plate: a disc and a cone up to the column

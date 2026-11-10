@@ -13,6 +13,7 @@
  " (свой)": " (custom)",
  " [склад заказов]": " [orders warehouse]",
  " · %1 с": " · %1 s",
+ " · Lychee: место, масштаб и поворот из проекта, поддержек: %1": " · Lychee: place, scale and turn from the project, supports: %1",
  " · Lychee: модели в исходном виде; масштаб, поворот, место и поддержки из проекта не прочитаны": " · Lychee: models as they were loaded; the scale, turn, place and supports of the project are not read",
  " · принтера проекта нет в списке, оставлен текущий": " · the project's printer is not on the list, the current one stays",
  " · слой %1 / %2": " · layer %1 / %2",

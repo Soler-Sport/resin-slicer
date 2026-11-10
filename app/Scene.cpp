@@ -775,6 +775,7 @@ namespace {
 void countSupport(rs::SupportReport& r, const rs::Support& s, int sign) {
   r.made[static_cast<size_t>(s.kind)] += sign;
   r.points[static_cast<size_t>(s.kind)] += sign;
+  if (s.brace) return;  // a bar between supports is not one more support standing somewhere
   if (s.onModel) r.onModel += sign;
   else if (rs::length(s.knee - s.tipJoin) > 1e-9) r.tilted += sign;
   else r.pillars += sign;
