@@ -44,6 +44,15 @@ class Viewport : public QOpenGLWidget, protected QOpenGLFunctions {
   void clearSupportSelection();
   // Drain holes: a left click on a model asks for a hole there, Ctrl+click on a hole asks to remove it.
   void setHoleEdit(bool on);
+  // The ruler: two clicks on models or on the plate measure a distance, which stays on the view (and follows its models
+  // when they move) until it is taken away. Esc drops a started one, then leaves the ruler; Delete takes the last away.
+  void setMeasure(bool on);
+  bool measuring() const { return measure_; }
+  void clearMeasurements();
+  int measurementCount() const { return static_cast<int>(measurements_.size()); }
+  // The three sizes of the selected models along the edges of their box, as labels on the view.
+  void setShowDimensions(bool on);
+  bool showDimensions() const { return showDims_; }
   bool holeEdit() const { return holeEdit_; }
   void setXray(bool on);
   bool xray() const { return xray_; }
@@ -84,6 +93,8 @@ class Viewport : public QOpenGLWidget, protected QOpenGLFunctions {
   void supportMoveRequested(int index, int support, const QVector3D& point, const QVector3D& normal);
   void supportDeleteRequested();  // Delete pressed with supports picked
   void supportSelectionChanged();
+  void measureModeChanged(bool on);
+  void measured(const QString& text);  // a distance was just measured
   void holeAddRequested(int index, const QVector3D& point, const QVector3D& normal);
   void holeRemoveRequested(int index, int hole);
   // Live readout while a gizmo handle is dragged; empty when the drag ends.
@@ -170,13 +181,21 @@ class Viewport : public QOpenGLWidget, protected QOpenGLFunctions {
     QVector3D hit0, delta;
     double planeZ = 0;
   };
-  int pickHit(const QPoint& p, QVector3D* hit, QVector3D* normal = nullptr) const;
+  int pickHit(const QPoint& p, QVector3D* hit, QVector3D* normal = nullptr, int* triangle = nullptr) const;
   // The support of the current plate drawn nearest under the cursor: model and index in its list; false if none.
   bool pickSupport(const QPoint& p, int& model, int& index) const;
   // The hole of the current plate whose centre is nearest the cursor on screen; false if none is close.
   bool pickHole(const QPoint& p, int& model, int& index) const;
   bool holeEdit_ = false;
   bool supportEdit_ = false;
+  bool measure_ = false, measureHaveA_ = false, measureHoverOk_ = false, showDims_ = false;
+  MeasureEnd measureA_;
+  rs::Vec3 measureHover_;
+  std::vector<Measurement> measurements_;
+  int measurePlates_ = 1;  // how many plates there were when the measurements were made
+  // What the cursor is over for the ruler: a point of a model (snapped to a corner of the triangle under it when one
+  // is within a few pixels) or of the plate floor.
+  bool measureTarget(const QPoint& pos, MeasureEnd& end, rs::Vec3& world) const;
   int hoverSupModel_ = -1, hoverSup_ = -1;  // highlighted while editing supports
   Gpu hoverSupGpu_;
   std::vector<std::pair<int, int>> supSel_;        // picked supports

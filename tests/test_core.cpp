@@ -104,6 +104,24 @@ static bool closedAndOriented(const Mesh& m) {
   return true;
 }
 
+// A point of a mesh under a placement, and back: the same as Mesh::placed does to every vertex.
+TEST(points_go_through_a_placement_and_back) {
+  Placement pl;
+  pl.rotationDeg = {10, 20, 30};
+  pl.scale = {1.5, 2, 0.5};
+  pl.position = {1, 2, 3};
+  const Mesh box = Mesh::makeBox(10, 20, 30);
+  const Mesh placed = box.placed(pl);
+  for (size_t i = 0; i < box.v.size(); ++i) {
+    const Vec3 w = placePoint(pl, box.v[i]), back = unplacePoint(pl, w);
+    CHECK(length(w - placed.v[i]) < 1e-9);
+    CHECK(length(back - box.v[i]) < 1e-9);
+  }
+  pl.rotationDeg = {-90, 0, 180};
+  const Vec3 p{1, -2, 3};
+  CHECK(length(unplacePoint(pl, placePoint(pl, p)) - p) < 1e-9);
+}
+
 TEST(primitives_are_closed_with_the_right_volume) {
   const double pi = 3.14159265358979323846;
   struct Case {

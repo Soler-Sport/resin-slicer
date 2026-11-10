@@ -573,6 +573,46 @@ TEST(braces_and_raft_follow_the_supports) {
   CHECK(!t.setRaft(j, true, 1, 3, &why) && t.setRaft(j, false, 1, 3));
 }
 
+// The ends of a measurement stay on their points of the model when it moves, turns or is scaled; a floor point stays;
+// an end whose model is gone says so.
+TEST(measurement_ends_follow_their_models) {
+  Scene s;
+  const int i = addBox(s, 10);  // 10 mm cube, its footprint centred on the origin
+  const rs::Vec3 top{2, 1, 10}, corner{-5, -5, 0};
+  MeasureEnd a = s.anchorEnd(i, top), b = s.anchorEnd(i, corner), floor = s.anchorEnd(-1, {30, 40, 0});
+  rs::Vec3 w;
+  CHECK(a.model == i && a.base && floor.model == -1);
+  CHECK(s.endPosition(a, w) && dist(w, top) < 1e-9);
+  CHECK(s.endPosition(floor, w) && dist(w, {30, 40, 0}) < 1e-9);
+
+  s.select(i);
+  s.translateSelected({5, 0, 0});
+  CHECK(s.endPosition(a, w) && dist(w, {7, 1, 10}) < 1e-9);
+  CHECK(s.endPosition(floor, w) && dist(w, {30, 40, 0}) < 1e-9);
+
+  // a quarter turn about the model's own vertical: (2, 1) round (5, 0) is (-1, 2) from it
+  s.rotateSelected(rs::Mat3::rotationZ(90), {5, 0, 0});
+  CHECK(s.endPosition(a, w) && dist(w, {4, 2, 10}) < 1e-9);
+
+  // twice as big: the distance between two ends on the model doubles
+  rs::Vec3 wa, wb;
+  CHECK(s.endPosition(a, wa) && s.endPosition(b, wb));
+  const double before = rs::length(wa - wb);
+  s.scaleSelected({2, 2, 2}, {5, 0, 0});
+  CHECK(s.endPosition(a, wa) && s.endPosition(b, wb) && std::fabs(rs::length(wa - wb) - 2 * before) < 1e-9);
+
+  // another mesh in its place (repair, hollowing) or no model at all: the end is gone
+  Scene t;
+  const int k = addBox(t, 10);
+  const MeasureEnd e = t.anchorEnd(k, {0, 0, 10});
+  CHECK(t.endPosition(e, w));
+  t.setBase(k, std::make_shared<rs::Mesh>(*t.at(k).base));
+  CHECK(!t.endPosition(e, w));
+  const MeasureEnd e2 = t.anchorEnd(k, {0, 0, 10});
+  t.clear();
+  CHECK(!t.endPosition(e2, w));
+}
+
 TEST(hollowing_is_undone_and_copied_with_the_model) {
   Scene s;
   addBox(s);

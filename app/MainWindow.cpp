@@ -240,6 +240,17 @@ MainWindow::MainWindow() {
   setAcceptDrops(true);
   buildUi();
   view_->setPrinter(state_.printer);
+  connect(view_, &Viewport::measureModeChanged, this, [this](bool on) {
+    if (measureAct_) measureAct_->setChecked(on);
+    if (on)
+      statusBar()->showMessage(u8("Линейка: щёлкните по двум точкам модели или стола (Esc — отмена, Delete — убрать последнюю)"),
+                               10000);
+  });
+  connect(view_, &Viewport::measured, this, [this](const QString& t) { statusBar()->showMessage(t, 15000); });
+  if (dimsAct_ && appSettings().value("view/dimensions", false).toBool()) {
+    dimsAct_->setChecked(true);
+    view_->setShowDimensions(true);
+  }
   connect(&scene_, &Scene::changed, this, [this] {
     dirty_ = true;
     refreshList();
@@ -1475,6 +1486,15 @@ void MainWindow::buildCommands() {
   });
 
   // View
+  measureAct_ = addCmd(mView, gView, "measure.mode", u8("Линейка: измерить расстояние"), "M",
+                       [this] { view_->setMeasure(measureAct_->isChecked()); }, false, true);
+  addCmd(mView, gView, "measure.clear", u8("Убрать все измерения"), "", [this] { view_->clearMeasurements(); }, false);
+  dimsAct_ = addCmd(mView, gView, "measure.dims", u8("Показывать размеры выбранных моделей"), "",
+                    [this] {
+                      view_->setShowDimensions(dimsAct_->isChecked());
+                      appSettings().setValue("view/dimensions", dimsAct_->isChecked());
+                    },
+                    false, true);
   addCmd(mView, gView, "view.default", u8("Вид по умолчанию (изометрия)"), "Shift+V", [this] { view_->setPreset(0); }, false);
   addCmd(mView, gView, "view.front", u8("Спереди"), "Shift+F", [this] { view_->setPreset(2); }, false);
   addCmd(mView, gView, "view.back", u8("Сзади"), "Shift+B", [this] { view_->setPreset(4); }, false);

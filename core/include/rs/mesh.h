@@ -60,6 +60,10 @@ struct Placement {
   Vec3 scale{1, 1, 1};
 };
 
+// Where a point of a mesh goes under a placement (p' = R * (S * p) + position, as Mesh::placed does), and back.
+Vec3 placePoint(const Placement& p, const Vec3& local);
+Vec3 unplacePoint(const Placement& p, const Vec3& world);
+
 struct Mesh {
   std::vector<Vec3> v;
   std::vector<Tri> t;

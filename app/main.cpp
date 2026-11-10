@@ -105,6 +105,9 @@ int main(int argc, char** argv) {
   parser.addOption(primOpt);
   QCommandLineOption textOpt("text", "Add a text plate: text,size mm,thickness mm (no commas in the text)", "spec");
   parser.addOption(textOpt);
+  QCommandLineOption clickOpt("click", "Click the left mouse button at window coordinates x,y (repeatable, in order; "
+                                       "with --cmd measure.mode these are the two ends of a distance)", "x,y");
+  parser.addOption(clickOpt);
   QCommandLineOption cmdOpt("cmd", "Run commands by id (comma separated, e.g. edit.selectAll,tf.hide)", "ids");
   parser.addOption(cmdOpt);
   QCommandLineOption saveProjectOpt("save-project", "After the --cmd commands, save the project into this file", "rsproj");
@@ -332,6 +335,24 @@ int main(int argc, char** argv) {
           QApplication::processEvents();
         }
         send(QEvent::MouseButtonRelease, b, btn, Qt::NoButton);
+      });
+    }
+  }
+  {
+    int n = 0;
+    for (const QString& spec : parser.values(clickOpt)) {
+      const QStringList c = spec.split(',');
+      if (c.size() != 2) continue;
+      QTimer::singleShot(300 + 250 * n++, [&w, c] {
+        Viewport* v = w.viewport();
+        const QPoint at = v->mapFrom(&w, QPoint(c[0].toInt(), c[1].toInt()));
+        auto send = [v, at](QEvent::Type t, Qt::MouseButton btn, Qt::MouseButtons down) {
+          QMouseEvent ev(t, QPointF(at), QPointF(v->mapToGlobal(at)), btn, down, Qt::NoModifier);
+          QApplication::sendEvent(v, &ev);
+        };
+        send(QEvent::MouseMove, Qt::NoButton, Qt::NoButton);
+        send(QEvent::MouseButtonPress, Qt::LeftButton, Qt::LeftButton);
+        send(QEvent::MouseButtonRelease, Qt::LeftButton, Qt::NoButton);
       });
     }
   }

@@ -53,6 +53,18 @@ struct ModelItem {
   rs::Box box;                     // bounds of `world`
 };
 
+// One end of a measurement: a point fixed on a model (it moves, turns and scales with it; `base` tells whether the model
+// is still the same one), or a point of the plate floor (model -1).
+struct MeasureEnd {
+  int model = -1;
+  std::shared_ptr<rs::Mesh> base;
+  rs::Vec3 p;  // in the mesh of the model, or in the world for the floor
+};
+struct Measurement {
+  MeasureEnd a, b;
+  int plate = 0;
+};
+
 // The silhouettes, seen from above on a 0.5 mm grid, of the selected models (supports included) and of the other
 // visible models of the plate: says whether moving the selection by (dx, dy) makes the two touch. Heights are not
 // compared: a resin plate has nothing standing over anything else.
@@ -132,6 +144,10 @@ class Scene : public QObject {
   rs::Mesh supportWorld(int i) const;
   // The supports of model i in world coordinates of now, and their replacement by another list (one undo step;
   // an empty list removes them). Used to move, resize and delete supports picked by hand.
+  // A point `world` of the current plate fixed on model i, or on the floor when `model` is -1. endPosition says where
+  // an end is now; false when its model is gone (deleted, replaced by a repaired or hollowed mesh, or another one).
+  MeasureEnd anchorEnd(int model, const rs::Vec3& world) const;
+  bool endPosition(const MeasureEnd& e, rs::Vec3& world) const;
   std::vector<rs::Support> supportsWorld(int i) const;
   void setSupportList(int i, const std::vector<rs::Support>& world);
   // Braces between the columns of the supports of the given models, replacing the ones there were (one undo step);

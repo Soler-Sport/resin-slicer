@@ -269,7 +269,14 @@ Viewport::Viewport(Scene* scene, QWidget* parent) : QOpenGLWidget(parent), scene
     if (mdrag_.active) endModelDrag(false);
     update();
   });
-  connect(scene_, &Scene::platesChanged, this, &Viewport::platesChanged);
+  connect(scene_, &Scene::platesChanged, this, [this] {
+    if (scene_->plateCount() != measurePlates_) {  // plates were added or removed: their models are numbered anew
+      measurements_.clear();
+      measureHaveA_ = false;
+    }
+    measurePlates_ = scene_->plateCount();
+    emit platesChanged();
+  });
 }
 
 // ------------------------------------------------------------------ plates
@@ -1157,6 +1164,82 @@ void Viewport::paintLabels(QPainter& p) const {
     p.setPen(QColor::fromRgbF(c.x(), c.y(), c.z()));
     p.drawText(QRectF(pt.x() - 10, pt.y() - 8, 20, 16), Qt::AlignCenter, QString::fromLatin1(names[a]));
   }
+
+  // a tag: the first line large, the others small, on a dark plate with a coloured edge
+  auto tag = [&](const QPointF& c, const QStringList& lines, const QColor& accent) {
+    QFont big("Segoe UI"), sm("Segoe UI");
+    big.setPixelSize(13);
+    big.setBold(true);
+    sm.setPixelSize(11);
+    double w = 0, h = 6;
+    for (int i = 0; i < lines.size(); ++i) {
+      const QFontMetricsF fm(i == 0 ? big : sm);
+      w = std::max(w, fm.horizontalAdvance(lines[i]));
+      h += fm.height();
+    }
+    const QRectF r(c.x() - w / 2 - 6, c.y() - h / 2, w + 12, h);
+    p.setPen(accent);
+    p.setBrush(QColor(22, 24, 28, 230));
+    p.drawRoundedRect(r, 5, 5);
+    double y = r.top() + 3;
+    for (int i = 0; i < lines.size(); ++i) {
+      p.setFont(i == 0 ? big : sm);
+      p.setPen(i == 0 ? QColor(255, 255, 255) : QColor(190, 195, 205));
+      const QFontMetricsF fm(i == 0 ? big : sm);
+      p.drawText(QRectF(r.left(), y, r.width(), fm.height()), Qt::AlignCenter, lines[i]);
+      y += fm.height();
+    }
+  };
+  auto visible = [](const QPointF& q) { return std::fabs(q.x()) < 1e5 && std::fabs(q.y()) < 1e5; };
+  const QColor amber(255, 196, 40), steel(120, 200, 255);
+  auto line = [&](const rs::Vec3& a, const rs::Vec3& b, const QColor& color, bool dashed, bool ends) {
+    const QPointF qa = project(vp, V3(static_cast<float>(a.x), static_cast<float>(a.y), static_cast<float>(a.z)));
+    const QPointF qb = project(vp, V3(static_cast<float>(b.x), static_cast<float>(b.y), static_cast<float>(b.z)));
+    if (!visible(qa) || !visible(qb)) return QPointF(1e9, 1e9);
+    QPen pen(color, 2);
+    if (dashed) pen.setStyle(Qt::DashLine);
+    p.setPen(pen);
+    p.drawLine(qa, qb);
+    if (ends) {
+      p.setBrush(Qt::white);
+      p.setPen(QPen(color, 2));
+      p.drawEllipse(qa, 4, 4);
+      p.drawEllipse(qb, 4, 4);
+    }
+    return (qa + qb) / 2;
+  };
+  auto text = [](double v) { return QString::number(v, 'f', 2); };
+
+  // distances measured with the ruler, and the one being measured
+  for (const Measurement& m : measurements_) {
+    rs::Vec3 a, b;
+    if (m.plate != scene_->currentPlate() || !scene_->endPosition(m.a, a) || !scene_->endPosition(m.b, b)) continue;
+    const QPointF mid = line(a, b, amber, false, true);
+    if (mid.x() > 1e8) continue;
+    tag(mid, {lang::tr("%1 мм").arg(text(rs::length(b - a))),
+              QString("ΔX %1 · ΔY %2 · ΔZ %3").arg(text(std::fabs(b.x - a.x)), text(std::fabs(b.y - a.y)), text(std::fabs(b.z - a.z)))},
+        amber);
+  }
+  if (measure_ && measureHaveA_ && measureHoverOk_) {
+    rs::Vec3 a;
+    if (scene_->endPosition(measureA_, a)) {
+      const QPointF mid = line(a, measureHover_, amber, true, true);
+      if (mid.x() < 1e8) tag(mid, {lang::tr("%1 мм").arg(text(rs::length(measureHover_ - a)))}, amber);
+    }
+  }
+
+  // the three sizes of the selected models along the edges of their box
+  const rs::Box sb = scene_->selectionBox();
+  if (showDims_ && sb.valid()) {
+    const rs::Vec3 o = sb.mn;
+    const rs::Vec3 ex{sb.mx.x, o.y, o.z}, ey{o.x, sb.mx.y, o.z}, ez{o.x, o.y, sb.mx.z};
+    const rs::Vec3 ends[3] = {ex, ey, ez};
+    const double size[3] = {sb.mx.x - o.x, sb.mx.y - o.y, sb.mx.z - o.z};
+    for (int k = 0; k < 3; ++k) {
+      const QPointF mid = line(o, ends[k], steel, true, false);
+      if (mid.x() < 1e8) tag(mid, {QString("%1 %2").arg(QString::fromLatin1(names[k]), text(size[k]))}, steel);
+    }
+  }
 }
 
 QVector3D unprojPoint(const QMatrix4x4& inv, float x, float y, float z) {
@@ -1195,6 +1278,61 @@ void Viewport::setSupportEdit(bool on) {
   hoverSupGpu_ = Gpu();
   setCursor(Qt::ArrowCursor);
   update();
+}
+
+void Viewport::setMeasure(bool on) {
+  if (on == measure_) return;
+  measure_ = on;
+  measureHaveA_ = measureHoverOk_ = false;
+  setCursor(on ? Qt::CrossCursor : Qt::ArrowCursor);
+  update();
+  emit measureModeChanged(on);
+}
+
+void Viewport::clearMeasurements() {
+  measurements_.clear();
+  measureHaveA_ = false;
+  update();
+}
+
+void Viewport::setShowDimensions(bool on) {
+  showDims_ = on;
+  update();
+}
+
+bool Viewport::measureTarget(const QPoint& pos, MeasureEnd& end, rs::Vec3& w) const {
+  QVector3D hit, n;
+  int tri = -1;
+  const int i = pickHit(pos, &hit, &n, &tri);
+  if (i >= 0) {
+    w = {hit.x(), hit.y(), hit.z()};
+    if (tri >= 0) {  // a corner of the triangle under the cursor, when it is within a few pixels
+      const ModelItem& it = scene_->at(i);
+      const rs::Tri& t = it.world.t[static_cast<size_t>(tri)];
+      const QMatrix4x4 vp = projMatrix() * viewMatrix();
+      double nearest = 12;
+      for (uint32_t k : {t.a, t.b, t.c}) {
+        const rs::Vec3& c = it.world.v[k];
+        const QPointF q = project(vp, V3(static_cast<float>(c.x), static_cast<float>(c.y), static_cast<float>(c.z)));
+        const double d = std::hypot(q.x() - pos.x(), q.y() - pos.y());
+        if (d < nearest) {
+          nearest = d;
+          w = c;
+        }
+      }
+    }
+    end = scene_->anchorEnd(i, w);
+    return true;
+  }
+  V3 floor;
+  const Ray r = rayAt(pos);
+  if (planeHit(r.origin, r.dir, V3(0, 0, 0), V3(0, 0, 1), floor) && std::fabs(floor.x()) <= printer_.sizeX / 2 + 5 &&
+      std::fabs(floor.y()) <= printer_.sizeY / 2 + 5) {
+    w = {floor.x(), floor.y(), 0};
+    end = scene_->anchorEnd(-1, w);
+    return true;
+  }
+  return false;
 }
 
 void Viewport::setHoleEdit(bool on) {
@@ -1260,20 +1398,22 @@ bool Viewport::pickSupport(const QPoint& p, int& model, int& index) const {
   return model >= 0;
 }
 
-int Viewport::pickHit(const QPoint& p, QVector3D* hit, QVector3D* normal) const {
+int Viewport::pickHit(const QPoint& p, QVector3D* hit, QVector3D* normal, int* triangle) const {
   const Ray r = rayAt(p);
   const rs::Vec3 o{r.origin.x(), r.origin.y(), r.origin.z()}, d{r.dir.x(), r.dir.y(), r.dir.z()};
-  int best = -1;
+  int best = -1, bestTri = -1;
   double bestT = 1e300;
   rs::Vec3 bestN;
   for (int i = 0; i < scene_->count(); ++i) {
     const ModelItem& it = scene_->at(i);
     if (!it.visible || !rayMeetsBox(o, d, it.box, bestT)) continue;  // this runs on every mouse move
     double modelT = bestT;
+    int modelTri = -1;
     rs::Vec3 modelN;
     std::mutex found;
     rs::parallelFor(it.world.t.size(), 50000, [&](size_t begin, size_t end) {
       double localT = bestT;
+      int localTri = -1;
       rs::Vec3 localN;
       for (size_t k = begin; k < end; ++k) {
         const rs::Tri& t = it.world.t[k];
@@ -1292,23 +1432,27 @@ int Viewport::pickHit(const QPoint& p, QVector3D* hit, QVector3D* normal) const 
         if (tt > 0 && tt < localT) {
           localT = tt;
           localN = rs::cross(e1, e2);
+          localTri = static_cast<int>(k);
         }
       }
       std::lock_guard<std::mutex> lock(found);
       if (localT < modelT) {
         modelT = localT;
         modelN = localN;
+        modelTri = localTri;
       }
     });
     if (modelT < bestT) {
       bestT = modelT;
       bestN = modelN;
+      bestTri = modelTri;
       best = i;
     }
   }
   if (best >= 0 && normal)
     *normal = QVector3D(static_cast<float>(bestN.x), static_cast<float>(bestN.y), static_cast<float>(bestN.z)).normalized();
   if (best >= 0 && hit) *hit = r.origin + r.dir * static_cast<float>(bestT);
+  if (triangle) *triangle = bestTri;
   return best;
 }
 
@@ -1587,6 +1731,31 @@ void Viewport::mousePressEvent(QMouseEvent* e) {
     return;
   }
   if (e->button() != Qt::LeftButton) return;
+  if (measure_) {  // the ruler takes the clicks: the first one starts, the second one ends a distance
+    MeasureEnd end;
+    rs::Vec3 w;
+    if (!measureTarget(e->pos(), end, w)) return;
+    if (!measureHaveA_) {
+      measureA_ = end;
+      measureHaveA_ = true;
+    } else {
+      Measurement m;
+      m.a = measureA_;
+      m.b = end;
+      m.plate = scene_->currentPlate();
+      measurements_.push_back(m);
+      measureHaveA_ = false;
+      rs::Vec3 a, b;
+      if (scene_->endPosition(m.a, a) && scene_->endPosition(m.b, b))
+        emit measured(lang::tr("%1 мм · ΔX %2 · ΔY %3 · ΔZ %4")
+                          .arg(rs::length(b - a), 0, 'f', 2)
+                          .arg(std::fabs(b.x - a.x), 0, 'f', 2)
+                          .arg(std::fabs(b.y - a.y), 0, 'f', 2)
+                          .arg(std::fabs(b.z - a.z), 0, 'f', 2));
+    }
+    update();
+    return;
+  }
   if (holeEdit_) {
     int m = -1, k = -1;
     if (e->modifiers() & Qt::ControlModifier) {
@@ -1771,6 +1940,13 @@ void Viewport::mouseMoveEvent(QMouseEvent* e) {
     const QVector3D right = QVector3D::crossProduct(-eyeDir_, up_).normalized();
     target_ += -right * (d.x() * k) + up_ * (d.y() * k);
     update();
+  } else if (!e->buttons() && measure_) {
+    if (measureHaveA_) {  // the distance so far follows the cursor
+      MeasureEnd end;
+      measureHoverOk_ = measureTarget(e->pos(), end, measureHover_);
+      update();
+    }
+    setCursor(Qt::CrossCursor);
   } else if (!e->buttons() && holeEdit_) {
     int m = -1, k = -1;
     if (e->modifiers() & Qt::ControlModifier) setCursor(pickHole(e->pos(), m, k) ? Qt::PointingHandCursor : Qt::ArrowCursor);
@@ -1843,6 +2019,20 @@ void Viewport::wheelEvent(QWheelEvent* e) {
 }
 
 void Viewport::keyPressEvent(QKeyEvent* e) {
+  if (measure_ && e->key() == Qt::Key_Escape) {
+    if (measureHaveA_) {
+      measureHaveA_ = false;
+      update();
+    } else {
+      setMeasure(false);
+    }
+    return;
+  }
+  if (measure_ && (e->key() == Qt::Key_Delete || e->key() == Qt::Key_Backspace) && !measurements_.empty()) {
+    measurements_.pop_back();
+    update();
+    return;
+  }
   if (supportEdit_ && e->key() == Qt::Key_Escape && (supDrag_.pending || !supSel_.empty())) {
     if (supDrag_.pending) {
       supDrag_ = SupDrag();

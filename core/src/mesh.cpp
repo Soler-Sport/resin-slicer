@@ -69,6 +69,21 @@ double Mat3::determinant() const {
          m[2] * (m[3] * m[7] - m[4] * m[6]);
 }
 
+Vec3 placePoint(const Placement& p, const Vec3& v) {
+  return Mat3::rotationXYZ(p.rotationDeg.x, p.rotationDeg.y, p.rotationDeg.z)
+             .apply({v.x * p.scale.x, v.y * p.scale.y, v.z * p.scale.z}) +
+         p.position;
+}
+
+Vec3 unplacePoint(const Placement& p, const Vec3& w) {
+  const Mat3 r = Mat3::rotationXYZ(p.rotationDeg.x, p.rotationDeg.y, p.rotationDeg.z);
+  const Vec3 d = w - p.position;
+  // a rotation turns back by its transpose
+  const Vec3 q{r.m[0] * d.x + r.m[3] * d.y + r.m[6] * d.z, r.m[1] * d.x + r.m[4] * d.y + r.m[7] * d.z,
+               r.m[2] * d.x + r.m[5] * d.y + r.m[8] * d.z};
+  return {q.x / p.scale.x, q.y / p.scale.y, q.z / p.scale.z};
+}
+
 Box Mesh::bounds() const {
   Box b;
   for (const Vec3& p : v) b.add(p);

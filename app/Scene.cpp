@@ -823,6 +823,29 @@ void Scene::removeSupport(int i, int k) {
   notify(true, false);
 }
 
+MeasureEnd Scene::anchorEnd(int model, const rs::Vec3& world) const {
+  MeasureEnd e;
+  if (model >= 0 && model < count()) {
+    const ModelItem& m = items_[static_cast<size_t>(model)];
+    e.model = model;
+    e.base = m.base;
+    e.p = rs::unplacePoint(m.pl, world);
+  } else {
+    e.p = world;
+  }
+  return e;
+}
+
+bool Scene::endPosition(const MeasureEnd& e, rs::Vec3& world) const {
+  if (e.model < 0) {
+    world = e.p;
+    return true;
+  }
+  if (e.model >= count() || items_[static_cast<size_t>(e.model)].base != e.base) return false;
+  world = rs::placePoint(items_[static_cast<size_t>(e.model)].pl, e.p);
+  return true;
+}
+
 std::vector<rs::Support> Scene::supportsWorld(int i) const {
   std::vector<rs::Support> out;
   if (i < 0 || i >= count() || !items_[static_cast<size_t>(i)].supports) return out;
