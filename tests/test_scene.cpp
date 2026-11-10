@@ -56,6 +56,27 @@ TEST(cutting_and_splitting_models) {
   CHECK(t.splitModel(0) == 1 && t.count() == 2);
 }
 
+TEST(boolean_models_replace_the_operands_by_one) {
+  Scene s;
+  const int a = addBox(s, 20);
+  const int b = addBox(s, 20);
+  s.at(b).pl.position.x = 10;
+  s.touch(b);
+  const int c = addBox(s, 5);  // not in the operation
+  s.at(c).pl.position.x = 100;
+  s.touch(c);
+  QString why;
+  CHECK(!s.booleanModels({a}, a, rs::BoolOp::Union, &why));  // one model is not enough
+  CHECK(s.booleanModels({a, b}, a, rs::BoolOp::Difference, &why));
+  CHECK(s.count() == 2 && s.selectedCount() == 1);
+  const ModelItem& r = s.at(1);
+  CHECK(std::fabs(r.world.volume() - 4000) < 1e-3);
+  CHECK(std::fabs(r.box.mn.x + 10) < 1e-9 && std::fabs(r.box.mx.x) < 1e-9);  // the left half of a stays in place
+  CHECK(std::fabs(s.at(0).box.size().x - 5) < 1e-9);                          // the third model is untouched
+  s.undo();
+  CHECK(s.count() == 3);
+}
+
 TEST(selection_rules) {
   Scene s;
   for (int i = 0; i < 3; ++i) addBox(s);

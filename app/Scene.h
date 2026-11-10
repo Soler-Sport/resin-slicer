@@ -10,6 +10,7 @@
 #include <string>
 #include <vector>
 
+#include "rs/boolean.h"
 #include "rs/mesh.h"
 #include "rs/meshtools.h"
 #include "rs/profile.h"
@@ -123,6 +124,10 @@ class Scene : public QObject {
   // would not fit the new shapes). Returns the number of models made, 0 when the plane misses the model.
   enum class CutKeep { Both, Above, Below };
   int cutModel(int i, const rs::Vec3& point, const rs::Vec3& normal, CutKeep keep = CutKeep::Both, QString* why = nullptr);
+  // Union, difference or intersection of the models in `rows`: `primary` is the first operand and the others
+  // are taken away from it / joined to it / intersected with it. They are replaced by one model (one undo step).
+  // Returns false (with `why`) when nothing is left or the models are too big.
+  bool booleanModels(const std::vector<int>& rows, int primary, rs::BoolOp op, QString* why = nullptr);
   // Replaces model i by its separate pieces (one undo step); returns their number, 1 when it is whole already.
   int splitModel(int i);
   // Call after editing `pl`, `lift` or `visible` of item i.

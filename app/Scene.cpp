@@ -5,6 +5,7 @@
 #include <cmath>
 
 #include "rs/job.h"
+#include "rs/boolean.h"
 #include "rs/meshcut.h"
 
 namespace {
@@ -460,6 +461,47 @@ int Scene::cutModel(int i, const rs::Vec3& point, const rs::Vec3& normal, CutKee
   setSelection(rows);
   endBatch();
   return static_cast<int>(made.size());
+}
+
+bool Scene::booleanModels(const std::vector<int>& rows, int primary, rs::BoolOp op, QString* why) {
+  std::vector<int> others;
+  for (int r : rows)
+    if (r != primary && r >= 0 && r < count()) others.push_back(r);
+  if (primary < 0 || primary >= count() || others.empty()) {
+    if (why) *why = lang::tr("Нужно выделить не меньше двух моделей");
+    return false;
+  }
+  rs::Mesh acc = items_[static_cast<size_t>(primary)].world;
+  for (int r : others) {
+    rs::BoolReport rep;
+    acc = rs::booleanMesh(acc, items_[static_cast<size_t>(r)].world, op, &rep);
+    if (rep.tooBig) {
+      if (why) *why = lang::tr("Модели слишком большие для булевой операции");
+      return false;
+    }
+    if (acc.empty()) break;
+  }
+  if (acc.empty()) {
+    if (why) *why = lang::tr("Ничего не осталось");
+    return false;
+  }
+  const QString name = items_[static_cast<size_t>(primary)].name;
+  const QString file = items_[static_cast<size_t>(primary)].fileName;
+  const QString suffix = op == rs::BoolOp::Union        ? lang::tr(" (объединение)")
+                         : op == rs::BoolOp::Difference ? lang::tr(" (вычитание)")
+                                                        : lang::tr(" (пересечение)");
+  const rs::Mesh world = acc;
+  std::vector<int> gone = others;
+  gone.push_back(primary);
+  std::sort(gone.begin(), gone.end());
+  beginBatch();
+  const int idx = add(name + suffix, std::move(acc), file);
+  placeLikeWorld(items_[static_cast<size_t>(idx)], world);
+  recompute(idx);
+  for (auto it = gone.rbegin(); it != gone.rend(); ++it) items_.erase(items_.begin() + *it);
+  setSelection({idx - static_cast<int>(gone.size())});
+  endBatch();
+  return true;
 }
 
 int Scene::splitModel(int i) {

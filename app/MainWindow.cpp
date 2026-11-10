@@ -1404,6 +1404,22 @@ void MainWindow::buildCommands() {
   addCmd(mModel, gModel, "model.cut", u8("Разрезать плоскостью…"), "Ctrl+Shift+X", [this, need] {
     if (need()) cutDialog();
   });
+  for (const auto& [id, op, title] : {std::tuple<const char*, rs::BoolOp, QString>{"model.union", rs::BoolOp::Union, u8("Объединить выбранные")},
+                                      {"model.subtract", rs::BoolOp::Difference, u8("Вычесть из главной остальные")},
+                                      {"model.intersect", rs::BoolOp::Intersection, u8("Оставить общую часть")}})
+    addCmd(mModel, gModel, id, title, "", [this, op = op] {
+      if (scene_.selectedCount() < 2) {
+        showToast({u8("Нужно выделить не меньше двух моделей: главная — последняя выбранная")}, false);
+        return;
+      }
+      QString why;
+      QApplication::setOverrideCursor(Qt::WaitCursor);
+      const bool ok = scene_.booleanModels(scene_.selection(), scene_.selected(), op, &why);
+      QApplication::restoreOverrideCursor();
+      const QString line = ok ? u8("Булева операция выполнена") : why;
+      showToast({line}, ok);
+      statusBar()->showMessage(line, 5000);
+    });
   addCmd(mModel, gModel, "model.split", u8("Разделить на части"), "", [this, need] {
     if (!need()) return;
     scene_.beginBatch();

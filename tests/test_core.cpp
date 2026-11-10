@@ -28,6 +28,7 @@
 #include "rs/calibration.h"
 #include "rs/chitubox_project.h"
 #include "rs/lychee_project.h"
+#include "rs/boolean.h"
 #include "rs/meshcut.h"
 #include "rs/vuf.h"
 #include "test_main.h"
@@ -2015,6 +2016,44 @@ TEST(cut_through_a_hollow_part_leaves_the_cavity_open) {
   CHECK(checkMesh(r.above).openEdges == 0 && checkMesh(r.below).openEdges == 0);
   // the cap is a ring: a layer just above the cut is the walls only
   CHECK(std::fabs(layerArea(r.above, nullptr, 10.2) - 144) < 144 * 0.05);
+}
+
+TEST(boolean_operations_on_two_boxes_give_the_right_volumes) {
+  const Mesh a = Mesh::makeBox(20, 20, 20);
+  Mesh b = Mesh::makeBox(20, 20, 20);
+  b.translate({10, 0, 0});  // overlaps a by 10 x 20 x 20
+  const Mesh u = booleanMesh(a, b, BoolOp::Union);
+  const Mesh d = booleanMesh(a, b, BoolOp::Difference);
+  const Mesh i = booleanMesh(a, b, BoolOp::Intersection);
+  CHECK(std::fabs(u.volume() - 12000) < 1e-3);
+  CHECK(std::fabs(d.volume() - 4000) < 1e-3);
+  CHECK(std::fabs(i.volume() - 4000) < 1e-3);
+  CHECK(std::fabs(d.bounds().mx.x - 0) < 1e-9);  // what is left of a ends where b starts
+  for (const Mesh* m : {&u, &d, &i}) {
+    const MeshCheck c = checkMesh(*m);
+    CHECK(c.openEdges == 0 && c.badEdges == 0 && c.flippedEdges == 0);  // no cracks: the slicer can close its outlines
+  }
+  CHECK(std::fabs(layerArea(u, nullptr, 10) - 600) < 1);
+  CHECK(std::fabs(layerArea(d, nullptr, 10) - 200) < 1);
+
+  Mesh far = Mesh::makeBox(5, 5, 5);
+  far.translate({100, 0, 0});
+  CHECK(std::fabs(booleanMesh(a, far, BoolOp::Difference).volume() - 8000) < 1e-3);  // untouched
+  CHECK(booleanMesh(a, far, BoolOp::Intersection).empty());
+  CHECK(std::fabs(booleanMesh(a, far, BoolOp::Union).volume() - 8125) < 1e-3);
+}
+
+TEST(boolean_difference_drills_a_sphere) {
+  const Mesh ball = makePrimitive(PrimitiveKind::Sphere, 40, 40, 40);
+  Mesh rod = makePrimitive(PrimitiveKind::Cylinder, 10, 10, 60);
+  rod.translate({0, 0, -10});  // through the whole ball, along Z
+  const Mesh drilled = booleanMesh(ball, rod, BoolOp::Difference);
+  CHECK(!drilled.empty());
+  CHECK(drilled.volume() < ball.volume() - 1000 && drilled.volume() > ball.volume() * 0.6);
+  CHECK(std::fabs(layerArea(ball, nullptr, 20) - layerArea(drilled, nullptr, 20) - 78.5) < 4);  // pi * 5^2
+  BoolReport rep;
+  booleanMesh(ball, rod, BoolOp::Union, &rep, 10);
+  CHECK(rep.tooBig);
 }
 
 TEST(split_shells_takes_a_mesh_apart) {

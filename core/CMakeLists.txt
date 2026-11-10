@@ -25,6 +25,7 @@ add_library(rs_core STATIC
   src/msgpack.cpp
   src/meshtools.cpp
   src/meshcut.cpp
+  src/boolean.cpp
 )
 target_include_directories(rs_core PUBLIC include)
 target_link_libraries(rs_core PUBLIC Threads::Threads)
