@@ -103,6 +103,8 @@ int main(int argc, char** argv) {
   parser.addOption(layerOpt);
   QCommandLineOption primOpt("primitive", "Add a primitive: kind,x,y,z (kind 0 box, 1 cylinder, 2 cone, 3 pyramid, 4 sphere, 5 torus)", "spec");
   parser.addOption(primOpt);
+  QCommandLineOption textOpt("text", "Add a text plate: text,size mm,thickness mm (no commas in the text)", "spec");
+  parser.addOption(textOpt);
   QCommandLineOption cmdOpt("cmd", "Run commands by id (comma separated, e.g. edit.selectAll,tf.hide)", "ids");
   parser.addOption(cmdOpt);
   QCommandLineOption saveProjectOpt("save-project", "After the --cmd commands, save the project into this file", "rsproj");
@@ -258,6 +260,10 @@ int main(int argc, char** argv) {
     const QStringList c = spec.split(',');
     if (c.size() == 4 && c[0].toInt() >= 0 && c[0].toInt() < rs::kPrimitiveKindCount)
       w.addPrimitiveSized(static_cast<rs::PrimitiveKind>(c[0].toInt()), c[1].toDouble(), c[2].toDouble(), c[3].toDouble());
+  }
+  for (const QString& spec : parser.values(textOpt)) {
+    const QStringList c = spec.split(',');
+    if (c.size() == 3) w.addTextSized(c[0], QFont().family(), c[1].toDouble(), c[2].toDouble(), false, false);
   }
   for (const QString& spec : parser.values(holeOpt)) {
     const QStringList c = spec.split(',');

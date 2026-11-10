@@ -130,6 +130,55 @@ TEST(primitives_are_closed_with_the_right_volume) {
   CHECK(makePrimitive(PrimitiveKind::Sphere, 0, -5, 0).volume() > 0);
 }
 
+// Flat outlines extruded: holes, parts inside holes, concave shapes, either direction of the outlines.
+TEST(outlines_are_extruded_with_their_holes) {
+  auto rect = [](double x0, double y0, double x1, double y1, bool ccw = true) {
+    Outline r{{x0, y0}, {x1, y0}, {x1, y1}, {x0, y1}};
+    if (!ccw) std::reverse(r.begin(), r.end());
+    return r;
+  };
+  auto closed = [](const Mesh& m) {  // every edge used once each way
+    std::map<std::pair<uint32_t, uint32_t>, int> use;
+    for (const Tri& t : m.t)
+      for (auto e : {std::make_pair(t.a, t.b), std::make_pair(t.b, t.c), std::make_pair(t.c, t.a)}) ++use[e];
+    for (const auto& kv : use)
+      if (kv.second != 1 || use.count({kv.first.second, kv.first.first}) != 1) return false;
+    return true;
+  };
+  // a plate with a hole: (100 - 16) * 3
+  Mesh m = extrudeOutlines({rect(0, 0, 10, 10), rect(3, 3, 7, 7)}, 3);
+  CHECK(std::fabs(m.volume() - 252) < 1e-9 && closed(m));
+  CHECK(std::fabs(m.bounds().mn.z) < 1e-12 && std::fabs(m.bounds().center().x) < 1e-12 && std::fabs(m.bounds().mx.z - 3) < 1e-12);
+  // the same given the other way round, and the hole first
+  m = extrudeOutlines({rect(3, 3, 7, 7, false), rect(0, 0, 10, 10, false)}, 3);
+  CHECK(std::fabs(m.volume() - 252) < 1e-9 && closed(m));
+  // a frame with a part inside its hole, and a second hole in the part (even-odd)
+  m = extrudeOutlines({rect(0, 0, 10, 10), rect(1, 1, 9, 9), rect(2, 2, 8, 8), rect(4, 4, 6, 6)}, 2);
+  CHECK(std::fabs(m.volume() - ((100 - 64) + (36 - 4)) * 2) < 1e-9 && closed(m));
+  // three holes in one plate
+  m = extrudeOutlines({rect(0, 0, 30, 10), rect(2, 2, 8, 8), rect(12, 2, 18, 8), rect(22, 2, 28, 8)}, 1);
+  CHECK(std::fabs(m.volume() - (300 - 108)) < 1e-9 && closed(m));
+  // a U (concave): area 6 * 5 - 2 * 3 = 24
+  Outline u{{0, 0}, {6, 0}, {6, 5}, {4, 5}, {4, 2}, {2, 2}, {2, 5}, {0, 5}};
+  m = extrudeOutlines({u}, 2);
+  CHECK(std::fabs(m.volume() - 48) < 1e-9 && closed(m));
+  // two separate parts
+  m = extrudeOutlines({rect(0, 0, 2, 2), rect(5, 0, 8, 3)}, 1);
+  CHECK(std::fabs(m.volume() - 13) < 1e-9 && closed(m));
+  // a round letter: a ring of 64-gons
+  Outline outer, inner;
+  for (int i = 0; i < 64; ++i) {
+    const double ang = 2 * 3.14159265358979323846 * i / 64;
+    outer.push_back({5 * std::cos(ang), 5 * std::sin(ang)});
+    inner.push_back({3 * std::cos(ang), 3 * std::sin(ang)});
+  }
+  m = extrudeOutlines({outer, inner}, 1);
+  CHECK(std::fabs(m.volume() - 0.5 * 64 * std::sin(2 * 3.14159265358979323846 / 64) * 16) < 1e-9 && closed(m));
+  // nothing to extrude
+  CHECK(extrudeOutlines({}, 1).empty() && extrudeOutlines({rect(0, 0, 1, 1)}, 0).empty());
+  CHECK(extrudeOutlines({Outline{{0, 0}, {1, 1}}, Outline{{0, 0}, {1, 1}, {2, 2}}}, 1).empty());  // no area
+}
+
 TEST(stl_roundtrip) {
   Mesh m = Mesh::makeBox(5, 6, 7);
   std::string path = tempPath("box.stl"), err;

@@ -22,6 +22,9 @@
 #endif
 #include <QFile>
 #include <QFileDialog>
+#include <QFontComboBox>
+#include <QLineEdit>
+#include <QPainterPath>
 #include <QFileInfo>
 #include <QFormLayout>
 #include <QGridLayout>
@@ -425,6 +428,7 @@ QWidget* MainWindow::buildToolbar() {
   pm->setTitle(u8("Добавить примитив"));
   for (const PrimitiveInfo& p : kPrimitives)
     connect(pm->addAction(u8(p.name)), &QAction::triggered, this, [this, k = p.kind] { addPrimitive(k); });
+  connect(pm->addAction(u8("Текст…")), &QAction::triggered, this, [this] { addTextPrimitive(); });
   prim->setMenu(pm);
   prim->setPopupMode(QToolButton::InstantPopup);
   h->addWidget(prim);
@@ -1815,6 +1819,87 @@ void MainWindow::addPrimitiveSized(rs::PrimitiveKind kind, double x, double y, d
   if (scene_.count() > 1) autoArrange();
   scene_.endBatch();
   if (projectName_.isEmpty()) setProjectName(u8(info->name));
+}
+
+// The outlines of a text in a font, in mm, the baseline at y = 0 and y up. The font is outlined large and scaled
+// down, so that the curves are flattened finely.
+static std::vector<rs::Outline> textOutlines(const QString& text, QFont font, double size) {
+  constexpr int kUnits = 1000;
+  font.setPixelSize(kUnits);
+  QPainterPath path;
+  path.addText(0, 0, font, text);
+  const double k = size / kUnits;
+  std::vector<rs::Outline> out;
+  for (const QPolygonF& poly : path.toSubpathPolygons(QTransform())) {
+    rs::Outline o;
+    for (const QPointF& p : poly) o.push_back({p.x() * k, -p.y() * k});
+    out.push_back(std::move(o));
+  }
+  return out;
+}
+
+bool MainWindow::addTextSized(const QString& text, const QString& family, double size, double thickness, bool bold,
+                              bool italic) {
+  QFont font(family);
+  font.setBold(bold);
+  font.setItalic(italic);
+  const rs::Mesh m = rs::extrudeOutlines(textOutlines(text, font, size), thickness);
+  if (m.empty()) {
+    statusBar()->showMessage(u8("В этом шрифте у текста нет букв, которые можно выдавить"), 6000);
+    return false;
+  }
+  QString name = text.simplified();
+  if (name.size() > 24) name = name.left(24) + "…";
+  scene_.beginBatch();
+  scene_.add(name, m, name);
+  if (scene_.count() > 1) autoArrange();
+  scene_.endBatch();
+  if (projectName_.isEmpty()) setProjectName(name);
+  return true;
+}
+
+void MainWindow::addTextPrimitive() {
+  QSettings s = appSettings();
+  QDialog dlg(this);
+  dlg.setWindowTitle(u8("Текст"));
+  auto* form = new QFormLayout(&dlg);
+  auto* text = new QLineEdit(s.value("text/text", "Text").toString());
+  text->setMinimumWidth(260);
+  auto* font = new QFontComboBox;
+  font->setCurrentFont(QFont(s.value("text/family", QFont().family()).toString()));
+  auto* size = dspin(1, 500, 1, 1);
+  size->setValue(s.value("text/size", 10.0).toDouble());
+  size->setToolTip(u8("Высота шрифта: заглавные буквы примерно на 0,7 от неё"));
+  auto* thick = dspin(0.1, 200, 0.5, 2);
+  thick->setValue(s.value("text/thickness", 2.0).toDouble());
+  auto* bold = new QCheckBox(u8("Жирный"));
+  bold->setChecked(s.value("text/bold", false).toBool());
+  auto* italic = new QCheckBox(u8("Курсив"));
+  italic->setChecked(s.value("text/italic", false).toBool());
+  form->addRow(u8("Текст"), text);
+  form->addRow(u8("Шрифт"), font);
+  form->addRow(u8("Размер шрифта, мм"), size);
+  form->addRow(u8("Высота букв над столом, мм"), thick);
+  auto* style = new QHBoxLayout;
+  style->addWidget(bold);
+  style->addWidget(italic);
+  style->addStretch(1);
+  form->addRow(style);
+  auto* box = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
+  box->button(QDialogButtonBox::Ok)->setText(u8("Добавить"));
+  box->button(QDialogButtonBox::Cancel)->setText(u8("Отмена"));
+  form->addRow(box);
+  connect(box, &QDialogButtonBox::accepted, &dlg, &QDialog::accept);
+  connect(box, &QDialogButtonBox::rejected, &dlg, &QDialog::reject);
+  if (dlg.exec() != QDialog::Accepted || text->text().trimmed().isEmpty()) return;
+  s.setValue("text/text", text->text());
+  s.setValue("text/family", font->currentFont().family());
+  s.setValue("text/size", size->value());
+  s.setValue("text/thickness", thick->value());
+  s.setValue("text/bold", bold->isChecked());
+  s.setValue("text/italic", italic->isChecked());
+  addTextSized(text->text(), font->currentFont().family(), size->value(), thick->value(), bold->isChecked(),
+               italic->isChecked());
 }
 
 // --------------------------------------------------------------------------- quick actions

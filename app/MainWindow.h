@@ -59,6 +59,9 @@ class MainWindow : public QMainWindow {
   bool waitForLoading(int timeoutMs = 600000);
   // Adds a primitive solid with the given bounding-box size (mm) without asking.
   void addPrimitiveSized(rs::PrimitiveKind kind, double x, double y, double z);
+  // A text as a plate of letters: `size` mm is the height of the font's em square, `thickness` the height of the
+  // letters off the plate. False (with a message) when the text has no letters in that font.
+  bool addTextSized(const QString& text, const QString& family, double size, double thickness, bool bold, bool italic);
   void showSlicePage();
   void selectPrinter(const std::string& id);
   SlicePage* slicePage() { return slicePage_; }
@@ -165,6 +168,7 @@ class MainWindow : public QMainWindow {
   void pasteModels();
   void copyDialog();
   void addPrimitive(rs::PrimitiveKind kind);
+  void addTextPrimitive();
   void runQuickActions();
   void editQuickActions();
   void setProjectName(const QString& name);
