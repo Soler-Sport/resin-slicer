@@ -22,6 +22,40 @@ const std::vector<rs::Vec3>& verts(const Scene& s, int i) { return s.at(i).world
 
 }  // namespace
 
+TEST(cutting_and_splitting_models) {
+  Scene s;
+  const int a = addBox(s, 20);
+  s.at(a).pl.position.x = 40;
+  s.touch(a);
+  CHECK(s.cutModel(a, {0, 0, 100}, {0, 0, 1}) == 0);  // misses
+  CHECK(s.count() == 1);
+
+  CHECK(s.cutModel(a, {40, 0, 8}, {0, 0, 1}) == 2);
+  CHECK(s.count() == 2 && s.selectedCount() == 2);
+  const rs::Box top = s.at(0).box, bottom = s.at(1).box;
+  CHECK(std::fabs(top.size().z - 12) < 1e-9 && std::fabs(bottom.size().z - 8) < 1e-9);
+  CHECK(std::fabs(top.mn.z) < 1e-9 && std::fabs(bottom.mn.z) < 1e-9);  // both rest on the platform
+  CHECK(top.mx.x <= bottom.mn.x || bottom.mx.x <= top.mn.x);          // and do not overlap from above
+  CHECK(std::fabs(top.center().x - 40) < 1e-9);                       // the first stays where the model stood
+  s.undo();
+  CHECK(s.count() == 1 && std::fabs(s.at(0).box.size().z - 20) < 1e-9);  // one undo step brings the model back
+
+  CHECK(s.cutModel(0, {40, 0, 8}, {0, 0, 1}, Scene::CutKeep::Above) == 1);
+  CHECK(s.count() == 1 && std::fabs(s.at(0).box.size().z - 12) < 1e-9);
+
+  // two separate boxes in one model fall apart
+  Scene t;
+  rs::Mesh two = rs::Mesh::makeBox(10, 10, 10);
+  rs::Mesh other = rs::Mesh::makeBox(6, 6, 6);
+  other.translate({30, 0, 0});
+  two.append(other);
+  t.add("two", two);
+  CHECK(t.splitModel(0) == 2);
+  CHECK(t.count() == 2 && std::fabs(t.at(0).box.size().x - 10) < 1e-9 && std::fabs(t.at(1).box.size().x - 6) < 1e-9);
+  CHECK(std::fabs(t.at(1).box.center().x - t.at(0).box.center().x - 30) < 1e-9);  // they keep their places
+  CHECK(t.splitModel(0) == 1 && t.count() == 2);
+}
+
 TEST(selection_rules) {
   Scene s;
   for (int i = 0; i < 3; ++i) addBox(s);

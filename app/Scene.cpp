@@ -5,6 +5,7 @@
 #include <cmath>
 
 #include "rs/job.h"
+#include "rs/meshcut.h"
 
 namespace {
 
@@ -405,6 +406,82 @@ int Scene::duplicate(int i) {
   sel_ = idx;
   notify(true, true);
   return idx;
+}
+
+namespace {
+// A piece cut from a model: it keeps its place on the plate (the mesh is already in world coordinates).
+void placeLikeWorld(ModelItem& it, const rs::Mesh& world) {
+  const rs::Box b = world.bounds();
+  it.pl.position.x = b.center().x;
+  it.pl.position.y = b.center().y;
+}
+}  // namespace
+
+int Scene::cutModel(int i, const rs::Vec3& point, const rs::Vec3& normal, CutKeep keep, QString* why) {
+  if (i < 0 || i >= count()) return 0;
+  const ModelItem src = items_[static_cast<size_t>(i)];
+  rs::CutResult r = rs::cutMesh(src.world, point, normal);
+  if (r.above.empty() || r.below.empty()) {
+    if (why) *why = lang::tr("Плоскость не пересекает модель");
+    return 0;
+  }
+  struct Piece {
+    rs::Mesh mesh;
+    QString suffix;
+  };
+  std::vector<Piece> pieces;
+  if (keep != CutKeep::Below) pieces.push_back({std::move(r.above), lang::tr(" (верх)")});
+  if (keep != CutKeep::Above) pieces.push_back({std::move(r.below), lang::tr(" (низ)")});
+
+  beginBatch();
+  std::vector<int> made;
+  rs::Box first;
+  for (Piece& p : pieces) {
+    const rs::Mesh world = p.mesh;
+    const int idx = add(src.name + p.suffix, std::move(p.mesh), src.fileName);
+    ModelItem& it = items_[static_cast<size_t>(idx)];
+    it.visible = src.visible;
+    placeLikeWorld(it, world);
+    recompute(idx);
+    if (!made.empty()) {  // the second part: out of the way of the first when they overlap from above
+      const rs::Box a = first, b = it.box;
+      if (a.mn.x < b.mx.x && b.mn.x < a.mx.x && a.mn.y < b.mx.y && b.mn.y < a.mx.y) {
+        it.pl.position.x += a.mx.x + 5.0 - b.mn.x;
+        recompute(idx);
+      }
+    } else {
+      first = it.box;
+    }
+    made.push_back(idx);
+  }
+  remove(i);
+  std::vector<int> rows;
+  for (int m : made) rows.push_back(m - 1);  // the original stood before them
+  setSelection(rows);
+  endBatch();
+  return static_cast<int>(made.size());
+}
+
+int Scene::splitModel(int i) {
+  if (i < 0 || i >= count()) return 0;
+  const ModelItem src = items_[static_cast<size_t>(i)];
+  std::vector<rs::Mesh> parts = rs::splitShells(src.world);
+  if (parts.size() < 2) return parts.empty() ? 0 : 1;
+  beginBatch();
+  std::vector<int> made;
+  int n = 0;
+  for (rs::Mesh& m : parts) {
+    const rs::Mesh world = m;
+    const int idx = add(src.name + lang::tr(" (часть %1)").arg(++n), std::move(m), src.fileName);
+    items_[static_cast<size_t>(idx)].visible = src.visible;
+    placeLikeWorld(items_[static_cast<size_t>(idx)], world);
+    recompute(idx);
+    made.push_back(idx - 1);
+  }
+  remove(i);
+  setSelection(made);
+  endBatch();
+  return n;
 }
 
 void Scene::duplicateSelected() {

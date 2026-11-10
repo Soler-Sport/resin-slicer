@@ -1401,6 +1401,27 @@ void MainWindow::buildCommands() {
   addCmd(mModel, gModel, "tf.mirror", u8("Зеркало (по X)"), "Ctrl+I", [this, need] {
     if (need()) scene_.mirrorSelected();
   });
+  addCmd(mModel, gModel, "model.cut", u8("Разрезать плоскостью…"), "Ctrl+Shift+X", [this, need] {
+    if (need()) cutDialog();
+  });
+  addCmd(mModel, gModel, "model.split", u8("Разделить на части"), "", [this, need] {
+    if (!need()) return;
+    scene_.beginBatch();
+    int made = 0, models = 0;
+    const std::vector<int> rows = scene_.selection();
+    for (auto it = rows.rbegin(); it != rows.rend(); ++it) {  // from the end: the rows before stay where they are
+      const int n = scene_.splitModel(*it);
+      if (n > 1) {
+        made += n;
+        ++models;
+      }
+    }
+    scene_.endBatch();
+    const QString line = made ? u8("Разделено моделей: %1, частей: %2").arg(models).arg(made)
+                              : u8("Модель цельная: делить нечего");
+    showToast({line}, made > 0);
+    statusBar()->showMessage(line, 5000);
+  });
   addCmd(mModel, gModel, "tf.align", u8("Положить на платформу"), "Ctrl+F", [this, need] {
     if (need()) scene_.dropSelectedToPlatform();
   });
@@ -1927,6 +1948,69 @@ void MainWindow::addTextPrimitive() {
   s.setValue("text/italic", italic->isChecked());
   addTextSized(text->text(), font->currentFont().family(), size->value(), thick->value(), bold->isChecked(),
                italic->isChecked());
+}
+
+// --------------------------------------------------------------------------- cut
+
+void MainWindow::cutDialog() {
+  const int row = scene_.selected();
+  if (row < 0 || row >= scene_.count()) return;
+  const rs::Box box = scene_.at(row).box;
+  QDialog dlg(this);
+  dlg.setWindowTitle(u8("Разрез плоскостью"));
+  auto* form = new QFormLayout(&dlg);
+  auto* note = new QLabel(u8("Модель режется плоскостью, обе части закрываются ровной крышкой. Поддержки и дренажные "
+                             "отверстия модели снимаются: к новой форме они не подходят."));
+  note->setWordWrap(true);
+  note->setMinimumWidth(340);
+  note->setObjectName("muted");
+  form->addRow(note);
+  auto* axis = new QComboBox;
+  axis->addItem(u8("Горизонтальная (по высоте Z)"), 2);
+  axis->addItem(u8("Вертикальная, поперёк X"), 0);
+  axis->addItem(u8("Вертикальная, поперёк Y"), 1);
+  form->addRow(u8("Плоскость"), axis);
+  auto* pos = new QDoubleSpinBox;
+  pos->setDecimals(2);
+  pos->setSuffix(u8(" мм"));
+  form->addRow(u8("Положение"), pos);
+  auto* hint = new QLabel;
+  hint->setObjectName("muted");
+  form->addRow(hint);
+  auto* keep = new QComboBox;
+  keep->addItem(u8("Обе части"), static_cast<int>(Scene::CutKeep::Both));
+  keep->addItem(u8("Только верхнюю (по направлению нормали)"), static_cast<int>(Scene::CutKeep::Above));
+  keep->addItem(u8("Только нижнюю"), static_cast<int>(Scene::CutKeep::Below));
+  form->addRow(u8("Оставить"), keep);
+  auto* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
+  buttons->button(QDialogButtonBox::Ok)->setText(u8("Разрезать"));
+  buttons->button(QDialogButtonBox::Cancel)->setText(u8("Отмена"));
+  form->addRow(buttons);
+
+  auto lo = [&](int a) { return a == 0 ? box.mn.x : a == 1 ? box.mn.y : box.mn.z; };
+  auto hi = [&](int a) { return a == 0 ? box.mx.x : a == 1 ? box.mx.y : box.mx.z; };
+  auto refresh = [&] {
+    const int a = axis->currentData().toInt();
+    pos->setRange(lo(a), hi(a));
+    pos->setValue((lo(a) + hi(a)) / 2);
+    hint->setText(u8("Модель занимает от %1 до %2 мм по этой оси.").arg(lo(a), 0, 'f', 2).arg(hi(a), 0, 'f', 2));
+  };
+  connect(axis, qOverload<int>(&QComboBox::currentIndexChanged), &dlg, refresh);
+  refresh();
+  connect(buttons, &QDialogButtonBox::accepted, &dlg, &QDialog::accept);
+  connect(buttons, &QDialogButtonBox::rejected, &dlg, &QDialog::reject);
+  if (dlg.exec() != QDialog::Accepted) return;
+
+  const int a = axis->currentData().toInt();
+  const rs::Vec3 normal{a == 0 ? 1.0 : 0.0, a == 1 ? 1.0 : 0.0, a == 2 ? 1.0 : 0.0};
+  const rs::Vec3 point = normal * pos->value();
+  QString why;
+  QApplication::setOverrideCursor(Qt::WaitCursor);
+  const int made = scene_.cutModel(row, point, normal, static_cast<Scene::CutKeep>(keep->currentData().toInt()), &why);
+  QApplication::restoreOverrideCursor();
+  const QString line = made ? u8("Разрез: моделей %1").arg(made) : why;
+  showToast({line}, made > 0);
+  statusBar()->showMessage(line, 5000);
 }
 
 // --------------------------------------------------------------------------- calibration

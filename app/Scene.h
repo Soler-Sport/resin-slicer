@@ -117,6 +117,14 @@ class Scene : public QObject {
   int fillPlatform(double platformX, double platformY, double gap, double margin, double cx = 0, double cy = 0);
   // How many copies fillPlatform would make for the current selection.
   int fillCount(double platformX, double platformY, double gap, double margin) const;
+  // Cuts model i with the plane through `point` (world coordinates) with the given normal: the parts it keeps replace
+  // the model (one undo step), each closed by a cap and resting on the platform where it stood; when both are kept
+  // and would overlap seen from above, the lower one moves aside. Supports and drain holes of the model go (they
+  // would not fit the new shapes). Returns the number of models made, 0 when the plane misses the model.
+  enum class CutKeep { Both, Above, Below };
+  int cutModel(int i, const rs::Vec3& point, const rs::Vec3& normal, CutKeep keep = CutKeep::Both, QString* why = nullptr);
+  // Replaces model i by its separate pieces (one undo step); returns their number, 1 when it is whole already.
+  int splitModel(int i);
   // Call after editing `pl`, `lift` or `visible` of item i.
   void touch(int i);
   void setSelectedVisible(bool on);

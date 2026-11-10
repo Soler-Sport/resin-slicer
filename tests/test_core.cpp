@@ -28,6 +28,7 @@
 #include "rs/calibration.h"
 #include "rs/chitubox_project.h"
 #include "rs/lychee_project.h"
+#include "rs/meshcut.h"
 #include "rs/vuf.h"
 #include "test_main.h"
 
@@ -1962,6 +1963,73 @@ TEST(supports_give_the_same_on_any_number_of_threads) {
            r.first[i].tip.z == r.second[i].tip.z && r.first[i].knee.x == r.second[i].knee.x &&
            r.first[i].knee.y == r.second[i].knee.y && r.first[i].base.z == r.second[i].base.z;
   CHECK(same);
+}
+
+TEST(cut_box_gives_two_closed_parts_with_the_right_volumes) {
+  const Mesh box = Mesh::makeBox(20, 20, 20);
+  const CutResult r = cutMesh(box, {0, 0, 7}, {0, 0, 1});
+  CHECK(r.capLoops == 1);
+  CHECK(std::fabs(r.above.volume() - 20 * 20 * 13) < 1e-6);
+  CHECK(std::fabs(r.below.volume() - 20 * 20 * 7) < 1e-6);
+  for (const Mesh* m : {&r.above, &r.below}) {
+    const MeshCheck c = checkMesh(*m);
+    CHECK(c.openEdges == 0 && c.badEdges == 0 && c.flippedEdges == 0);
+  }
+  CHECK(std::fabs(r.above.bounds().mn.z - 7) < 1e-9 && std::fabs(r.below.bounds().mx.z - 7) < 1e-9);
+
+  // a plane that misses the part leaves it whole on one side
+  const CutResult miss = cutMesh(box, {0, 0, 30}, {0, 0, 1});
+  CHECK(miss.above.empty() && std::fabs(miss.below.volume() - 8000) < 1e-6);
+  // a plane through the middle of a face: the face is replaced by the cap
+  const CutResult onFace = cutMesh(box, {0, 0, 20}, {0, 0, 1});
+  CHECK(onFace.above.empty() && std::fabs(onFace.below.volume() - 8000) < 1e-6);
+  CHECK(checkMesh(onFace.below).openEdges == 0);
+}
+
+TEST(cut_slanted_through_a_sphere_and_a_torus_stays_closed) {
+  const Mesh ball = makePrimitive(PrimitiveKind::Sphere, 40, 40, 40);
+  const CutResult r = cutMesh(ball, {3, 1, 20}, {0.3, 0.2, 1});
+  CHECK(r.capLoops == 1);
+  CHECK(std::fabs(r.above.volume() + r.below.volume() - ball.volume()) < 1e-6 * ball.volume());
+  CHECK(checkMesh(r.above).openEdges == 0 && checkMesh(r.below).openEdges == 0);
+  CHECK(checkMesh(r.above).flippedEdges == 0 && checkMesh(r.below).flippedEdges == 0);
+
+  const Mesh ring = makePrimitive(PrimitiveKind::Torus, 40, 40, 10);
+  const Box rb = ring.bounds();
+  const CutResult t = cutMesh(ring, {rb.center().x, rb.center().y, rb.center().z}, {1, 0, 0});  // through the hole
+  CHECK(t.capLoops == 2);
+  CHECK(std::fabs(t.above.volume() + t.below.volume() - ring.volume()) < 1e-6 * ring.volume());
+  CHECK(checkMesh(t.above).openEdges == 0 && checkMesh(t.below).openEdges == 0);
+}
+
+TEST(cut_through_a_hollow_part_leaves_the_cavity_open) {
+  const Mesh box = Mesh::makeBox(20, 20, 20);
+  HollowOptions o;
+  o.wall = 2;
+  Mesh hollow = box;
+  hollow.append(hollowShell(box, o));
+  const double volume = hollow.volume();
+  const CutResult r = cutMesh(hollow, {0, 0, 10}, {0, 0, 1});
+  CHECK(r.capLoops == 1);  // one ring: an outline with the outline of the cavity as its hole
+  CHECK(std::fabs(r.above.volume() + r.below.volume() - volume) < 1e-6 * box.volume());
+  CHECK(checkMesh(r.above).openEdges == 0 && checkMesh(r.below).openEdges == 0);
+  // the cap is a ring: a layer just above the cut is the walls only
+  CHECK(std::fabs(layerArea(r.above, nullptr, 10.2) - 144) < 144 * 0.05);
+}
+
+TEST(split_shells_takes_a_mesh_apart) {
+  Mesh a = Mesh::makeBox(10, 10, 10), b = Mesh::makeBox(4, 4, 4), c = Mesh::makeBox(2, 2, 2);
+  b.translate({30, 0, 0});
+  c.translate({0, 30, 0});
+  Mesh all = a;
+  all.append(b);
+  all.append(c);
+  const std::vector<Mesh> parts = splitShells(all);
+  CHECK(parts.size() == 3);
+  CHECK(std::fabs(parts[0].volume() - 1000) < 1e-9);
+  CHECK(std::fabs(parts[2].volume() - 8) < 1e-9);
+  CHECK(splitShells(a).size() == 1);
+  CHECK(splitShells(Mesh{}).empty());
 }
 
 int main() {

@@ -170,6 +170,7 @@ class MainWindow : public QMainWindow {
   void addPrimitive(rs::PrimitiveKind kind);
   void addTextPrimitive();
   QAction *measureAct_ = nullptr, *dimsAct_ = nullptr;  // the ruler and the dimensions of the selection
+  void cutDialog();          // cut the selected model with a plane
   void calibrationDialog();  // the exposure matrix test print
   void runQuickActions();
   void editQuickActions();
