@@ -184,6 +184,9 @@ int cmdSlice(int argc, char** argv) {
     else if (a == "--transition") job.print.transitionLayers = std::atoi(val());
     else if (a == "--aa") job.print.antiAlias = std::atoi(val());
     else if (a == "--gray") job.print.grayLevels = std::atoi(val());
+    else if (a == "--offset") job.print.contourOffset = std::atof(val());
+    else if (a == "--foot") job.print.footShrink = std::atof(val());
+    else if (a == "--foot-fade") job.print.footFade = std::atoi(val());
     else if (a == "--scale") scale = std::atof(val());
     else if (a == "--gap") gap = std::atof(val());
     else if (a == "--threads") ctl.threads = std::atoi(val());

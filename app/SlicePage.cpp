@@ -107,6 +107,15 @@ void SlicePage::buildUi() {
   lift2Speed_ = dspin(0, 1000, 10, 2);
   aa_ = new QComboBox;
   graylevels::fill(aa_);
+  contourOffset_ = dspin(-1, 1, 0.01, 2);
+  contourOffset_->setToolTip(lang::tr("Сдвиг края каждого слоя: минус сжимает деталь, плюс расширяет. Против засветки, "
+                                      "из-за которой детали выходят толще, ставят небольшой минус (около −0,03)"));
+  footShrink_ = dspin(0, 1, 0.01, 2);
+  footShrink_->setToolTip(lang::tr("Дополнительное сжатие края на нижних слоях: они светятся дольше и расплываются "
+                                   "«слоновьей ногой»"));
+  footFade_ = new QSpinBox;
+  footFade_->setRange(0, 100);
+  footFade_->setToolTip(lang::tr("Сколько слоёв над нижними сжатие линейно сходит на нет"));
 
   lv->addWidget(caption(lang::tr("Профиль печати")));
   profileBox_ = new QComboBox;
@@ -133,6 +142,12 @@ void SlicePage::buildUi() {
   auto* f4 = new QFormLayout;
   f4->addRow(lang::tr("Сглаживание"), aa_);
   lv->addLayout(f4);
+  lv->addWidget(caption(lang::tr("Компенсация засветки, мм")));
+  auto* f5 = new QFormLayout;
+  f5->addRow(lang::tr("Края всех слоёв"), contourOffset_);
+  f5->addRow(lang::tr("Слоновья нога"), footShrink_);
+  f5->addRow(lang::tr("Затухание, слоёв"), footFade_);
+  lv->addLayout(f5);
   lv->addStretch();
   auto* printerBtn = new QPushButton(lang::tr("Все параметры принтера и печати…"));
   connect(printerBtn, &QPushButton::clicked, this, [this] {
@@ -240,9 +255,9 @@ void SlicePage::buildUi() {
   auto touched = [this] {
     if (!updating_) pullProfile();
   };
-  for (auto* s : {layerH_, exposure_, bottomExposure_, lift1_, lift1Speed_, lift2_, lift2Speed_})
+  for (auto* s : {layerH_, exposure_, bottomExposure_, lift1_, lift1Speed_, lift2_, lift2Speed_, contourOffset_, footShrink_})
     connect(s, qOverload<double>(&QDoubleSpinBox::valueChanged), this, touched);
-  for (auto* s : {bottomLayers_, transition_}) connect(s, qOverload<int>(&QSpinBox::valueChanged), this, touched);
+  for (auto* s : {bottomLayers_, transition_, footFade_}) connect(s, qOverload<int>(&QSpinBox::valueChanged), this, touched);
   connect(aa_, qOverload<int>(&QComboBox::currentIndexChanged), this, touched);
   connect(slider_, &QSlider::valueChanged, this, &SlicePage::renderLayer);
   connect(goBtn_, &QPushButton::clicked, this, [this] {
@@ -455,6 +470,9 @@ void SlicePage::pullProfile() {
   p.liftHeight2 = p.bottomLiftHeight2 = lift2_->value();
   p.liftSpeed2 = p.bottomLiftSpeed2 = lift2Speed_->value();
   graylevels::store(aa_, p);
+  p.contourOffset = contourOffset_->value();
+  p.footShrink = footShrink_->value();
+  p.footFade = footFade_->value();
   state_->save();
   stale_ = true;
   emit profileChanged();
@@ -476,6 +494,9 @@ void SlicePage::refresh() {
   lift2_->setValue(p.liftHeight2);
   lift2Speed_->setValue(p.liftSpeed2);
   graylevels::show(aa_, p);
+  contourOffset_->setValue(p.contourOffset);
+  footShrink_->setValue(p.footShrink);
+  footFade_->setValue(p.footFade);
   updating_ = false;
 
   mesh_ = scene_->combinedWorld();
@@ -559,6 +580,7 @@ void SlicePage::renderLayer(int layer1) {
   const int idx = std::clamp(layer1, 1, layerCount_) - 1;
   std::vector<rs::Contour> cs, cut;
   slicer_->slice(idx, cs);
+  rs::offsetContours(cs, rs::layerOffset(state_->print, idx));  // the layer as it will be exposed
   if (cutSlicer_) cutSlicer_->slice(idx, cut);
   rs::RasterSpec spec;
   spec.width = std::max(1000, std::min(3000, pr.xres));  // enough pixels to look at an enlarged layer

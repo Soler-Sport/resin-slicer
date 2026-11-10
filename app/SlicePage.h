@@ -94,7 +94,8 @@ class SlicePage : public QWidget {
   AppState* state_;
 
   QDoubleSpinBox *layerH_, *exposure_, *bottomExposure_, *lift1_, *lift1Speed_, *lift2_, *lift2Speed_;
-  QSpinBox *bottomLayers_, *transition_;
+  QSpinBox *bottomLayers_, *transition_, *footFade_;
+  QDoubleSpinBox *contourOffset_, *footShrink_;
   QComboBox* aa_;
   LayerView* view_;
   QSlider* slider_;

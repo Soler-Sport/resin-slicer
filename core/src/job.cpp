@@ -133,6 +133,7 @@ bool sliceToFile(const SliceJobInput& in, const std::string& outPath, JobControl
       if (i >= layerCount) return;
       SliceStats st;
       slicer.slice(i, contours, &st);
+      offsetContours(contours, layerOffset(in.print, i));
       openChains += st.openChains;
       if (cutSlicer) cutSlicer->slice(i, cuts);
 

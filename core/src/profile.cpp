@@ -66,4 +66,14 @@ double estimateJobSeconds(const PrintProfile& p, const PrinterProfile& printer, 
   return total;
 }
 
+double layerOffset(const PrintProfile& p, int index) {
+  double shrink = 0;
+  if (p.footShrink > 0) {
+    if (index < p.bottomLayers) shrink = p.footShrink;
+    else if (p.footFade > 0 && index < p.bottomLayers + p.footFade)
+      shrink = p.footShrink * (1.0 - static_cast<double>(index - p.bottomLayers + 1) / (p.footFade + 1));
+  }
+  return p.contourOffset - shrink;
+}
+
 }  // namespace rs

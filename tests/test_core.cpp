@@ -437,6 +437,132 @@ TEST(slice_box_contours_and_raster) {
   CHECK(dec == bmp);
 }
 
+// Moving the edge of a layer: grow and shrink, holes the other way, the same for either direction of the outlines.
+TEST(contours_are_offset_by_the_compensation) {
+  auto area = [](const std::vector<Contour>& cs) {  // what a non-zero fill covers here: outer minus holes
+    double sum = 0;
+    for (const Contour& c : cs) {
+      double a = 0;
+      for (size_t i = 0; i < c.size(); ++i) a += c[i].x * c[(i + 1) % c.size()].y - c[(i + 1) % c.size()].x * c[i].y;
+      sum += a / 2;
+    }
+    return sum;
+  };
+  auto rect = [](double x0, double y0, double x1, double y1, bool ccw) {
+    Contour c{{x0, y0}, {x1, y0}, {x1, y1}, {x0, y1}};
+    if (!ccw) std::reverse(c.begin(), c.end());
+    return c;
+  };
+  for (bool ccw : {true, false}) {  // outer boundaries counter-clockwise or the other way round: the same result
+    std::vector<Contour> plate{rect(0, 0, 10, 10, ccw), rect(3, 3, 7, 7, !ccw)};  // 100 - 16
+    const double sign = ccw ? 1 : -1;
+    CHECK(std::fabs(sign * area(plate) - 84) < 1e-9);
+    std::vector<Contour> grown = plate;
+    offsetContours(grown, 0.5);  // 11 x 11 with a 3 x 3 hole
+    CHECK(grown.size() == 2 && std::fabs(sign * area(grown) - (121 - 9)) < 1e-9);
+    std::vector<Contour> shrunk = plate;
+    offsetContours(shrunk, -0.5);  // 9 x 9 with a 5 x 5 hole
+    CHECK(shrunk.size() == 2 && std::fabs(sign * area(shrunk) - (81 - 25)) < 1e-9);
+    std::vector<Contour> same = plate;
+    offsetContours(same, 0);
+    CHECK(same.size() == 2 && area(same) == area(plate));  // a zero offset leaves the layer alone
+    // a hole closes up when it is grown over, and the plate goes (hole and all) when it is shrunk past half its width
+    std::vector<Contour> closed = plate;
+    offsetContours(closed, 2.5);
+    CHECK(closed.size() == 1 && std::fabs(sign * area(closed) - 15 * 15) < 1e-9);
+    std::vector<Contour> gone = plate;
+    offsetContours(gone, -5.5);
+    CHECK(gone.empty());
+  }
+  // a concave L (area 27): arms 3 wide, shrunk by 0.5 they are 2 wide (area 16), grown by 0.5 they are 4 wide (40)
+  Contour l{{0, 0}, {6, 0}, {6, 3}, {3, 3}, {3, 6}, {0, 6}};
+  std::vector<Contour> shape{l};
+  offsetContours(shape, -0.5);
+  CHECK(shape.size() == 1 && std::fabs(area(shape) - 16) < 1e-9);
+  shape = {l};
+  offsetContours(shape, 0.5);
+  CHECK(shape.size() == 1 && std::fabs(area(shape) - 40) < 1e-9);
+  // a thin strip, 1 mm wide, vanishes when shrunk by 0.6 and stays when shrunk by 0.4
+  std::vector<Contour> strip{rect(0, 0, 20, 1, true)};
+  offsetContours(strip, -0.4);
+  CHECK(strip.size() == 1 && std::fabs(area(strip) - 19.2 * 0.2) < 1e-9);
+  strip = {rect(0, 0, 20, 1, true)};
+  offsetContours(strip, -0.6);
+  CHECK(strip.empty());
+  // a sharp spike does not run away: every point stays within a few offsets of the original
+  Contour spike{{0, 0}, {10, 0}, {5, 0.01}, {10, 5}, {0, 5}};
+  std::vector<Contour> sp{spike};
+  offsetContours(sp, 0.2);
+  for (const Contour& c : sp)
+    for (const Vec2& v : c) CHECK(std::isfinite(v.x) && std::isfinite(v.y) && v.x > -1 && v.x < 11 && v.y > -1 && v.y < 6);
+  // on a sliced box: 10 x 10 shrunk by 0.25 is 9.5 x 9.5, wherever the layer is
+  const Mesh box = Mesh::makeBox(10, 10, 2);
+  MeshSlicer slicer(box, 0.05, MeshSlicer::layerCountFor(2, 0.05));
+  std::vector<Contour> cs;
+  slicer.slice(3, cs);
+  CHECK(std::fabs(std::fabs(area(cs)) - 100) < 1e-6);
+  offsetContours(cs, -0.25);
+  CHECK(std::fabs(std::fabs(area(cs)) - 90.25) < 1e-6);
+
+  // the offset of a layer: the compensation for all, less the shrink of the bottom layers, fading out after them
+  PrintProfile pr;
+  pr.bottomLayers = 3;
+  pr.contourOffset = 0.04;
+  pr.footShrink = 0.2;
+  pr.footFade = 4;
+  CHECK(std::fabs(layerOffset(pr, 0) - (0.04 - 0.2)) < 1e-12 && std::fabs(layerOffset(pr, 2) - (0.04 - 0.2)) < 1e-12);
+  CHECK(std::fabs(layerOffset(pr, 3) - (0.04 - 0.2 * 0.8)) < 1e-12 && std::fabs(layerOffset(pr, 6) - (0.04 - 0.2 * 0.2)) < 1e-12);
+  CHECK(std::fabs(layerOffset(pr, 7) - 0.04) < 1e-12 && std::fabs(layerOffset(pr, 500) - 0.04) < 1e-12);
+  pr.footFade = 0;
+  CHECK(std::fabs(layerOffset(pr, 3) - 0.04) < 1e-12);
+  pr.footShrink = 0;
+  CHECK(std::fabs(layerOffset(pr, 0) - 0.04) < 1e-12);
+}
+
+// The compensation reaches the file: a 20 x 20 box sliced with the edge pulled in has less area in the layers asked for.
+TEST(compensation_changes_the_layers_it_is_asked_for) {
+  auto cured = [](const PrintProfile& print, std::vector<double>& perLayer) {
+    SliceJobInput in;
+    in.mesh = Mesh::makeBox(20, 20, 1);
+    in.printer = smallPrinter();
+    in.print = print;
+    in.print.antiAlias = 4;
+    in.resin = defaultResin();
+    const std::string path = tempPath("offset.goo");
+    std::string err;
+    SliceReport rep;
+    CHECK(sliceToGoo(in, path, nullptr, &rep, err));
+    GooInfo g;
+    CHECK(readGooInfo(path, g, err));
+    for (uint32_t i = 0; i < g.layerCount; ++i) {
+      std::vector<uint8_t> lv;
+      CHECK(readGooLayer(path, g, i, lv, err));
+      double sum = 0;
+      for (uint8_t v : lv) sum += v;
+      perLayer.push_back(sum / ((1 << g.pixelBitWidth) - 1) * (in.printer.sizeX / in.printer.xres) *
+                         (in.printer.sizeY / in.printer.yres));
+    }
+  };
+  PrintProfile base = defaultPrintProfile();
+  base.layerHeight = 0.1;
+  base.bottomLayers = 2;
+  std::vector<double> plain, comp, grown;
+  cured(base, plain);
+  PrintProfile p = base;
+  p.footShrink = 0.2;
+  p.footFade = 2;
+  cured(p, comp);
+  CHECK(plain.size() == comp.size() && plain.size() >= 8);
+  CHECK(std::fabs(plain[0] - 400) < 1 && std::fabs(plain[5] - 400) < 1);
+  CHECK(std::fabs(comp[0] - 19.6 * 19.6) < 1 && std::fabs(comp[1] - 19.6 * 19.6) < 1);  // bottom layers: 0.2 in each side
+  CHECK(comp[2] > comp[1] && comp[3] > comp[2] && comp[3] < plain[3]);                    // then the shrink fades out
+  CHECK(std::fabs(comp[5] - plain[5]) < 1e-6);
+  p = base;
+  p.contourOffset = 0.1;  // grows every layer by 0.1 each side
+  cured(p, grown);
+  CHECK(std::fabs(grown[0] - 20.2 * 20.2) < 1 && std::fabs(grown[5] - 20.2 * 20.2) < 1);
+}
+
 TEST(hole_is_preserved) {
   // A 20x20x4 block with a 6x6 through hole: build as outer box plus inverted inner box.
   Mesh outer = Mesh::makeBox(20, 20, 4);

@@ -106,6 +106,12 @@ struct PrintProfile {
   // Exposure ramp over the transition layers: k/T (reaches the normal value on the last transition
   // layer) or k/(T+1) (one more step, as the Saturn slicer does).
   bool transitionExclusiveEnd = false;
+  // Compensation of the light bleeding past the mask (mm). contourOffset moves the edge of every layer (positive grows
+  // the part, negative shrinks it). footShrink pulls the edge in further on the bottom layers, which are exposed longest
+  // and spread into an "elephant foot"; over the next footFade layers the extra shrink fades out linearly.
+  double contourOffset = 0;
+  double footShrink = 0;
+  int footFade = 0;
 };
 
 struct LayerParams {
@@ -123,6 +129,8 @@ ResinProfile defaultResin();
 // Parameters for layer `index` (0 based): bottom layers, then a linear exposure ramp over the
 // transition layers, then normal layers.
 LayerParams layerParams(const PrintProfile& p, int index);
+// How far the edge of layer `index` (0 based) is moved, mm: contourOffset less the foot shrink of that layer.
+double layerOffset(const PrintProfile& p, int index);
 // Seconds a layer takes: exposure + waits + all lift/retract moves.
 double estimateLayerSeconds(const LayerParams& lp);
 // Whole-job estimate for `layerCount` layers, including the printer's calibrated per-layer overhead.

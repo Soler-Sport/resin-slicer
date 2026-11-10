@@ -12,6 +12,13 @@ namespace rs {
 // outer boundaries and holes have opposite orientation, so a non-zero fill rule gives the cross section.
 using Contour = std::vector<Vec2>;
 
+// Moves the edges of a layer sideways by `d` mm: positive grows the solid (outer boundaries go out, holes close up),
+// negative shrinks it. Corners are mitred (at most three times d out), edges turned over by the move are collapsed, and
+// a contour that shrinks to nothing or turns inside out is dropped. Meant for compensations of a few tenths of a
+// millimetre; features thinner than 2 * |d| vanish. The side of the material comes from the layer itself: the contour
+// of the largest area is an outer boundary.
+void offsetContours(std::vector<Contour>& contours, double d);
+
 struct SliceStats {
   int openChains = 0;  // chains that never closed (non-watertight mesh)
 };

@@ -123,4 +123,122 @@ void MeshSlicer::slice(int layer, std::vector<Contour>& out, SliceStats* stats) 
   }
 }
 
+namespace {
+
+double signedArea(const Contour& c) {
+  double a = 0;
+  for (size_t i = 0; i < c.size(); ++i) {
+    const Vec2 &p = c[i], &q = c[(i + 1) % c.size()];
+    a += p.x * q.y - q.x * p.y;
+  }
+  return a / 2;
+}
+
+}  // namespace
+
+void offsetContours(std::vector<Contour>& contours, double d) {
+  if (contours.empty() || !(std::fabs(d) > 1e-9)) return;
+  double widest = 0;
+  for (const Contour& c : contours) {
+    const double a = signedArea(c);
+    if (std::fabs(a) > std::fabs(widest)) widest = a;
+  }
+  if (widest == 0) return;
+  // Material lies on the left of a counter-clockwise outer boundary (and of a clockwise hole); the other way round when
+  // the outer boundaries run clockwise. `out` is the unit normal pointing away from the material.
+  const double side = widest > 0 ? 1.0 : -1.0;
+  constexpr double kMiter = 3.0;
+
+  struct Vertex {
+    Vec2 q;     // where the corner went
+    Vec2 next;  // unit direction of the original edge to the next vertex
+  };
+  std::vector<Contour> result;
+  result.reserve(contours.size());
+  for (const Contour& in : contours) {
+    Contour p;
+    for (const Vec2& v : in)
+      if (p.empty() || std::hypot(v.x - p.back().x, v.y - p.back().y) > 1e-9) p.push_back(v);
+    while (p.size() > 1 && std::hypot(p.front().x - p.back().x, p.front().y - p.back().y) <= 1e-9) p.pop_back();
+    if (p.size() < 3) continue;
+    const double before = signedArea(p);
+    const size_t n = p.size();
+    std::vector<Vec2> dir(n);
+    for (size_t i = 0; i < n; ++i) {
+      const Vec2 &a = p[i], &b = p[(i + 1) % n];
+      const double l = std::hypot(b.x - a.x, b.y - a.y);
+      dir[i] = {(b.x - a.x) / l, (b.y - a.y) / l};
+    }
+    auto out = [&](const Vec2& u) { return side > 0 ? Vec2{u.y, -u.x} : Vec2{-u.y, u.x}; };
+    std::vector<Vertex> vs(n);
+    for (size_t i = 0; i < n; ++i) {
+      const Vec2 n0 = out(dir[(i + n - 1) % n]), n1 = out(dir[i]);
+      const double k = 1 + n0.x * n1.x + n0.y * n1.y;  // 1 + cos of the turn
+      Vec2 m{n0.x + n1.x, n0.y + n1.y};
+      if (k < 1e-9) {
+        m = n0;  // a spike turned back on itself
+      } else {
+        m = {m.x / k, m.y / k};
+        const double len = std::hypot(m.x, m.y);
+        if (len > kMiter) m = {m.x * kMiter / len, m.y * kMiter / len};
+      }
+      vs[i] = {{p[i].x + m.x * d, p[i].y + m.y * d}, dir[i]};
+    }
+    // an edge the move turned over is a feature that has closed up: its two ends become one
+    for (int pass = 0; pass < 8 && vs.size() >= 3; ++pass) {
+      std::vector<Vertex> next;
+      next.reserve(vs.size());
+      bool changed = false;
+      for (size_t i = 0; i < vs.size(); ++i) {
+        const Vertex &a = vs[i], &b = vs[(i + 1) % vs.size()];
+        const bool turned = (b.q.x - a.q.x) * a.next.x + (b.q.y - a.q.y) * a.next.y < 0;
+        if (turned && i + 1 < vs.size()) {
+          next.push_back({{(a.q.x + b.q.x) / 2, (a.q.y + b.q.y) / 2}, b.next});
+          ++i;
+          changed = true;
+        } else if (turned) {  // the closing edge: merge into the first vertex
+          next.front().q = {(next.front().q.x + a.q.x) / 2, (next.front().q.y + a.q.y) / 2};
+          changed = true;
+        } else {
+          next.push_back(a);
+        }
+      }
+      vs = std::move(next);
+      if (!changed) break;
+    }
+    if (vs.size() < 3) continue;
+    Contour q;
+    q.reserve(vs.size());
+    for (const Vertex& v : vs) q.push_back(v.q);
+    const double after = signedArea(q);
+    if (after * before <= 0 || std::fabs(after) < 1e-9) continue;  // gone, or turned inside out
+    result.push_back(std::move(q));
+  }
+  // A hole that no outer boundary holds any more (the wall around it closed up) goes too: left alone it would fill.
+  std::vector<double> areas(result.size());
+  for (size_t i = 0; i < result.size(); ++i) areas[i] = signedArea(result[i]);
+  std::vector<size_t> outers;
+  for (size_t i = 0; i < result.size(); ++i)
+    if ((areas[i] > 0) == (widest > 0)) outers.push_back(i);
+  std::vector<char> keep(result.size(), 1);
+  for (size_t i = 0; i < result.size(); ++i) {
+    if ((areas[i] > 0) == (widest > 0)) continue;
+    const Vec2 v = result[i][0];
+    bool held = false;
+    for (size_t o = 0; o < outers.size() && !held; ++o) {
+      const Contour& c = result[outers[o]];
+      bool in = false;
+      for (size_t a = 0, b = c.size() - 1; a < c.size(); b = a++)
+        if ((c[a].y > v.y) != (c[b].y > v.y) && v.x < (c[b].x - c[a].x) * (v.y - c[a].y) / (c[b].y - c[a].y) + c[a].x) in = !in;
+      held = in;
+    }
+    keep[i] = held;
+  }
+  std::vector<Contour> kept;
+  kept.reserve(result.size());
+  for (size_t i = 0; i < result.size(); ++i)
+    if (keep[i]) kept.push_back(std::move(result[i]));
+  contours = std::move(kept);
+}
+
 }  // namespace rs

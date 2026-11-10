@@ -82,7 +82,8 @@ QJsonObject printToJson(const rs::PrintProfile& p) {
       {"retractSpeed", p.retractSpeed}, {"retractSpeed2", p.retractSpeed2},
       {"bottomRetractSpeed", p.bottomRetractSpeed}, {"bottomRetractSpeed2", p.bottomRetractSpeed2},
       {"pwm", p.pwm}, {"bottomPwm", p.bottomPwm}, {"antiAlias", p.antiAlias},
-      {"grayLevels", p.grayLevels}};
+      {"grayLevels", p.grayLevels}, {"contourOffset", p.contourOffset}, {"footShrink", p.footShrink},
+      {"footFade", p.footFade}};
 }
 
 void printFromJson(const QJsonObject& o, rs::PrintProfile& p) {
@@ -119,6 +120,9 @@ void printFromJson(const QJsonObject& o, rs::PrintProfile& p) {
   p.bottomPwm = static_cast<int>(num("bottomPwm", p.bottomPwm));
   p.antiAlias = static_cast<int>(num("antiAlias", p.antiAlias));
   p.grayLevels = static_cast<int>(num("grayLevels", p.grayLevels));
+  p.contourOffset = num("contourOffset", p.contourOffset);
+  p.footShrink = num("footShrink", p.footShrink);
+  p.footFade = static_cast<int>(num("footFade", p.footFade));
 }
 
 QJsonObject resinToJson(const rs::ResinProfile& r) {
@@ -143,7 +147,8 @@ QJsonObject entryToJson(const rs::CatalogEntry& e) {
                     {"transitionLayers", d.transitionLayers}, {"transitionExclusiveEnd", d.transitionExclusiveEnd},
                     {"exposure", d.exposure}, {"bottomExposure", d.bottomExposure},
                     {"lightOff", pair(d.lightOffDelay, d.bottomLightOffDelay)}, {"antiAlias", d.antiAlias},
-                    {"grayLevels", d.grayLevels}, {"lift", pair(d.liftHeight, d.liftSpeed)}, {"lift2", pair(d.liftHeight2, d.liftSpeed2)},
+                    {"grayLevels", d.grayLevels}, {"contourOffset", d.contourOffset}, {"footShrink", d.footShrink},
+                    {"footFade", d.footFade}, {"lift", pair(d.liftHeight, d.liftSpeed)}, {"lift2", pair(d.liftHeight2, d.liftSpeed2)},
                     {"retractSpeed", pair(d.retractSpeed, d.retractSpeed2)},
                     {"waits", QJsonArray{d.waitAfterCure, d.waitAfterLift, d.waitBeforeCure}}, {"pwm", d.pwm}};
   QJsonObject ctb{{"preview", QJsonArray{p.ctb.previewWidth, p.ctb.previewHeight}},

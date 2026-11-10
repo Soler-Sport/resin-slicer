@@ -27,6 +27,9 @@ void readPrint(const Json& j, PrintProfile& p) {
   }
   p.antiAlias = static_cast<int>(j.num("antiAlias", p.antiAlias));
   p.grayLevels = static_cast<int>(j.num("grayLevels", p.grayLevels));
+  p.contourOffset = j.num("contourOffset", p.contourOffset);
+  p.footShrink = j.num("footShrink", p.footShrink);
+  p.footFade = static_cast<int>(j.num("footFade", p.footFade));
   auto pair = [&](const char* key, double& a, double& b) {
     const Json* v = j.find(key);
     if (v && v->type == Json::Arr && v->a.size() >= 2) {
