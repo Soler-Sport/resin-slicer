@@ -2099,6 +2099,14 @@ TEST(split_shells_takes_a_mesh_apart) {
   CHECK(std::fabs(parts[0].volume() - 1000) < 1e-9);
   CHECK(std::fabs(parts[2].volume() - 8) < 1e-9);
   CHECK(splitShells(a).size() == 1);
+
+  // the cavity of a hollow part is not a part of its own
+  Mesh hollow = Mesh::makeBox(20, 20, 20);
+  HollowOptions ho;
+  ho.wall = 2;
+  hollow.append(hollowShell(Mesh::makeBox(20, 20, 20), ho));
+  const std::vector<Mesh> one = splitShells(hollow);
+  CHECK(one.size() == 1 && std::fabs(one[0].volume() - hollow.volume()) < 1e-6 && one[0].volume() > 0);
   CHECK(splitShells(Mesh{}).empty());
 }
 

@@ -445,6 +445,27 @@ QWidget* MainWindow::buildToolbar() {
   prim->setPopupMode(QToolButton::InstantPopup);
   h->addWidget(prim);
   vsep();
+  {  // cutting and boolean operations: one button with a menu instead of items buried in the Model menu
+    auto* ops = toolbarButton(u8("Операции"), Ico::Shells, {});
+    auto* om = new QMenu(ops);
+    const std::pair<const char*, QString> items[] = {{"model.cut", u8("Разрезать плоскостью…")},
+                                                     {"model.split", u8("Разделить на части")},
+                                                     {nullptr, {}},
+                                                     {"model.union", u8("Объединить выбранные")},
+                                                     {"model.subtract", u8("Вычесть из главной остальные")},
+                                                     {"model.intersect", u8("Оставить общую часть")}};
+    for (const auto& [id, title] : items) {
+      if (!id) {
+        om->addSeparator();
+        continue;
+      }
+      connect(om->addAction(title), &QAction::triggered, this, [this, cmd = QString::fromLatin1(id)] { runCommand(cmd); });
+    }
+    ops->setMenu(om);
+    ops->setPopupMode(QToolButton::InstantPopup);
+    ops->setToolTip(u8("Разрез, разделение и булевы операции над выбранными моделями"));
+    h->addWidget(ops);
+  }
   h->addWidget(toolbarButton(u8("Раскладка"), Ico::Layout, "tf.arrange"));
   h->addWidget(toolbarButton(u8("К платформе"), Ico::Drop, "tf.align"));
   vsep();
@@ -1441,7 +1462,7 @@ void MainWindow::buildCommands() {
   addCmd(mModel, gModel, "tf.align", u8("Положить на платформу"), "Ctrl+F", [this, need] {
     if (need()) scene_.dropSelectedToPlatform();
   });
-  addCmd(mModel, gModel, "tf.center", u8("Поставить в центр платформы"), "", [this, need] {
+  addCmd(mModel, gModel, "tf.centerPlatform", u8("Поставить в центр платформы"), "", [this, need] {
     if (!need()) return;
     scene_.pushUndo();
     double ax0, ay0, ax1, ay1;

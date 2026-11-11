@@ -319,6 +319,28 @@ std::vector<Mesh> splitShells(const Mesh& input) {
   }
   std::vector<Mesh> out;
   for (uint32_t root : order) out.push_back(compact(m.v, groups[root]));
+  // a shell facing inwards is the cavity of a hollow part: it goes back into the smallest part around it
+  for (size_t i = 0; i < out.size();) {
+    if (out[i].volume() >= 0) {
+      ++i;
+      continue;
+    }
+    const Box inner = out[i].bounds();
+    size_t host = out.size();
+    for (size_t k = 0; k < out.size(); ++k) {
+      if (k == i || out[k].volume() <= 0) continue;
+      const Box b = out[k].bounds();
+      const bool holds = b.mn.x <= inner.mn.x && b.mn.y <= inner.mn.y && b.mn.z <= inner.mn.z && b.mx.x >= inner.mx.x &&
+                         b.mx.y >= inner.mx.y && b.mx.z >= inner.mx.z;
+      if (holds && (host == out.size() || out[k].volume() < out[host].volume())) host = k;
+    }
+    if (host == out.size()) {
+      ++i;  // nothing around it: it stays what it is
+      continue;
+    }
+    out[host].append(out[i]);
+    out.erase(out.begin() + static_cast<std::ptrdiff_t>(i));
+  }
   std::stable_sort(out.begin(), out.end(), [](const Mesh& a, const Mesh& b) { return a.t.size() > b.t.size(); });
   return out;
 }
