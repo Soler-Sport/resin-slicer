@@ -2087,6 +2087,19 @@ TEST(boolean_operations_on_a_box_and_a_sphere_stay_closed_and_right) {
   }
 }
 
+TEST(boolean_stops_when_cancelled) {
+  const Mesh ball = makePrimitive(PrimitiveKind::Sphere, 40, 40, 40);
+  Mesh other = ball;
+  other.translate({10, 0, 0});
+  std::atomic<bool> cancel{true};
+  BoolReport rep;
+  CHECK(booleanMesh(ball, other, BoolOp::Union, &rep, 400000, &cancel).empty());
+  CHECK(rep.cancelled);
+  cancel = false;
+  CHECK(!booleanMesh(Mesh::makeBox(5, 5, 5), Mesh::makeBox(5, 5, 5), BoolOp::Union, &rep, 400000, &cancel).empty());
+  CHECK(!rep.cancelled);
+}
+
 TEST(split_shells_takes_a_mesh_apart) {
   Mesh a = Mesh::makeBox(10, 10, 10), b = Mesh::makeBox(4, 4, 4), c = Mesh::makeBox(2, 2, 2);
   b.translate({30, 0, 0});

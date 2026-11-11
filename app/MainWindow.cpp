@@ -1429,17 +1429,7 @@ void MainWindow::buildCommands() {
                                       {"model.subtract", rs::BoolOp::Difference, u8("Вычесть из главной остальные")},
                                       {"model.intersect", rs::BoolOp::Intersection, u8("Оставить общую часть")}})
     addCmd(mModel, gModel, id, title, "", [this, op = op] {
-      if (scene_.selectedCount() < 2) {
-        showToast({u8("Нужно выделить не меньше двух моделей: главная — последняя выбранная")}, false);
-        return;
-      }
-      QString why;
-      QApplication::setOverrideCursor(Qt::WaitCursor);
-      const bool ok = scene_.booleanModels(scene_.selection(), scene_.selected(), op, &why);
-      QApplication::restoreOverrideCursor();
-      const QString line = ok ? u8("Булева операция выполнена") : why;
-      showToast({line}, ok);
-      statusBar()->showMessage(line, 5000);
+      runBooleanJob(op);
     });
   addCmd(mModel, gModel, "model.split", u8("Разделить на части"), "", [this, need] {
     if (!need()) return;
@@ -3484,11 +3474,11 @@ bool MainWindow::waitForSupports(int timeoutMs) {
   QElapsedTimer t;
   t.start();
   // a quick action pipeline hands over from one job to the next on the event loop: it is waited for as a whole
-  while ((supportJob_ || meshJob_ || quickRunning_) && t.elapsed() < timeoutMs) {
+  while ((supportJob_ || meshJob_ || boolJob_ || quickRunning_) && t.elapsed() < timeoutMs) {
     QCoreApplication::processEvents(QEventLoop::AllEvents, 30);
     QThread::msleep(5);
   }
-  return !supportJob_ && !meshJob_ && !quickRunning_;
+  return !supportJob_ && !meshJob_ && !boolJob_ && !quickRunning_;
 }
 
 // --- repair, hollowing, drain holes
@@ -3735,8 +3725,93 @@ void MainWindow::jobEnded(bool ok) {
   if (done) done(ok);
 }
 
+// --- boolean operations: the long part runs on another thread; the operands are copies, the result is applied only
+// when the models are still as they were.
+
+struct MainWindow::BoolJob {
+  std::vector<int> rows;
+  int primary = -1;
+  rs::BoolOp op = rs::BoolOp::Union;
+  std::vector<std::shared_ptr<rs::Mesh>> bases;  // of the rows, to see whether a model was replaced meanwhile
+  std::vector<rs::Placement> places;
+  std::vector<rs::Mesh> operands;  // the main model first
+  rs::Mesh result;
+  rs::BoolReport report;
+  std::atomic<bool> cancel{false};
+  std::future<void> fut;
+  QTimer tick;
+};
+
+void MainWindow::runBooleanJob(rs::BoolOp op) {
+  if (boolJob_ || meshJob_ || supportJob_ || load_) {
+    statusBar()->showMessage(u8("Дождитесь окончания текущей операции"), 4000);
+    return;
+  }
+  if (scene_.selectedCount() < 2) {
+    showToast({u8("Нужно выделить не меньше двух моделей: главная — последняя выбранная")}, false);
+    return;
+  }
+  auto job = std::make_shared<BoolJob>();
+  job->rows = scene_.selection();
+  job->primary = scene_.selected();
+  job->op = op;
+  job->operands.push_back(scene_.at(job->primary).world);
+  for (int r : job->rows) {
+    job->bases.push_back(scene_.at(r).base);
+    job->places.push_back(scene_.at(r).pl);
+    if (r != job->primary) job->operands.push_back(scene_.at(r).world);
+  }
+  job->fut = std::async(std::launch::async, [j = job.get()] {
+    rs::Mesh acc = std::move(j->operands[0]);
+    for (size_t k = 1; k < j->operands.size(); ++k) {
+      acc = rs::booleanMesh(acc, j->operands[k], j->op, &j->report, 400000, &j->cancel);
+      if (j->report.tooBig || j->report.cancelled || acc.empty()) break;
+    }
+    j->result = std::move(acc);
+  });
+  boolJob_ = job;
+  connect(&job->tick, &QTimer::timeout, this, &MainWindow::boolTick);
+  job->tick.start(100);
+  boolTick();
+}
+
+void MainWindow::boolTick() {
+  const std::shared_ptr<BoolJob> job = boolJob_;
+  if (!job) return;
+  if (job->fut.wait_for(std::chrono::seconds(0)) != std::future_status::ready) {
+    showProgress(u8("Булева операция…"), 0, 0, [job] { job->cancel = true; });
+    return;
+  }
+  job->tick.stop();
+  job->fut.get();
+  boolJob_.reset();
+  hideProgress();
+  bool same = true;  // the operands must be what they were when the job started
+  for (size_t i = 0; i < job->rows.size() && same; ++i) {
+    const int r = job->rows[i];
+    if (r >= scene_.count()) {
+      same = false;
+      break;
+    }
+    const rs::Placement& a = scene_.at(r).pl;
+    const rs::Placement& b = job->places[i];
+    same = scene_.at(r).base == job->bases[i] && rs::length(a.position - b.position) < 1e-9 &&
+           rs::length(a.rotationDeg - b.rotationDeg) < 1e-9 && rs::length(a.scale - b.scale) < 1e-9;
+  }
+  QString line;
+  bool ok = false;
+  if (job->report.cancelled) line = u8("Отменено");
+  else if (job->report.tooBig) line = u8("Модели слишком большие для булевой операции");
+  else if (job->result.empty()) line = u8("Ничего не осталось");
+  else if (!same) line = u8("Модели изменились за время расчёта: результат не применён");
+  else ok = scene_.replaceByBoolean(job->rows, job->primary, job->op, std::move(job->result));
+  if (ok) line = u8("Булева операция выполнена");
+  showToast({line}, ok);
+  statusBar()->showMessage(line, 5000);
+}
+
 void MainWindow::runMeshJob(MeshAction action, const rs::RepairOptions& options, const rs::HollowOptions* hollow) {
-  if (meshJob_ || supportJob_ || load_) {
+  if (boolJob_ || meshJob_ || supportJob_ || load_) {
     statusBar()->showMessage(u8("Дождитесь окончания текущей операции"), 4000);
     return;
   }

@@ -266,6 +266,10 @@ class MainWindow : public QMainWindow {
   QLabel* supInfo_ = nullptr;
 
   struct MeshJob;
+  struct BoolJob;
+  std::shared_ptr<BoolJob> boolJob_;
+  void runBooleanJob(rs::BoolOp op);
+  void boolTick();
   std::shared_ptr<MeshJob> meshJob_;
   ToolPanel panel_ = ToolPanel::None;
   QStackedWidget* toolbars_ = nullptr;

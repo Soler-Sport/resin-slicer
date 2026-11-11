@@ -14,6 +14,10 @@ namespace {
 
 constexpr double kEps = 1e-7;
 
+// The caller's cancel flag of the boolean running on this thread, looked at between the steps of the long walks.
+thread_local const std::atomic<bool>* g_cancel = nullptr;
+bool cancelled() { return g_cancel && g_cancel->load(std::memory_order_relaxed); }
+
 struct Plane {
   Vec3 n{0, 0, 1};
   double w = 0;
@@ -139,6 +143,7 @@ struct Node {
     std::vector<std::pair<const Node*, Poly>> stack;
     std::vector<Poly> f, b;
     for (Poly& start : in) {
+      if (cancelled()) break;
       stack.emplace_back(this, std::move(start));
       while (!stack.empty()) {
         const Node* n = stack.back().first;
@@ -178,6 +183,7 @@ struct Node {
   void clipTo(const Node& other) {
     std::vector<Node*> stack{this};
     while (!stack.empty()) {
+      if (cancelled()) return;
       Node* n = stack.back();
       stack.pop_back();
       n->polys = other.clip(std::move(n->polys));
@@ -229,6 +235,7 @@ struct Node {
     std::vector<std::pair<Node*, std::vector<Poly>>> stack;
     stack.emplace_back(this, std::move(in));
     while (!stack.empty()) {
+      if (cancelled()) return;
       auto [n, ps] = std::move(stack.back());
       stack.pop_back();
       if (ps.empty()) continue;
@@ -402,8 +409,10 @@ Mesh assemble(const std::vector<Poly>& polys) {
 
 }  // namespace
 
-Mesh booleanMesh(const Mesh& ma, const Mesh& mb, BoolOp op, BoolReport* report, size_t maxTriangles) {
+Mesh booleanMesh(const Mesh& ma, const Mesh& mb, BoolOp op, BoolReport* report, size_t maxTriangles,
+                 const std::atomic<bool>* cancel) {
   if (report) *report = {};
+  g_cancel = cancel;
   if (ma.t.size() + mb.t.size() > maxTriangles) {
     if (report) report->tooBig = true;
     return {};
@@ -415,9 +424,15 @@ Mesh booleanMesh(const Mesh& ma, const Mesh& mb, BoolOp op, BoolReport* report, 
     if (report) report->triangles = static_cast<int>(r.t.size());
     return r;
   }
+  auto stopped = [&] {
+    if (!cancelled()) return false;
+    if (report) report->cancelled = true;
+    return true;
+  };
   Node a, b;
   a.build(polysOf(ma));
   b.build(polysOf(mb));
+  if (stopped()) return {};
   switch (op) {
     case BoolOp::Union:
       a.clipTo(b);
@@ -442,9 +457,11 @@ Mesh booleanMesh(const Mesh& ma, const Mesh& mb, BoolOp op, BoolReport* report, 
       b.clipTo(a);
       break;
   }
+  if (stopped()) return {};
   std::vector<Poly> rest;
   b.all(rest);
   a.build(std::move(rest));
+  if (stopped()) return {};
   if (op != BoolOp::Union) a.invert();
   std::vector<Poly> out;
   a.all(out);

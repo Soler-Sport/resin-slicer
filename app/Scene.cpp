@@ -485,6 +485,13 @@ bool Scene::booleanModels(const std::vector<int>& rows, int primary, rs::BoolOp 
     if (why) *why = lang::tr("Ничего не осталось");
     return false;
   }
+  return replaceByBoolean(rows, primary, op, std::move(acc));
+}
+
+bool Scene::replaceByBoolean(const std::vector<int>& rows, int primary, rs::BoolOp op, rs::Mesh acc) {
+  std::vector<int> others;
+  for (int r : rows)
+    if (r != primary && r >= 0 && r < count()) others.push_back(r);
   const QString name = items_[static_cast<size_t>(primary)].name;
   const QString file = items_[static_cast<size_t>(primary)].fileName;
   const QString suffix = op == rs::BoolOp::Union        ? lang::tr(" (объединение)")

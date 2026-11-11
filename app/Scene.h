@@ -128,6 +128,8 @@ class Scene : public QObject {
   // are taken away from it / joined to it / intersected with it. They are replaced by one model (one undo step).
   // Returns false (with `why`) when nothing is left or the models are too big.
   bool booleanModels(const std::vector<int>& rows, int primary, rs::BoolOp op, QString* why = nullptr);
+  // The second half of it for a result computed elsewhere (in the background): replaces the operands by `result`.
+  bool replaceByBoolean(const std::vector<int>& rows, int primary, rs::BoolOp op, rs::Mesh result);
   // Replaces model i by its separate pieces (one undo step); returns their number, 1 when it is whole already.
   int splitModel(int i);
   // Call after editing `pl`, `lift` or `visible` of item i.
