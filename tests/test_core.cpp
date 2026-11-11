@@ -1050,7 +1050,7 @@ void packSupport(Pack& p, const std::string& id, const Vec3& tip, const Vec3& ba
 
 // The scene of a project with one model (a box of 10 x 20 x 30, half size, a quarter turn about Z, at (10, 20) and
 // 5 mm above the plate) and four supports.
-std::string lycheeScene() {
+std::string lycheeScene(const char* hashKey = "lysHash") {
   Pack p;
   p.map(2);
   p.key("objects");
@@ -1065,7 +1065,7 @@ std::string lycheeScene() {
   p.key("isOnScene"); p.boolean(true);
   p.key("properties");
   p.map(1);
-  p.key("lysHash"); p.str("ab12");
+  p.key(hashKey); p.str("ab12");
   p.vec("position", 10, 20, 5);
   p.vec("rotation", 0, 0, 90);
   p.vec("scale", 0.5, 0.5, 0.5);
@@ -1105,9 +1105,10 @@ TEST(lychee_projects) {
       putF32(mesh, mesh.size() - 4, static_cast<float>(c));
     }
   size_t meshAt = 0;
-  auto project = [&](const std::string& scene) {
+  auto project = [&](const std::string& scene, bool otherData = false) {
     const std::string table = "{\"version\":\"3.1.0\",\"mangoFiles\":{\"ab12.bin\":{\"size\":" + std::to_string(mesh.size()) +
-                              ",\"offset\":\"0\"},\"scene.bin\":{\"size\":" + std::to_string(scene.size()) +
+                              ",\"offset\":\"0\"}," + (otherData ? "\"o1_islands.bin\":{\"size\":8,\"offset\":\"0\"}," : "") +
+                              "\"scene.bin\":{\"size\":" + std::to_string(scene.size()) +
                               ",\"offset\":\"" + std::to_string(mesh.size()) + "\"}}}";
     const uint32_t header = static_cast<uint32_t>(8 + table.size() + 4);  // padded like the samples
     std::vector<uint8_t> d(16);
@@ -1130,6 +1131,10 @@ TEST(lychee_projects) {
   CHECK(parseLycheeProject(d, pr, err) && pr.meshes.size() == 1 && pr.meshFiles[0] == "ab12.bin");
   CHECK(pr.meshes[0].t.size() == 12 && std::fabs(pr.meshes[0].volume() - 6000) < 1e-3);
   CHECK(pr.sceneError.empty() && pr.objects.size() == 1);
+  // newer Lychee names the mesh hash "hash", and keeps other data (islands) in the archive next to the meshes
+  LycheeProject newer;
+  CHECK(parseLycheeProject(project(lycheeScene("hash"), true), newer, err) && newer.meshes.size() == 1 &&
+        newer.objects.size() == 1 && newer.objects[0].supports.size() == 4);
   const LycheeObject o = pr.objects[0];
   CHECK(o.name == "Box" && o.mesh == 0 && o.supports.size() == 4);
   CHECK(o.position.x == 10 && o.position.z == 5 && o.rotationDeg.z == 90 && o.scale.x == 0.5);

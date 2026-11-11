@@ -1,6 +1,7 @@
 #include "rs/lychee_project.h"
 
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
@@ -19,7 +20,7 @@
 //   I u32 vertex indices (three per triangle), C f32 coordinates (x, y, z per vertex), centred on the mesh's box
 // scene.bin: MessagePack with the bytes of kSceneKey added to it, byte by byte, over and over (the key shows in the
 //   statistics of the files: 36 columns, each a shifted copy of the same text). Of the scene:
-//   objects.present.byId.<id>: name, isOnScene, properties.lysHash (the mesh file without ".bin"), scale {x,y,z},
+//   objects.present.byId.<id>: name, isOnScene, properties.lysHash or properties.hash (the mesh file without ".bin"), scale {x,y,z},
 //     rotation {x,y,z} (degrees, about X, then Y, then Z), position {x, y, z}: x, y on the plate, z the height of
 //     the lowest point. A mesh point p stands at R * (scale * p) + (x, y, that height - the lowest R * scale * p).
 //   supports.present.byId.<id>: objectIdTip; tip, tipNormal (mesh coordinates; the tip cone runs from tip along the
@@ -159,7 +160,9 @@ bool readScene(const std::vector<uint8_t>& d, uint64_t off, uint64_t n, const st
   std::vector<std::string> ids;
   for (const auto& [id, o] : byId->o) {
     if (o.type != Json::Obj || !o.boolean("isOnScene", true)) continue;
-    const Json* hash = child(child(&o, "properties"), "lysHash");
+    const Json* props = child(&o, "properties");
+    const Json* hash = child(props, "lysHash");  // older files; newer ones name the same hash "hash"
+    if (!hash || hash->type != Json::Str) hash = child(props, "hash");
     if (!hash || hash->type != Json::Str) continue;
     const auto file = std::find(meshFiles.begin(), meshFiles.end(), hash->s + ".bin");
     if (file == meshFiles.end()) continue;
@@ -240,6 +243,9 @@ bool parseLycheeProject(const std::vector<uint8_t>& d, LycheeProject& out, std::
       haveScene = true;
       continue;
     }
+    // meshes are "<hash>.bin"; other data files (like "o1_islands.bin") are not models
+    const std::string stem = name.substr(0, name.size() - 4);
+    if (!std::all_of(stem.begin(), stem.end(), [](unsigned char c) { return std::isxdigit(c) != 0; })) continue;
     Mesh mesh;
     if (!readMesh(d, base + static_cast<uint64_t>(o), static_cast<uint64_t>(size->n), mesh, err)) {
       err = name + ": " + err;
