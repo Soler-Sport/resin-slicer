@@ -1166,6 +1166,7 @@ void Viewport::paintLabels(QPainter& p) const {
   }
 
   // a tag: the first line large, the others small, on a dark plate with a coloured edge
+  std::vector<QRectF> placed;  // the tags drawn so far: a new one must not lie on them
   auto tag = [&](const QPointF& c, const QStringList& lines, const QColor& accent) {
     QFont big("Segoe UI"), sm("Segoe UI");
     big.setPixelSize(13);
@@ -1177,7 +1178,14 @@ void Viewport::paintLabels(QPainter& p) const {
       w = std::max(w, fm.horizontalAdvance(lines[i]));
       h += fm.height();
     }
-    const QRectF r(c.x() - w / 2 - 6, c.y() - h / 2, w + 12, h);
+    QRectF r(c.x() - w / 2 - 6, c.y() - h / 2, w + 12, h);
+    for (int guard = 0; guard < 6; ++guard) {
+      bool hit = false;
+      for (const QRectF& q : placed) hit = hit || q.intersects(r);
+      if (!hit) break;
+      r.translate(0, r.height() + 2);
+    }
+    placed.push_back(r);
     p.setPen(accent);
     p.setBrush(QColor(22, 24, 28, 230));
     p.drawRoundedRect(r, 5, 5);

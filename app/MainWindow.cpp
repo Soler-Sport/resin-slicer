@@ -1048,6 +1048,10 @@ void MainWindow::buildUi() {
   // wiring
   connect(modes_, &QTabBar::currentChanged, this, [this](int i) {
     rightStack_->setCurrentIndex(i == kModeSupports ? 1 : i == kModeRepair ? 2 : 0);
+    if (auto* rl = qobject_cast<QVBoxLayout*>(rightStack_->parentWidget()->layout())) {  // the supports page needs its height
+      rl->setStretchFactor(list_, i == kModeSupports ? 1 : 3);
+      rl->setStretchFactor(rightStack_, i == kModeSupports ? 5 : 2);
+    }
     toolbars_->setCurrentIndex(i == kModeRepair ? 1 : 0);
     view_->setSupportEdit(i == kModeSupports);
     if (i != kModePrepare && panel_ != ToolPanel::None) setPanel(ToolPanel::None);
@@ -1094,7 +1098,12 @@ void MainWindow::buildUi() {
 
 void MainWindow::setProjectName(const QString& name) {
   projectName_ = name;
-  if (ovProject_) ovProject_->setText(name.isEmpty() ? u8("без названия") : name);
+  if (ovProject_) ovProject_->setText(shownProjectName());
+}
+
+QString MainWindow::shownProjectName() const {
+  const QString n = projectName_.isEmpty() ? u8("без названия") : projectName_;
+  return QFontMetrics(ovProject_->font()).elidedText(n, Qt::ElideMiddle, 190);
 }
 
 void MainWindow::setTool(Viewport::Tool t) {
@@ -1396,9 +1405,11 @@ void MainWindow::buildCommands() {
 
   // Edit
   addCmd(mEdit, gEdit, "edit.undo", u8("Отменить"), "Ctrl+Z", [this] {
+    toast_->hide();
     if (!scene_.undo()) statusBar()->showMessage(u8("Нечего отменять"), 3000);
   });
   addCmd(mEdit, gEdit, "edit.redo", u8("Повторить"), "Ctrl+Y", [this] {
+    toast_->hide();
     if (!scene_.redo()) statusBar()->showMessage(u8("Нечего повторять"), 3000);
   });
   mEdit->addSeparator();
@@ -2730,7 +2741,7 @@ void MainWindow::refreshStatus() {
   ovLayers_->setText(QString::number(layers));
   ovExposure_->setText(u8("%1 с").arg(p.exposure, 0, 'f', 1));
   ovTime_->setText(layers ? u8("%1 ч %2 мин").arg(m / 60).arg(m % 60) : u8("0 ч 0 мин"));
-  ovProject_->setText(projectName_.isEmpty() ? u8("без названия") : projectName_);
+  ovProject_->setText(shownProjectName());
   layoutOverlays();
   if (!overlayPending_) {  // once the labels have their final fonts and sizes: measure the panel again
     overlayPending_ = true;
@@ -3137,6 +3148,7 @@ QWidget* MainWindow::buildSupportPage(QWidget* header) {
   supInfo_ = new QLabel;
   supInfo_->setObjectName("muted");
   supInfo_->setWordWrap(true);
+  supInfo_->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Minimum);
   f->addSpacing(4);
   f->addWidget(supInfo_);
   f->addStretch(1);
@@ -3215,10 +3227,13 @@ void MainWindow::refreshSupportInfo() {
       sum.tilted += s->report.tilted;
       sum.onModel += s->report.onModel;
     }
+  // a label that wraps lines reports too small a height to the layout, which then squeezes it: say how high it is
+  auto fit = [this] { supInfo_->setMinimumHeight(supInfo_->heightForWidth(222)); };
   if (models == 0) {
     supInfo_->setText(rows.empty() ? u8("Нет моделей")
                                    : u8("У моделей нет поддержек. «Авто-поддержки» ставит их на выбранные модели, "
                                         "а если ничего не выбрано, то на все."));
+    fit();
     return;
   }
   int cancelled = 0;
@@ -3237,6 +3252,7 @@ void MainWindow::refreshSupportInfo() {
                   .arg(sum.onModel);
   if (cancelled) t += u8("\nне поставлено (некуда опереть): %1").arg(cancelled);
   supInfo_->setText(t);
+  fit();
 }
 
 void MainWindow::runAutoSupports() {
