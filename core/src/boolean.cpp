@@ -13,7 +13,6 @@ namespace rs {
 namespace {
 
 constexpr double kEps = 1e-7;
-constexpr int kMaxDepth = 300;  // deeper than this a node keeps all it gets (the call stack stays small)
 
 struct Plane {
   Vec3 n{0, 0, 1};
@@ -45,27 +44,33 @@ bool makePoly(const Vec3& a, const Vec3& b, const Vec3& c, Poly& out) {
 
 enum : int { kCoplanar = 0, kFront = 1, kBack = 2, kSpanning = 3 };
 
-// Splits `p` by `pl`; coplanar polygons go to `cf` when they face the way of the plane, else to `cb`.
-void splitPoly(const Plane& pl, const Poly& p, std::vector<Poly>& cf, std::vector<Poly>& cb, std::vector<Poly>& f,
-               std::vector<Poly>& b) {
+// Which side of `pl` the polygon lies on (kCoplanar, kFront, kBack or kSpanning).
+int classify(const Plane& pl, const Poly& p, std::vector<int>* types = nullptr) {
   int type = kCoplanar;
-  std::vector<int> types;
-  types.reserve(p.v.size());
+  if (types) types->clear();
   for (const Vec3& x : p.v) {
     const double t = dot(pl.n, x) - pl.w;
     const int ty = t < -kEps ? kBack : t > kEps ? kFront : kCoplanar;
     type |= ty;
-    types.push_back(ty);
+    if (types) types->push_back(ty);
   }
+  return type;
+}
+
+// Splits `p` by `pl`; coplanar polygons go to `cf` when they face the way of the plane, else to `cb`.
+void splitPoly(const Plane& pl, Poly&& p, std::vector<Poly>& cf, std::vector<Poly>& cb, std::vector<Poly>& f,
+               std::vector<Poly>& b) {
+  thread_local std::vector<int> types;
+  const int type = classify(pl, p, &types);
   switch (type) {
     case kCoplanar:
-      (dot(pl.n, p.plane.n) > 0 ? cf : cb).push_back(p);
+      (dot(pl.n, p.plane.n) > 0 ? cf : cb).push_back(std::move(p));
       break;
     case kFront:
-      f.push_back(p);
+      f.push_back(std::move(p));
       break;
     case kBack:
-      b.push_back(p);
+      b.push_back(std::move(p));
       break;
     default: {
       Poly pf, pb;
@@ -89,41 +94,107 @@ void splitPoly(const Plane& pl, const Poly& p, std::vector<Poly>& cf, std::vecto
   }
 }
 
+// A convex surface makes a BSP tree that is one long chain (every other face lies behind each face), as deep as the
+// mesh has faces. So nothing here recurses: the walks keep their own stacks.
 struct Node {
   bool hasPlane = false;
   Plane plane;
   std::unique_ptr<Node> front, back;
   std::vector<Poly> polys;
 
-  void invert() {
-    for (Poly& p : polys) p.flip();
-    if (hasPlane) plane.flip();
-    std::swap(front, back);
-    if (front) front->invert();
-    if (back) back->invert();
+  Node() = default;
+  Node(const Node&) = delete;
+  Node& operator=(const Node&) = delete;
+  Node(Node&&) = default;
+  Node& operator=(Node&&) = default;
+  ~Node() {  // the default would recurse down the chain
+    std::vector<std::unique_ptr<Node>> pending;
+    if (front) pending.push_back(std::move(front));
+    if (back) pending.push_back(std::move(back));
+    while (!pending.empty()) {
+      std::unique_ptr<Node> n = std::move(pending.back());
+      pending.pop_back();
+      if (n->front) pending.push_back(std::move(n->front));
+      if (n->back) pending.push_back(std::move(n->back));
+    }
   }
 
+  void invert() {
+    std::vector<Node*> stack{this};
+    while (!stack.empty()) {
+      Node* n = stack.back();
+      stack.pop_back();
+      for (Poly& p : n->polys) p.flip();
+      if (n->hasPlane) n->plane.flip();
+      std::swap(n->front, n->back);
+      if (n->front) stack.push_back(n->front.get());
+      if (n->back) stack.push_back(n->back.get());
+    }
+  }
+
+  // The parts of `in` that lie outside the solid this tree describes. Each polygon goes down the tree on its own
+  // (a chain of thousands of nodes is walked without allocating); only a split makes new polygons.
   std::vector<Poly> clip(std::vector<Poly> in) const {
-    if (!hasPlane) return in;
+    std::vector<Poly> out;
+    std::vector<std::pair<const Node*, Poly>> stack;
     std::vector<Poly> f, b;
-    for (const Poly& p : in) splitPoly(plane, p, f, b, f, b);
-    if (front) f = front->clip(std::move(f));
-    if (back) b = back->clip(std::move(b));
-    else b.clear();
-    f.insert(f.end(), std::make_move_iterator(b.begin()), std::make_move_iterator(b.end()));
-    return f;
+    for (Poly& start : in) {
+      stack.emplace_back(this, std::move(start));
+      while (!stack.empty()) {
+        const Node* n = stack.back().first;
+        Poly p = std::move(stack.back().second);
+        stack.pop_back();
+        for (;;) {
+          if (!n->hasPlane) {
+            out.push_back(std::move(p));
+            break;
+          }
+          const int type = classify(n->plane, p);
+          const bool toFront = type == kFront || (type == kCoplanar && dot(n->plane.n, p.plane.n) > 0);
+          if (type == kSpanning) {
+            f.clear();
+            b.clear();
+            splitPoly(n->plane, std::move(p), f, b, f, b);
+            for (Poly& q : f) {
+              if (n->front) stack.emplace_back(n->front.get(), std::move(q));
+              else out.push_back(std::move(q));
+            }
+            if (n->back)
+              for (Poly& q : b) stack.emplace_back(n->back.get(), std::move(q));
+            break;
+          }
+          const Node* next = toFront ? n->front.get() : n->back.get();
+          if (!next) {
+            if (toFront) out.push_back(std::move(p));  // outside; a missing back child is solid and drops it
+            break;
+          }
+          n = next;
+        }
+      }
+    }
+    return out;
   }
 
   void clipTo(const Node& other) {
-    polys = other.clip(std::move(polys));
-    if (front) front->clipTo(other);
-    if (back) back->clipTo(other);
+    std::vector<Node*> stack{this};
+    while (!stack.empty()) {
+      Node* n = stack.back();
+      stack.pop_back();
+      n->polys = other.clip(std::move(n->polys));
+      if (n->front) stack.push_back(n->front.get());
+      if (n->back) stack.push_back(n->back.get());
+    }
   }
 
   void all(std::vector<Poly>& out) const {
-    out.insert(out.end(), polys.begin(), polys.end());
-    if (front) front->all(out);
-    if (back) back->all(out);
+    std::vector<const Node*> stack{this};
+    while (!stack.empty()) {
+      const Node* n = stack.back();
+      stack.pop_back();
+      out.insert(out.end(), n->polys.begin(), n->polys.end());
+      if (n->front) stack.push_back(n->front.get());
+      if (n->back) stack.push_back(n->back.get());
+    }
   }
 
   // The splitting plane is the best of a few candidates: few splits, even halves.
@@ -154,25 +225,27 @@ struct Node {
     return best;
   }
 
-  void build(std::vector<Poly> in, int depth = 0) {
-    if (in.empty()) return;
-    if (!hasPlane) {
-      plane = choose(in);
-      hasPlane = true;
-    }
-    if (depth >= kMaxDepth) {
-      polys.insert(polys.end(), std::make_move_iterator(in.begin()), std::make_move_iterator(in.end()));
-      return;
-    }
-    std::vector<Poly> f, b;
-    for (const Poly& p : in) splitPoly(plane, p, polys, polys, f, b);
-    if (!f.empty()) {
-      if (!front) front = std::make_unique<Node>();
-      front->build(std::move(f), depth + 1);
-    }
-    if (!b.empty()) {
-      if (!back) back = std::make_unique<Node>();
-      back->build(std::move(b), depth + 1);
+  void build(std::vector<Poly> in) {
+    std::vector<std::pair<Node*, std::vector<Poly>>> stack;
+    stack.emplace_back(this, std::move(in));
+    while (!stack.empty()) {
+      auto [n, ps] = std::move(stack.back());
+      stack.pop_back();
+      if (ps.empty()) continue;
+      if (!n->hasPlane) {
+        n->plane = choose(ps);
+        n->hasPlane = true;
+      }
+      std::vector<Poly> f, b;
+      for (Poly& p : ps) splitPoly(n->plane, std::move(p), n->polys, n->polys, f, b);
+      if (!f.empty()) {
+        if (!n->front) n->front = std::make_unique<Node>();
+        stack.emplace_back(n->front.get(), std::move(f));
+      }
+      if (!b.empty()) {
+        if (!n->back) n->back = std::make_unique<Node>();
+        stack.emplace_back(n->back.get(), std::move(b));
+      }
     }
   }
 };
@@ -320,7 +393,9 @@ Mesh assemble(const std::vector<Poly>& polys) {
       }
       if (!cut) break;
     }
-    if (ring.size() == 3 && area2(ring[0], ring[1], ring[2]) > tiny) out.t.push_back({ring[0], ring[1], ring[2]});
+    // what is left: a triangle, or (when no ear was found) a ring that a fan closes. Flat triangles of the fan stay:
+    // they keep the neighbours' edges joined and the slicer skips them.
+    for (size_t i = 1; i + 1 < ring.size(); ++i) out.t.push_back({ring[0], ring[i], ring[i + 1]});
   }
   return out;
 }

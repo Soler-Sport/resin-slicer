@@ -2056,6 +2056,37 @@ TEST(boolean_difference_drills_a_sphere) {
   CHECK(rep.tooBig);
 }
 
+TEST(boolean_operations_on_a_box_and_a_sphere_stay_closed_and_right) {
+  const Mesh box = Mesh::makeBox(30.5, 20, 20);
+  const Mesh ball = makePrimitive(PrimitiveKind::Sphere, 20, 20, 20);
+  const double vb = box.volume(), vs = ball.volume();
+  for (double lift : {0.0, 6.0}) {  // the ball sunk into the box / poking out of its top
+    Mesh s = ball;
+    s.translate({0, 0, lift});
+    const double inside = lift == 0 ? vs : 0;  // the ball in the box, or the part of it above z=20 cut away: unknown
+    const Mesh u = booleanMesh(box, s, BoolOp::Union), d = booleanMesh(box, s, BoolOp::Difference),
+               i = booleanMesh(box, s, BoolOp::Intersection);
+    for (const Mesh* m : {&u, &d, &i}) {
+      const MeshCheck c = checkMesh(*m);
+      CHECK(c.openEdges == 0 && c.flippedEdges == 0);  // flat triangles of slivers may share an edge a third time
+    }
+    // the layers through the middle: the ball is a disc of radius sqrt(100 - dz^2) there
+    for (int layer : {5, 10, 15}) {
+      const double z = layer + 0.5, dz = z - (10 + lift), disc = 3.14159265358979 * std::max(0.0, 100 - dz * dz);
+      const double both = 610;  // the box section
+      const double inBox = lift == 0 || z < 20 ? disc : 0;
+      CHECK(std::fabs(layerArea(i, nullptr, layer) - inBox) < 0.02 * 610);
+      CHECK(std::fabs(layerArea(d, nullptr, layer) - (both - inBox)) < 0.02 * 610);
+      CHECK(std::fabs(layerArea(u, nullptr, layer) - (both + disc - inBox)) < 0.02 * 610);
+    }
+    // inclusion-exclusion holds for any placement
+    CHECK(std::fabs(u.volume() + i.volume() - vb - vs) < 0.002 * (vb + vs));
+    CHECK(std::fabs(d.volume() + i.volume() - vb) < 0.002 * vb);
+    if (lift == 0) CHECK(std::fabs(i.volume() - vs) < 0.002 * vs);
+    (void)inside;
+  }
+}
+
 TEST(split_shells_takes_a_mesh_apart) {
   Mesh a = Mesh::makeBox(10, 10, 10), b = Mesh::makeBox(4, 4, 4), c = Mesh::makeBox(2, 2, 2);
   b.translate({30, 0, 0});
