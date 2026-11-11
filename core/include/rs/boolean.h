@@ -12,7 +12,6 @@ enum class BoolOp { Union, Difference, Intersection };
 struct BoolReport {
   bool cancelled = false;  // `cancel` was set: the result is empty
   bool tooBig = false;  // refused: more triangles than `maxTriangles` (BSP splitting makes more of them)
-  int triangles = 0;    // of the result
 };
 
 // a OP b for two closed solids whose triangles face outwards (run repairMesh first when unsure). The result is a

@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <exception>
 #include <memory>
 #include <mutex>
 #include <thread>
@@ -87,6 +88,10 @@ bool sliceToFile(const SliceJobInput& in, const std::string& outPath, JobControl
     rep.warnings.push_back("model extends beyond the build area and will be clipped");
 
   const double h = in.print.layerHeight;
+  if (box.mx.z / h > 200000) {  // a unit mistake in a model would otherwise ask for millions of layers
+    err = "the model is too tall for this layer height: more than 200000 layers";
+    return false;
+  }
   const int layerCount = MeshSlicer::layerCountFor(box.mx.z, h);
   const MeshSlicer slicer(in.mesh, h, layerCount);
   const std::unique_ptr<MeshSlicer> cutSlicer = in.cuts.empty() ? nullptr : std::make_unique<MeshSlicer>(in.cuts, h, layerCount);
@@ -126,6 +131,7 @@ bool sliceToFile(const SliceJobInput& in, const std::string& outPath, JobControl
   threads = std::max(1, std::min(threads, layerCount));
 
   auto worker = [&] {
+    try {
     std::vector<Contour> contours, cuts;
     for (;;) {
       if (failed || (ctl && ctl->cancel)) return;
@@ -173,6 +179,11 @@ bool sliceToFile(const SliceJobInput& in, const std::string& outPath, JobControl
         std::lock_guard<std::mutex> lk(mu);
         ctl->progress(d, layerCount);
       }
+    }
+    } catch (const std::exception& e) {  // out of memory on a huge layer: an error, not the end of the program
+      std::lock_guard<std::mutex> lk(mu);
+      workerErr = std::string("slicing failed: ") + e.what();
+      failed = true;
     }
   };
   std::vector<std::thread> pool;

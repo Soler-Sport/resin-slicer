@@ -106,6 +106,7 @@ struct Loaded {
   bool ok = false;
   bool lychee = false;      // a Lychee project
   bool lycheeBare = false;  // ... whose scene did not read: the models came in as they were loaded into Lychee
+  std::string lycheeWhy;    // ... and why
   int lycheeSupports = 0;
 };
 
@@ -142,6 +143,7 @@ Loaded decodeModel(const QString& path) {
     const QString base = QFileInfo(path).completeBaseName();
     if (project.objects.empty()) {  // the scene did not read: the meshes alone
       l.lycheeBare = l.ok;
+      l.lycheeWhy = project.sceneError;
       for (size_t i = 0; i < project.meshes.size(); ++i) {
         Loaded::Part part;
         part.name = project.meshes.size() == 1 ? base : QString("%1 (%2)").arg(base).arg(i + 1);
@@ -169,6 +171,18 @@ Loaded decodeModel(const QString& path) {
   l.ok = rs::loadMesh(path.toStdString(), part.mesh, l.err);
   if (l.ok) l.parts.push_back(std::move(part));
   return l;
+}
+
+// A file that runs the loader out of memory or breaks it is an error of that file, not the end of the program.
+Loaded decodeModelSafe(const QString& path) {
+  try {
+    return decodeModel(path);
+  } catch (const std::exception& e) {
+    Loaded l;
+    l.path = path;
+    l.err = std::string("cannot load the file (out of memory or damaged): ") + e.what();
+    return l;
+  }
 }
 
 // Files stay as they are; a folder stands for every model file directly inside it.
@@ -225,6 +239,7 @@ struct MainWindow::LoadState {
   bool keepLayout = false;  // a CHITUBOX project placed its models: no automatic arrangement
   bool lychee = false;      // a Lychee project came in
   bool lycheeBare = false;  // ... without its scene
+  QString lycheeWhy;
   int lycheeSupports = 0;
   QElapsedTimer timer;
   QTimer tick;
@@ -945,6 +960,14 @@ void MainWindow::showProgress(const QString& text, int value, int maximum, std::
   sbProgressText_->show();
   sbProgress_->show();
   sbCancel_->setVisible(static_cast<bool>(cancelAction_));
+}
+
+void MainWindow::warn(const QString& title, const QString& text) {
+  if (skipClosePrompt_) {  // scripted: a message box would wait for a click that nobody makes
+    qWarning("%s: %s", qPrintable(title), qPrintable(text));
+    return;
+  }
+  QMessageBox::warning(this, title, text);
 }
 
 void MainWindow::hideProgress() {
@@ -2108,6 +2131,12 @@ void MainWindow::calibrationDialog() {
                               QString::fromStdString(rs::exposureLabel(rs::exposureMatrixTime(m, n - 1))))
                          .arg(w, 0, 'f', 0)
                          .arg(d, 0, 'f', 0));
+    double ax0, ay0, ax1, ay1;
+    state_.printer.usableArea(ax0, ay0, ax1, ay1);
+    const bool fits = w <= ax1 - ax0 + 1e-6 && d <= ay1 - ay0 + 1e-6;
+    if (!fits)
+      summary->setText(summary->text() + u8(" · не помещается на стол %1 × %2 мм").arg(ax1 - ax0, 0, 'f', 0).arg(ay1 - ay0, 0, 'f', 0));
+    box->button(QDialogButtonBox::Ok)->setEnabled(fits);
   };
   for (QDoubleSpinBox* w : {first, step, size, gap, height})
     connect(w, qOverload<double>(&QDoubleSpinBox::valueChanged), &dlg, update);
@@ -2140,7 +2169,7 @@ void MainWindow::calibrationDialog() {
                                           &report, err);
   QApplication::restoreOverrideCursor();
   if (!ok) {
-    QMessageBox::warning(this, u8("Не удалось сделать калибровочную печать"), QString::fromStdString(err));
+    warn(u8("Не удалось сделать калибровочную печать"), QString::fromStdString(err));
     return;
   }
   const QString line = u8("Матрица экспозиций записана: %1 кирпичиков, слоёв %2, печать около %3 мин")
@@ -2557,7 +2586,7 @@ void MainWindow::profileImport() {
   QString err;
   const int n = state_.importProfiles(path, &err);
   if (n < 0) {
-    QMessageBox::warning(this, u8("Импорт профилей"), err);
+    warn(u8("Импорт профилей"), err);
     return;
   }
   statusBar()->showMessage(u8("Добавлено профилей: %1").arg(n), 5000);
@@ -2571,7 +2600,7 @@ void MainWindow::profileExport(bool all) {
                                                     "JSON (*.json)");
   if (path.isEmpty()) return;
   QString err;
-  if (!state_.exportProfiles(path, all ? -1 : state_.profileIndex, &err)) QMessageBox::warning(this, u8("Экспорт профилей"), err);
+  if (!state_.exportProfiles(path, all ? -1 : state_.profileIndex, &err)) warn(u8("Экспорт профилей"), err);
 }
 
 void MainWindow::profileMenu(const QPoint& pos) {
@@ -2786,7 +2815,7 @@ void MainWindow::loadTick() {
   const int width = static_cast<int>(std::clamp(std::thread::hardware_concurrency(), 2u, 8u));
   const size_t total = static_cast<size_t>(st.files.size());
   while (!st.cancelled && st.launched < total && st.launched - st.consumed < static_cast<size_t>(width)) {
-    st.futs.push_back(std::async(std::launch::async, decodeModel, st.files[static_cast<int>(st.launched)]));
+    st.futs.push_back(std::async(std::launch::async, decodeModelSafe, st.files[static_cast<int>(st.launched)]));
     ++st.launched;
   }
   while (st.consumed < st.launched && st.futs[st.consumed].wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
@@ -2796,6 +2825,7 @@ void MainWindow::loadTick() {
     if (l.ok) {
       st.lychee |= l.lychee;
       st.lycheeBare |= l.lycheeBare;
+      if (!l.lycheeWhy.empty()) st.lycheeWhy = QString::fromStdString(l.lycheeWhy);
       st.lycheeSupports += l.lycheeSupports;
       for (Loaded::Part& part : l.parts) {
         const int idx = scene_.add(part.name, std::move(part.mesh), fi.fileName());
@@ -2863,7 +2893,8 @@ void MainWindow::finishLoading() {
     }
     QString msg = u8("Загружено моделей: %1 за %2 с").arg(st->added).arg(st->timer.elapsed() / 1000.0, 0, 'f', 1);
     if (st->lycheeBare)
-      msg += u8(" · Lychee: модели в исходном виде; масштаб, поворот, место и поддержки из проекта не прочитаны");
+      msg += u8(" · Lychee: модели в исходном виде; масштаб, поворот, место и поддержки из проекта не прочитаны") +
+             (st->lycheeWhy.isEmpty() ? QString() : " (" + st->lycheeWhy + ")");
     else if (st->lychee)
       msg += u8(" · Lychee: место, масштаб и поворот из проекта, поддержек: %1").arg(st->lycheeSupports);
     statusBar()->showMessage(msg, st->lychee ? 15000 : 6000);
@@ -2874,7 +2905,7 @@ void MainWindow::finishLoading() {
     const int shown = std::min<int>(8, static_cast<int>(st->errors.size()));
     QString text = st->errors.mid(0, shown).join("\n");
     if (st->errors.size() > shown) text += u8("\n… и ещё %1").arg(st->errors.size() - shown);
-    QMessageBox::warning(this, u8("Не удалось открыть часть моделей"), text);
+    warn(u8("Не удалось открыть часть моделей"), text);
   }
 }
 
@@ -2904,7 +2935,7 @@ void MainWindow::exportStl() {
   const QString p = QFileDialog::getSaveFileName(this, u8("Экспорт STL"), state_.lastDir + "/export.stl", "STL (*.stl)");
   if (p.isEmpty()) return;
   std::string err;
-  if (!rs::saveSTL(p.toStdString(), m, err)) QMessageBox::warning(this, "STL", QString::fromStdString(err));
+  if (!rs::saveSTL(p.toStdString(), m, err)) warn("STL", QString::fromStdString(err));
   else if (!scene_.combinedCuts().empty())
     statusBar()->showMessage(u8("Отверстия вырезаются только при нарезке: в этом STL их нет"), 8000);
 }
@@ -3739,6 +3770,7 @@ struct MainWindow::BoolJob {
   rs::BoolReport report;
   std::atomic<bool> cancel{false};
   bool failed = false;
+  bool big = false;  // many triangles: the calculation may take minutes
   std::future<void> fut;
   QTimer tick;
 };
@@ -3752,7 +3784,17 @@ void MainWindow::runBooleanJob(rs::BoolOp op) {
     showToast({u8("Нужно выделить не меньше двух моделей: главная — последняя выбранная")}, false);
     return;
   }
+  size_t triangles = 0;
+  for (int r : scene_.selection()) {
+    const rs::MeshCheck c = rs::checkMesh(scene_.at(r).world);
+    if (c.openEdges > 0 || c.flippedEdges > 0) {  // the result of a boolean on such a model is garbage
+      showToast({u8("«%1»: модель не замкнута или с вывернутыми гранями. Сначала «Ремонт»").arg(scene_.at(r).name)}, false);
+      return;
+    }
+    triangles += scene_.at(r).world.t.size();
+  }
   auto job = std::make_shared<BoolJob>();
+  job->big = triangles > 60000;
   job->rows = scene_.selection();
   job->primary = scene_.selected();
   job->op = op;
@@ -3784,7 +3826,8 @@ void MainWindow::boolTick() {
   const std::shared_ptr<BoolJob> job = boolJob_;
   if (!job) return;
   if (job->fut.wait_for(std::chrono::seconds(0)) != std::future_status::ready) {
-    showProgress(u8("Булева операция…"), 0, 0, [job] { job->cancel = true; });
+    showProgress(job->big ? u8("Булева операция… на больших моделях это может занять минуты") : u8("Булева операция…"), 0, 0,
+                 [job] { job->cancel = true; });
     return;
   }
   job->tick.stop();
@@ -4040,7 +4083,7 @@ bool MainWindow::saveProjectTo(const QString& path) {
   const bool ok = scene_.saveProject(path, extra, &err);
   QApplication::restoreOverrideCursor();
   if (!ok) {
-    QMessageBox::warning(this, u8("Не удалось сохранить проект"), err);
+    warn(u8("Не удалось сохранить проект"), err);
     return false;
   }
   projectPath_ = path;
@@ -4063,7 +4106,7 @@ bool MainWindow::openProject(const QString& path) {
   const bool ok = scene_.loadProject(path, &extra, &err);
   QApplication::restoreOverrideCursor();
   if (!ok) {
-    QMessageBox::warning(this, u8("Не удалось открыть проект"), err);
+    warn(u8("Не удалось открыть проект"), err);
     return false;
   }
   checks_.clear();

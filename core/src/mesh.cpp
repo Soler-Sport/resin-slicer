@@ -186,7 +186,12 @@ Mesh Mesh::fromSoup(const std::vector<Vec3>& soup, double weld) {
     if (keys.size() * 2 > cap) grow();
     return id;
   };
+  auto sane = [](const Vec3& p) {
+    return std::isfinite(p.x) && std::isfinite(p.y) && std::isfinite(p.z) && std::fabs(p.x) < 1e6 && std::fabs(p.y) < 1e6 &&
+           std::fabs(p.z) < 1e6;
+  };
   for (size_t i = 0; i + 2 < soup.size(); i += 3) {
+    if (!sane(soup[i]) || !sane(soup[i + 1]) || !sane(soup[i + 2])) continue;  // NaN or absurd coordinates of a damaged file
     uint32_t a = vertexId(soup[i]), b = vertexId(soup[i + 1]), c = vertexId(soup[i + 2]);
     if (a == b || b == c || a == c) continue;
     m.t.push_back({a, b, c});

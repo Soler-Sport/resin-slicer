@@ -1,5 +1,6 @@
 #include "inflate.h"
 
+#include <algorithm>
 #include <cstring>
 
 namespace rs {
@@ -106,7 +107,7 @@ bool codes(BitReader& br, std::vector<uint8_t>& out, const Huffman& lit, const H
 bool inflateRaw(const uint8_t* src, size_t n, std::vector<uint8_t>& out, size_t expected) {
   out.clear();
   const size_t limit = expected ? expected : kInflateLimit;
-  if (expected) out.reserve(expected);
+  if (expected) out.reserve(std::min<size_t>(expected, size_t(1) << 28));  // the size comes from the file
   BitReader br{src, n};
   int last;
   do {

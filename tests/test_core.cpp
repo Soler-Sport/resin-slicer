@@ -2099,6 +2099,46 @@ TEST(boolean_operations_on_a_box_and_a_sphere_stay_closed_and_right) {
   }
 }
 
+TEST(damaged_model_files_are_refused_or_cleaned) {
+  const Mesh box = Mesh::makeBox(10, 10, 10);
+  std::string err;
+  // a binary STL with padding after the triangles still reads
+  const std::string path = tempPath("padded.stl");
+  CHECK(saveSTL(path, box, err));
+  {
+    std::ofstream f(path, std::ios::binary | std::ios::app);
+    f << std::string(100, '\0');
+  }
+  Mesh m;
+  CHECK(loadSTL(path, m, err) && m.t.size() == 12);
+  // NaN and absurd coordinates drop their triangles
+  std::vector<Vec3> soup;
+  for (const Tri& t : box.t)
+    for (uint32_t i : {t.a, t.b, t.c}) soup.push_back(box.v[i]);
+  soup.push_back({std::nan(""), 0, 0});
+  soup.push_back({1, 1, 1});
+  soup.push_back({2, 0, 1});
+  soup.push_back({1e30, 0, 0});
+  soup.push_back({1, 1, 1});
+  soup.push_back({2, 0, 1});
+  CHECK(Mesh::fromSoup(soup).t.size() == 12);
+  // a PLY announcing a trillion elements is a broken file, not an endless loop
+  const std::string ply = tempPath("bomb.ply");
+  {
+    std::ofstream f(ply, std::ios::binary);
+    f << "ply\nformat ascii 1.0\nelement vertex 3\nproperty float x\nproperty float y\nproperty float z\n"
+         "element hollow 1000000000000\nend_header\n0 0 0\n1 0 0\n0 1 0\n";
+  }
+  CHECK(!loadPLY(ply, m, err));
+  // heights that cannot be sliced are refused before any layer is made
+  CHECK(MeshSlicer::layerCountFor(1e30, 0.05) <= 10000000 && MeshSlicer::layerCountFor(std::nan(""), 0.05) == 1);
+  SliceJobInput in;
+  in.mesh = Mesh::makeBox(10, 10, 1e6);
+  in.printer = smallPrinter();
+  SliceReport rep;
+  CHECK(!sliceToFile(in, tempPath("tall.goo"), nullptr, &rep, err) && err.find("too tall") != std::string::npos);
+}
+
 TEST(boolean_stops_when_cancelled) {
   const Mesh ball = makePrimitive(PrimitiveKind::Sphere, 40, 40, 40);
   Mesh other = ball;

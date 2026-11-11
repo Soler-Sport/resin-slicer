@@ -21,9 +21,16 @@ bool readFile(const std::string& path, std::vector<uint8_t>& data, std::string& 
   }
   f.seekg(0, std::ios::end);
   std::streamoff n = f.tellg();
+  if (n < 0) {
+    err = "cannot read file: " + path;
+    return false;
+  }
   f.seekg(0, std::ios::beg);
   data.resize(static_cast<size_t>(n));
-  if (n > 0) f.read(reinterpret_cast<char*>(data.data()), n);
+  if (n > 0 && (!f.read(reinterpret_cast<char*>(data.data()), n) || f.gcount() != n)) {
+    err = "cannot read file: " + path;
+    return false;
+  }
   return true;
 }
 
@@ -66,7 +73,13 @@ bool loadSTL(const std::string& path, Mesh& out, std::string& err) {
   bool binary = false;
   if (d.size() >= 84) {
     uint64_t n = rdU32(d.data() + 80);
-    binary = (84 + n * 50 == d.size());
+    binary = n > 0 && 84 + n * 50 <= d.size() && d.size() - (84 + n * 50) <= 1024;  // some exporters pad the end
+    // fewer triangles than the header says, cut at a whole triangle, and no "solid" start: a binary file that was cut
+    if (!binary && n > 0 && d.size() > 84 && (d.size() - 84) % 50 == 0 && std::memcmp(d.data(), "solid", 5) != 0) {
+      err = "STL file is truncated: the header announces " + std::to_string(n) + " triangles, the file holds " +
+            std::to_string((d.size() - 84) / 50);
+      return false;
+    }
   }
   if (binary) {
     uint32_t n = rdU32(d.data() + 80);
@@ -229,6 +242,11 @@ bool loadPLY(const std::string& path, Mesh& out, std::string& err) {
         err = "unsupported PLY property type";
         return false;
       }
+  for (const Elem& e : elems)
+    if (e.count > d.size()) {  // more elements than the file has bytes: a broken header, and an endless loop if believed
+      err = "broken PLY header";
+      return false;
+    }
   std::vector<Vec3> verts;
   std::vector<Vec3> soup;
   std::istringstream asc;

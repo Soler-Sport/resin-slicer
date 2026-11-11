@@ -426,7 +426,6 @@ Mesh booleanMesh(const Mesh& ma, const Mesh& mb, BoolOp op, BoolReport* report, 
     Mesh r;
     if (op == BoolOp::Union) r = ma.empty() ? mb : ma;
     else if (op == BoolOp::Difference) r = ma;
-    if (report) report->triangles = static_cast<int>(r.t.size());
     return r;
   }
   auto stopped = [&] {
@@ -472,7 +471,6 @@ Mesh booleanMesh(const Mesh& ma, const Mesh& mb, BoolOp op, BoolReport* report, 
   a.all(out);
 
   Mesh r = assemble(out);
-  if (report) report->triangles = static_cast<int>(r.t.size());
   return r;
 }
 

@@ -76,9 +76,9 @@ TEST(boolean_models_replace_the_operands_by_one) {
   const int c = addBox(s, 5);  // not in the operation
   s.at(c).pl.position.x = 100;
   s.touch(c);
-  QString why;
-  CHECK(!s.booleanModels({a}, a, rs::BoolOp::Union, &why));  // one model is not enough
-  CHECK(s.booleanModels({a, b}, a, rs::BoolOp::Difference, &why));
+  const rs::Mesh diff = rs::booleanMesh(s.at(a).world, s.at(b).world, rs::BoolOp::Difference);
+  CHECK(!s.replaceByBoolean({a}, a, rs::BoolOp::Difference, diff));  // one model is not enough
+  CHECK(s.replaceByBoolean({a, b}, a, rs::BoolOp::Difference, diff));
   CHECK(s.count() == 2 && s.selectedCount() == 1);
   const ModelItem& r = s.at(1);
   CHECK(std::fabs(r.world.volume() - 4000) < 1e-3);

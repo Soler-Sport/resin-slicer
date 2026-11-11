@@ -411,6 +411,14 @@ int Scene::duplicate(int i) {
 
 namespace {
 // A piece cut from a model: it keeps its place on the plate (the mesh is already in world coordinates).
+// Moves a piece along +x until it no longer overlaps `other` seen from above; true when it moved.
+bool shiftAside(ModelItem& it, const rs::Box& other) {
+  const rs::Box& b = it.box;
+  if (!(other.mn.x < b.mx.x && b.mn.x < other.mx.x && other.mn.y < b.mx.y && b.mn.y < other.mx.y)) return false;
+  it.pl.position.x += other.mx.x + 5.0 - b.mn.x;
+  return true;
+}
+
 void placeLikeWorld(ModelItem& it, const rs::Mesh& world) {
   const rs::Box b = world.bounds();
   it.pl.position.x = b.center().x;
@@ -444,15 +452,8 @@ int Scene::cutModel(int i, const rs::Vec3& point, const rs::Vec3& normal, CutKee
     it.visible = src.visible;
     placeLikeWorld(it, world);
     recompute(idx);
-    if (!made.empty()) {  // the second part: out of the way of the first when they overlap from above
-      const rs::Box a = first, b = it.box;
-      if (a.mn.x < b.mx.x && b.mn.x < a.mx.x && a.mn.y < b.mx.y && b.mn.y < a.mx.y) {
-        it.pl.position.x += a.mx.x + 5.0 - b.mn.x;
-        recompute(idx);
-      }
-    } else {
-      first = it.box;
-    }
+    if (made.empty()) first = it.box;
+    else if (shiftAside(it, first)) recompute(idx);  // the second part: out of the way of the first
     made.push_back(idx);
   }
   remove(i);
@@ -461,31 +462,6 @@ int Scene::cutModel(int i, const rs::Vec3& point, const rs::Vec3& normal, CutKee
   setSelection(rows);
   endBatch();
   return static_cast<int>(made.size());
-}
-
-bool Scene::booleanModels(const std::vector<int>& rows, int primary, rs::BoolOp op, QString* why) {
-  std::vector<int> others;
-  for (int r : rows)
-    if (r != primary && r >= 0 && r < count()) others.push_back(r);
-  if (primary < 0 || primary >= count() || others.empty()) {
-    if (why) *why = lang::tr("Нужно выделить не меньше двух моделей");
-    return false;
-  }
-  rs::Mesh acc = items_[static_cast<size_t>(primary)].world;
-  for (int r : others) {
-    rs::BoolReport rep;
-    acc = rs::booleanMesh(acc, items_[static_cast<size_t>(r)].world, op, &rep);
-    if (rep.tooBig) {
-      if (why) *why = lang::tr("Модели слишком большие для булевой операции");
-      return false;
-    }
-    if (acc.empty()) break;
-  }
-  if (acc.empty()) {
-    if (why) *why = lang::tr("Ничего не осталось");
-    return false;
-  }
-  return replaceByBoolean(rows, primary, op, std::move(acc));
 }
 
 bool Scene::replaceByBoolean(const std::vector<int>& rows, int primary, rs::BoolOp op, rs::Mesh acc) {
@@ -527,13 +503,8 @@ int Scene::splitModel(int i) {
     placeLikeWorld(items_[static_cast<size_t>(idx)], world);
     recompute(idx);
     ModelItem& it = items_[static_cast<size_t>(idx)];
-    for (int prev : made) {  // parts stacked above each other would sit inside one another on the plate
-      const rs::Box a = items_[static_cast<size_t>(prev + 1)].box, b = it.box;
-      if (a.mn.x < b.mx.x && b.mn.x < a.mx.x && a.mn.y < b.mx.y && b.mn.y < a.mx.y) {
-        it.pl.position.x += a.mx.x + 5.0 - b.mn.x;
-        recompute(idx);
-      }
-    }
+    for (int prev : made)  // parts stacked above each other would sit inside one another on the plate
+      if (shiftAside(it, items_[static_cast<size_t>(prev + 1)].box)) recompute(idx);
     made.push_back(idx - 1);
   }
   remove(i);

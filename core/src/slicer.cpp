@@ -7,8 +7,9 @@
 namespace rs {
 
 int MeshSlicer::layerCountFor(double zMax, double layerHeight) {
-  int n = static_cast<int>(std::ceil(zMax / layerHeight - 1e-6));
-  return std::max(n, 1);
+  const double n = std::ceil(zMax / layerHeight - 1e-6);  // NaN or absurd heights must not reach the cast
+  if (!(n >= 1)) return 1;
+  return n > 1e7 ? 10000000 : static_cast<int>(n);
 }
 
 MeshSlicer::MeshSlicer(const Mesh& mesh, double layerHeight, int layerCount)

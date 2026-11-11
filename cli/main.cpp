@@ -3,6 +3,7 @@
 //   rs_cli info  <file.goo>
 //   rs_cli layer <file.goo> <index> <out.pgm>
 //   rs_cli box   <sx> <sy> <sz> <out.stl>
+#include <cctype>
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
@@ -221,6 +222,14 @@ int cmdSlice(int argc, char** argv) {
   arrangeOnPlatform(meshes, job.printer, gap, &rep.warnings);
   for (const Mesh& m : meshes) job.mesh.append(m);
 
+  {  // the printer decides the format, not the name: say so when the name says something else
+    const std::string ext = job.printer.fileExtension();
+    std::string low = out;
+    for (char& ch : low) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+    if (low.size() < ext.size() || low.compare(low.size() - ext.size(), ext.size(), ext) != 0)
+      std::fprintf(stderr, "warning: printer %s writes %s files; %s is written in that format\n", job.printer.id.c_str(),
+                   ext.c_str(), out.c_str());
+  }
   ctl.progress = [](int done, int total) {
     if (done == total || done % 25 == 0) std::printf("\rlayers %d/%d", done, total), std::fflush(stdout);
   };

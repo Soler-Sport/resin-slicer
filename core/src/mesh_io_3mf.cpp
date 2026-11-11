@@ -62,7 +62,7 @@ bool extract(const std::vector<uint8_t>& d, const ZipEntry& e, std::string& out)
     out.assign(reinterpret_cast<const char*>(&d[start]), e.csize);
     return true;
   }
-  if (e.method != 8 || e.usize == 0) return false;
+  if (e.method != 8 || e.usize == 0 || e.usize > (1u << 30)) return false;  // a model part of over 1 GB is not a model
   std::vector<uint8_t> buf;
   if (!inflateRaw(&d[start], e.csize, buf, e.usize) || buf.size() != e.usize) return false;
   out.assign(reinterpret_cast<const char*>(buf.data()), buf.size());

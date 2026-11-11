@@ -38,6 +38,12 @@ bool readVec(const QJsonValue& j, rs::Vec3& v) {
   return true;
 }
 
+// A number from the file: the default when it is missing, not finite or out of its range.
+double num(const QJsonValue& v, double def, double lo, double hi) {
+  const double x = v.toDouble(def);
+  return std::isfinite(x) && x >= lo && x <= hi ? x : def;
+}
+
 QJsonObject sizeJson(const rs::SupportSize& s) {
   return {{"id", QString::fromStdString(s.id)},
           {"name", QString::fromStdString(s.name)},
@@ -56,15 +62,15 @@ rs::SupportSize sizeFrom(const QJsonObject& j) {
   rs::SupportSize s;
   s.id = j["id"].toString().toStdString();
   s.name = j["name"].toString().toStdString();
-  s.contactD = j["contactD"].toDouble(s.contactD);
-  s.tipD = j["tipD"].toDouble(s.tipD);
-  s.tipLength = j["tipLength"].toDouble(s.tipLength);
-  s.columnD = j["columnD"].toDouble(s.columnD);
-  s.baseD = j["baseD"].toDouble(s.baseD);
-  s.baseH = j["baseH"].toDouble(s.baseH);
-  s.baseTipContactD = j["baseTipContactD"].toDouble(s.baseTipContactD);
-  s.baseTipD = j["baseTipD"].toDouble(s.baseTipD);
-  s.baseTipLength = j["baseTipLength"].toDouble(s.baseTipLength);
+  s.contactD = num(j["contactD"], s.contactD, 0.001, 1000);
+  s.tipD = num(j["tipD"], s.tipD, 0.001, 1000);
+  s.tipLength = num(j["tipLength"], s.tipLength, 0.001, 1000);
+  s.columnD = num(j["columnD"], s.columnD, 0.001, 1000);
+  s.baseD = num(j["baseD"], s.baseD, 0.001, 1000);
+  s.baseH = num(j["baseH"], s.baseH, 0.001, 1000);
+  s.baseTipContactD = num(j["baseTipContactD"], s.baseTipContactD, 0.001, 1000);
+  s.baseTipD = num(j["baseTipD"], s.baseTipD, 0.001, 1000);
+  s.baseTipLength = num(j["baseTipLength"], s.baseTipLength, 0.001, 1000);
   return s;
 }
 
@@ -136,9 +142,9 @@ std::shared_ptr<const SupportSet> supportsFrom(const QJsonObject& j) {
   }
   readVec(j["rotationDeg"], set->rotationDeg);
   readVec(j["scale"], set->scale);
-  set->lift = j["lift"].toDouble();
-  set->x = j["x"].toDouble();
-  set->y = j["y"].toDouble();
+  set->lift = num(j["lift"], 0, 0, 1000);
+  set->x = num(j["x"], 0, -1e6, 1e6);
+  set->y = num(j["y"], 0, -1e6, 1e6);
   readCounts(j["points"], set->report.points);
   readCounts(j["made"], set->report.made);
   readCounts(j["cancelled"], set->report.cancelled);
@@ -146,8 +152,8 @@ std::shared_ptr<const SupportSet> supportsFrom(const QJsonObject& j) {
   set->report.tilted = j["tilted"].toInt();
   set->report.onModel = j["onModel"].toInt();
   set->raft = j["raft"].toBool();
-  set->raftThickness = j["raftThickness"].toDouble(1);
-  set->raftMargin = j["raftMargin"].toDouble(3);
+  set->raftThickness = num(j["raftThickness"], 1, 0.01, 100);
+  set->raftMargin = num(j["raftMargin"], 3, 0, 100);
   for (const QJsonValue& v : j["footprint"].toArray()) {
     const QJsonArray p = v.toArray();
     if (p.size() == 2 && std::isfinite(p[0].toDouble()) && std::isfinite(p[1].toDouble()))
@@ -333,14 +339,14 @@ bool Scene::loadProject(const QString& path, QJsonObject* extra, QString* err) {
       st.visible = o["visible"].toBool(true);
       st.selected = o["selected"].toBool();
       st.solid = meshAt(o["solid"].toInt(-1));
-      st.wall = st.solid ? o["wall"].toDouble() : 0;
+      st.wall = st.solid ? num(o["wall"], 0, 0, 100) : 0;
       for (const QJsonValue& hv : o["holes"].toArray()) {
         const QJsonObject ho = hv.toObject();
         rs::DrainHole h;
         readVec(ho["center"], h.center);
         readVec(ho["axis"], h.axis);
-        h.radius = ho["radius"].toDouble(h.radius);
-        h.depth = ho["depth"].toDouble(h.depth);
+        h.radius = num(ho["radius"], h.radius, 0.05, 100);
+        h.depth = num(ho["depth"], h.depth, 0.1, 1000);
         st.holes.push_back(h);
       }
       if (!st.holes.empty()) {
