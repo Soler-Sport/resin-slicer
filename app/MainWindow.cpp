@@ -3738,6 +3738,7 @@ struct MainWindow::BoolJob {
   rs::Mesh result;
   rs::BoolReport report;
   std::atomic<bool> cancel{false};
+  bool failed = false;
   std::future<void> fut;
   QTimer tick;
 };
@@ -3762,12 +3763,16 @@ void MainWindow::runBooleanJob(rs::BoolOp op) {
     if (r != job->primary) job->operands.push_back(scene_.at(r).world);
   }
   job->fut = std::async(std::launch::async, [j = job.get()] {
-    rs::Mesh acc = std::move(j->operands[0]);
-    for (size_t k = 1; k < j->operands.size(); ++k) {
-      acc = rs::booleanMesh(acc, j->operands[k], j->op, &j->report, 400000, &j->cancel);
-      if (j->report.tooBig || j->report.cancelled || acc.empty()) break;
+    try {
+      rs::Mesh acc = std::move(j->operands[0]);
+      for (size_t k = 1; k < j->operands.size(); ++k) {
+        acc = rs::booleanMesh(acc, j->operands[k], j->op, &j->report, 400000, &j->cancel);
+        if (j->report.tooBig || j->report.cancelled || acc.empty()) break;
+      }
+      j->result = std::move(acc);
+    } catch (const std::exception&) {  // out of memory on a huge pair
+      j->failed = true;
     }
-    j->result = std::move(acc);
   });
   boolJob_ = job;
   connect(&job->tick, &QTimer::timeout, this, &MainWindow::boolTick);
@@ -3800,7 +3805,8 @@ void MainWindow::boolTick() {
   }
   QString line;
   bool ok = false;
-  if (job->report.cancelled) line = u8("Отменено");
+  if (job->failed) line = u8("Не хватило памяти для булевой операции");
+  else if (job->report.cancelled) line = u8("Отменено");
   else if (job->report.tooBig) line = u8("Модели слишком большие для булевой операции");
   else if (job->result.empty()) line = u8("Ничего не осталось");
   else if (!same) line = u8("Модели изменились за время расчёта: результат не применён");
@@ -4102,5 +4108,6 @@ void MainWindow::closeEvent(QCloseEvent* e) {
     e->ignore();
     return;
   }
+  if (boolJob_) boolJob_->cancel = true;  // the job is waited for when the window goes, so stop it first
   QMainWindow::closeEvent(e);
 }

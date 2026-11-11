@@ -491,7 +491,8 @@ bool Scene::booleanModels(const std::vector<int>& rows, int primary, rs::BoolOp 
 bool Scene::replaceByBoolean(const std::vector<int>& rows, int primary, rs::BoolOp op, rs::Mesh acc) {
   std::vector<int> others;
   for (int r : rows)
-    if (r != primary && r >= 0 && r < count()) others.push_back(r);
+    if (r != primary && r >= 0 && r < count() && std::find(others.begin(), others.end(), r) == others.end()) others.push_back(r);
+  if (primary < 0 || primary >= count() || others.empty()) return false;
   const QString name = items_[static_cast<size_t>(primary)].name;
   const QString file = items_[static_cast<size_t>(primary)].fileName;
   const QString suffix = op == rs::BoolOp::Union        ? lang::tr(" (объединение)")
@@ -525,6 +526,14 @@ int Scene::splitModel(int i) {
     items_[static_cast<size_t>(idx)].visible = src.visible;
     placeLikeWorld(items_[static_cast<size_t>(idx)], world);
     recompute(idx);
+    ModelItem& it = items_[static_cast<size_t>(idx)];
+    for (int prev : made) {  // parts stacked above each other would sit inside one another on the plate
+      const rs::Box a = items_[static_cast<size_t>(prev + 1)].box, b = it.box;
+      if (a.mn.x < b.mx.x && b.mn.x < a.mx.x && a.mn.y < b.mx.y && b.mn.y < a.mx.y) {
+        it.pl.position.x += a.mx.x + 5.0 - b.mn.x;
+        recompute(idx);
+      }
+    }
     made.push_back(idx - 1);
   }
   remove(i);

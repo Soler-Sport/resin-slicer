@@ -1978,6 +1978,13 @@ TEST(cut_box_gives_two_closed_parts_with_the_right_volumes) {
   }
   CHECK(std::fabs(r.above.bounds().mn.z - 7) < 1e-9 && std::fabs(r.below.bounds().mx.z - 7) < 1e-9);
 
+  // the size of the normal does not matter: huge and tiny ones used to overflow or vanish
+  for (double k : {1e200, 1e-200}) {
+    const CutResult big = cutMesh(box, {0, 0, 7}, {0, 0, k});
+    CHECK(std::fabs(big.above.volume() - 20 * 20 * 13) < 1e-6 && std::fabs(big.below.volume() - 20 * 20 * 7) < 1e-6);
+  }
+  const double nan = std::nan("");
+  CHECK(cutMesh(box, {0, 0, 7}, {nan, 0, 1}).below.empty());  // no direction: the mesh comes back whole
   // a plane that misses the part leaves it whole on one side
   const CutResult miss = cutMesh(box, {0, 0, 30}, {0, 0, 1});
   CHECK(miss.above.empty() && std::fabs(miss.below.volume() - 8000) < 1e-6);

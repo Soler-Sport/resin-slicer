@@ -12,7 +12,12 @@ namespace rs {
 
 namespace {
 
-constexpr double kEps = 1e-7;
+// One scale for everything (mm): vertices closer to a plane than kEps are "in" it, vertices closer than kWeld are one
+// vertex, a vertex closer than kOnEdge to an edge sits on it. They must not differ by orders of magnitude, or the
+// slivers a split leaves are merged by one rule and kept apart by another, which cracks the surface.
+constexpr double kEps = 5e-7;
+constexpr double kWeld = 1e-7;
+constexpr double kOnEdge = 1e-6;
 
 // The caller's cancel flag of the boolean running on this thread, looked at between the steps of the long walks.
 thread_local const std::atomic<bool>* g_cancel = nullptr;
@@ -303,7 +308,7 @@ Mesh assemble(const std::vector<Poly>& polys) {
   for (const Poly& p : polys)
     for (const Vec3& x : p.v) box.add(x);
   const double diag = std::max(1.0, length(box.size()));
-  Welder w(1e-6 * diag);
+  Welder w(kWeld);
   std::vector<std::vector<uint32_t>> rings;
   rings.reserve(polys.size());
   for (const Poly& p : polys) {
@@ -324,7 +329,7 @@ Mesh assemble(const std::vector<Poly>& polys) {
     const Vec3& p = w.v[id];
     vgrid[cellKey(cellOf(p.x, box.mn.x), cellOf(p.y, box.mn.y), cellOf(p.z, box.mn.z))].push_back(id);
   }
-  const double tol = 4e-6 * diag;
+  const double tol = kOnEdge;
   auto onEdge = [&](uint32_t a, uint32_t b, std::vector<std::pair<double, uint32_t>>& found) {
     const Vec3 &pa = w.v[a], &pb = w.v[b];
     const Vec3 d = pb - pa;

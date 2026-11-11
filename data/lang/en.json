@@ -322,6 +322,7 @@
  "Не удалось получить статус: ": "Could not get the status:",
  "Не удалось сделать калибровочную печать": "Could not make the calibration print",
  "Не удалось сохранить проект": "Could not save the project",
+ "Не хватило памяти для булевой операции": "Not enough memory for the boolean operation",
  "Не хватит места (нужно %1, свободно %2)": "Not enough space (needs %1, free %2)",
  "Несколько артикулов с одним названием (%1) — выберите нужный ниже:": "Several items with the same name (%1) — choose the right one below:",
  "Несохранённые изменения": "Unsaved changes",

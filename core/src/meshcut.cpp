@@ -234,12 +234,12 @@ Mesh compact(const std::vector<Vec3>& v, const std::vector<Tri>& tris) {
 
 CutResult cutMesh(const Mesh& mesh, const Vec3& point, const Vec3& normal) {
   CutResult res;
-  const double nl = length(normal);
-  if (mesh.empty() || nl < 1e-12) {
+  const double big = std::max({std::fabs(normal.x), std::fabs(normal.y), std::fabs(normal.z)});
+  if (mesh.empty() || !(big > 0) || !std::isfinite(big)) {  // no direction (or NaN / inf): nothing to cut with
     res.above = mesh;
     return res;
   }
-  const Vec3 n = normal * (1.0 / nl);
+  const Vec3 n = normal * (1.0 / big) * (1.0 / length(normal * (1.0 / big)));
   const Box box = mesh.bounds();
   const double eps = 1e-9 * std::max(1.0, length(box.size()));
 

@@ -54,6 +54,17 @@ TEST(cutting_and_splitting_models) {
   CHECK(t.count() == 2 && std::fabs(t.at(0).box.size().x - 10) < 1e-9 && std::fabs(t.at(1).box.size().x - 6) < 1e-9);
   CHECK(std::fabs(t.at(1).box.center().x - t.at(0).box.center().x - 30) < 1e-9);  // they keep their places
   CHECK(t.splitModel(0) == 1 && t.count() == 2);
+
+  // parts stacked above each other are put side by side, not left inside one another
+  Scene u;
+  rs::Mesh tower = rs::Mesh::makeBox(10, 10, 10);
+  rs::Mesh roof = rs::Mesh::makeBox(10, 10, 10);
+  roof.translate({0, 0, 20});
+  tower.append(roof);
+  u.add("tower", tower);
+  CHECK(u.splitModel(0) == 2);
+  const rs::Box p = u.at(0).box, q = u.at(1).box;
+  CHECK(p.mx.x <= q.mn.x || q.mx.x <= p.mn.x);
 }
 
 TEST(boolean_models_replace_the_operands_by_one) {
