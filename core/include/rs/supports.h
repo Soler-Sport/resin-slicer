@@ -22,6 +22,8 @@ struct SupportSize {
   double tipLength = 2;
   double columnD = 1.2;   // column ("mid") diameter
   double baseD = 5.5, baseH = 0.275;
+  double coneH = 1.5;       // height of the cone between the base disc and the column
+  double coneStart = 0.3;   // its lower radius, as a share of baseD
   double baseTipContactD = 0.3, baseTipD = 1.1, baseTipLength = 2;  // the lower tip of a support standing on the model
 };
 
@@ -132,9 +134,13 @@ std::vector<Support> makeBraces(const Mesh& model, const std::vector<Support>& s
 // and `margin` mm around them) and under `footprint`, the outline of the model seen from above (convex hull points,
 // may be empty). Convex, resting on z = 0. The base discs of the supports lie inside it, so it fuses with them; the
 // model must stand higher than `thickness`. Empty when there is nothing to stand on it.
+// Other shapes follow what Lychee calls a foundation: `Discs` is the union of the base discs, each `margin` mm
+// larger (it follows the bases, concave where they are apart), `Rect` the rectangle around all the base discs.
+enum class RaftShape { Hull = 0, Discs = 1, Rect = 2 };
 struct RaftOptions {
   double thickness = 1.0;
   double margin = 3.0;
+  RaftShape shape = RaftShape::Hull;  // Discs and Rect ignore `footprint`; Discs is made of overlapping slabs
 };
 Mesh makeRaft(const std::vector<Support>& supports, const std::vector<Vec2>& footprint, const RaftOptions& o = {});
 

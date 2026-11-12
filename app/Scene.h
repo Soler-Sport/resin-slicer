@@ -31,6 +31,7 @@ struct SupportSet {
   // the outline of the model seen from above, in the coordinates of the set.
   bool raft = false;
   double raftThickness = 1, raftMargin = 3;
+  int raftShape = 0;  // rs::RaftShape
   std::vector<rs::Vec2> footprint;
 };
 
@@ -169,7 +170,8 @@ class Scene : public QObject {
   int removeBraces(const std::vector<int>& rows);
   // A raft under the supports of model i, or none (one undo step). False, and `why` says why, when it cannot be had:
   // no supports on the plate, or the model stands lower than the raft is thick.
-  bool setRaft(int i, bool on, double thickness, double margin, QString* why = nullptr);
+  bool setRaft(int i, bool on, double thickness, double margin, QString* why = nullptr,
+               rs::RaftShape shape = rs::RaftShape::Hull);
 
   // --- the solid itself: repair and hollowing replace the mesh of a model (and of nobody else: copies keep theirs
   // unless they are changed too). Not undo steps by themselves (call pushUndo first).

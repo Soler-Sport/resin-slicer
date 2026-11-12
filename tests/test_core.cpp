@@ -2179,6 +2179,28 @@ TEST(damaged_model_files_are_refused_or_cleaned) {
   CHECK(!sliceToFile(in, tempPath("tall.goo"), nullptr, &rep, err) && err.find("too tall") != std::string::npos);
 }
 
+TEST(raft_shapes_cover_the_bases_the_way_they_say) {
+  std::vector<Support> ss(2);
+  for (int i = 0; i < 2; ++i) {
+    ss[static_cast<size_t>(i)].size.baseD = 4;
+    ss[static_cast<size_t>(i)].knee = {10.0 * i, 0, 5};
+    ss[static_cast<size_t>(i)].base = {10.0 * i, 0, 0};
+  }
+  RaftOptions o;
+  o.thickness = 1;
+  o.margin = 1;
+  const double pi = 3.14159265358979;
+  o.shape = RaftShape::Hull;  // two discs of radius 3 and what lies between them
+  CHECK(std::fabs(layerArea(makeRaft(ss, {}, o), nullptr, 0.5) - (pi * 9 + 6 * 10)) < 1.5);
+  o.shape = RaftShape::Discs;  // the two discs and nothing between
+  CHECK(std::fabs(layerArea(makeRaft(ss, {}, o), nullptr, 0.5) - 2 * pi * 9) < 1.5);
+  o.shape = RaftShape::Rect;  // 16 x 6
+  CHECK(std::fabs(layerArea(makeRaft(ss, {}, o), nullptr, 0.5) - 96) < 1.5);
+  ss[1].knee = {2, 0, 5};  // discs that overlap are one plate, not two
+  o.shape = RaftShape::Discs;
+  CHECK(layerArea(makeRaft(ss, {}, o), nullptr, 0.5) < 2 * pi * 9 - 5);
+}
+
 TEST(boolean_stops_when_cancelled) {
   const Mesh ball = makePrimitive(PrimitiveKind::Sphere, 40, 40, 40);
   Mesh other = ball;

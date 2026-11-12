@@ -966,7 +966,8 @@ std::vector<rs::Support> Scene::supportsWorld(int i) const {
 
 std::shared_ptr<rs::Mesh> supportSetMesh(const SupportSet& s) {
   auto m = std::make_shared<rs::Mesh>(rs::supportMesh(s.supports));
-  if (s.raft) m->append(rs::makeRaft(s.supports, s.footprint, {s.raftThickness, s.raftMargin}));
+  if (s.raft)
+    m->append(rs::makeRaft(s.supports, s.footprint, {s.raftThickness, s.raftMargin, static_cast<rs::RaftShape>(s.raftShape)}));
   return m;
 }
 
@@ -1004,7 +1005,7 @@ int Scene::removeBraces(const std::vector<int>& rows) {
   return removed;
 }
 
-bool Scene::setRaft(int i, bool on, double thickness, double margin, QString* why) {
+bool Scene::setRaft(int i, bool on, double thickness, double margin, QString* why, rs::RaftShape shape) {
   if (i < 0 || i >= count()) return false;
   ModelItem& m = items_[static_cast<size_t>(i)];
   if (!on) {
@@ -1025,12 +1026,14 @@ bool Scene::setRaft(int i, bool on, double thickness, double margin, QString* wh
   if (on) {
     set->raftThickness = thickness;
     set->raftMargin = margin;
+    set->raftShape = static_cast<int>(shape);
     std::vector<rs::Vec2> pts;
     pts.reserve(m.world.v.size());
     for (const rs::Vec3& v : m.world.v) pts.push_back({v.x, v.y});
     const rs::Vec3 shift = supportShift(m);  // from the coordinates of now to those of the set
-    for (const rs::Vec2& p : rs::convexHull(std::move(pts))) set->footprint.push_back({p.x - shift.x, p.y - shift.y});
-    if (rs::makeRaft(set->supports, set->footprint, {thickness, margin}).empty()) {
+    if (shape == rs::RaftShape::Hull)  // the other shapes follow the bases alone
+      for (const rs::Vec2& p : rs::convexHull(std::move(pts))) set->footprint.push_back({p.x - shift.x, p.y - shift.y});
+    if (rs::makeRaft(set->supports, set->footprint, {thickness, margin, shape}).empty()) {
       if (why) *why = lang::tr("Под подложку нечего ставить: у поддержек нет оснований на столе");
       return false;
     }

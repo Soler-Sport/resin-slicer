@@ -1087,6 +1087,39 @@ std::vector<Support> makeBraces(const Mesh& model, const std::vector<Support>& s
 
 Mesh makeRaft(const std::vector<Support>& supports, const std::vector<Vec2>& footprint, const RaftOptions& o) {
   if (!(o.thickness > 0) || !(o.margin >= 0)) return {};
+  if (o.shape != RaftShape::Hull) {
+    // a slab of an outline, back where the outline is (extrusion comes out centred)
+    auto slab = [&](const std::vector<Vec2>& ring) {
+      Mesh m = extrudeOutlines({ring}, o.thickness);
+      if (m.empty()) return m;
+      Box b;
+      for (const Vec2& p : ring) b.add(Vec3{p.x, p.y, 0});
+      m.translate({b.center().x, b.center().y, 0});
+      return m;
+    };
+    Mesh out;
+    double x0 = 1e300, x1 = -1e300, y0 = 1e300, y1 = -1e300;
+    for (const Support& s : supports) {
+      if (s.brace || s.onModel) continue;
+      const double r = s.size.baseD / 2;
+      x0 = std::min(x0, s.knee.x - r);
+      x1 = std::max(x1, s.knee.x + r);
+      y0 = std::min(y0, s.knee.y - r);
+      y1 = std::max(y1, s.knee.y + r);
+      if (o.shape != RaftShape::Discs) continue;
+      std::vector<Vec2> ring;
+      const double rr = (r + o.margin) / std::cos(kPi / 24);
+      for (int k = 0; k < 24; ++k) {
+        const double a = 2 * kPi * k / 24;
+        ring.push_back({s.knee.x + rr * std::cos(a), s.knee.y + rr * std::sin(a)});
+      }
+      out.append(slab(ring));
+    }
+    if (o.shape == RaftShape::Rect && x0 <= x1)
+      out.append(slab({{x0 - o.margin, y0 - o.margin}, {x1 + o.margin, y0 - o.margin}, {x1 + o.margin, y1 + o.margin},
+                       {x0 - o.margin, y1 + o.margin}}));
+    return out;
+  }
   constexpr int kRing = 24;
   std::vector<Vec2> pts;
   // a disc of radius r around c, as the points of a polygon that holds it
@@ -1147,8 +1180,8 @@ Mesh supportMesh(const std::vector<Support>& supports) {
     // base on the plate: a disc and a cone up to the column
     const Vec3 b0{s.knee.x, s.knee.y, 0}, b1{s.knee.x, s.knee.y, z.baseH};
     addFrustum(m, b0, b1, z.baseD / 2, z.baseD / 2);
-    const double coneH = std::min(1.5, std::max(0.0, s.knee.z - z.baseH));
-    if (coneH > 0) addFrustum(m, b1, b1 + Vec3{0, 0, coneH}, std::max(rc, z.baseD * 0.3), rc);
+    const double coneH = std::min(z.coneH, std::max(0.0, s.knee.z - z.baseH));
+    if (coneH > 0) addFrustum(m, b1, b1 + Vec3{0, 0, coneH}, std::max(rc, z.baseD * z.coneStart), rc);
     if (s.knee.z > z.baseH) addFrustum(m, s.knee, b1, rc, rc);
   }
   return m;

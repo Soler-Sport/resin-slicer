@@ -2856,10 +2856,20 @@ void MainWindow::loadTick() {
           scene_.touch(idx);
           const rs::Vec3 shift = scene_.at(idx).pl.position - back;
           if (!o.supports.empty()) scene_.setSupportList(idx, rs::lycheeSupports(o, shift));
-          // the foundation is our raft (a plate under the bases, a millimetre wider): the same thickness, the shape differs
-          if (o.foundation && !o.supports.empty() &&
-              scene_.setRaft(idx, true, std::max(0.3, o.foundationSize), 1.0, nullptr))
-            ++st.lycheeRafts;
+          // the foundation is our raft in the shape that fits the Lychee kind best (measured on exports of Lychee):
+          // "vectoriel" and "pixelateRound" follow the bases (discs a little larger, more with the kind's scale),
+          // "rectangle" and "cube" are the rectangle around them, anything else the convex plate with a margin
+          if (o.foundation && !o.supports.empty()) {
+            const bool discs = o.foundationType == "vectoriel" || o.foundationType == "pixelateRound";
+            const bool rect = o.foundationType == "rectangle" || o.foundationType == "cube";
+            const double margin = o.foundationType == "vectoriel"       ? 0.85
+                                  : o.foundationType == "pixelateRound" ? 1.25 + 0.0075 * (o.foundationScale - 100)
+                                  : rect                                ? 0.0
+                                                                        : 1.0;
+            if (scene_.setRaft(idx, true, std::max(0.3, o.foundationSize), margin, nullptr,
+                               discs ? rs::RaftShape::Discs : rect ? rs::RaftShape::Rect : rs::RaftShape::Hull))
+              ++st.lycheeRafts;
+          }
           for (const rs::LycheeHole& h : o.holes) {  // a point and a direction of the mesh, turned and placed like the supports
             const rs::Vec3 p = r.apply({h.tip.x * o.scale.x, h.tip.y * o.scale.y, h.tip.z * o.scale.z}) + shift;
             rs::Vec3 n = r.apply({h.tipNormal.x / o.scale.x, h.tipNormal.y / o.scale.y, h.tipNormal.z / o.scale.z});

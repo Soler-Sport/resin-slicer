@@ -53,6 +53,8 @@ QJsonObject sizeJson(const rs::SupportSize& s) {
           {"columnD", s.columnD},
           {"baseD", s.baseD},
           {"baseH", s.baseH},
+          {"coneH", s.coneH},
+          {"coneStart", s.coneStart},
           {"baseTipContactD", s.baseTipContactD},
           {"baseTipD", s.baseTipD},
           {"baseTipLength", s.baseTipLength}};
@@ -68,6 +70,8 @@ rs::SupportSize sizeFrom(const QJsonObject& j) {
   s.columnD = num(j["columnD"], s.columnD, 0.001, 1000);
   s.baseD = num(j["baseD"], s.baseD, 0.001, 1000);
   s.baseH = num(j["baseH"], s.baseH, 0.001, 1000);
+  s.coneH = num(j["coneH"], s.coneH, 0.01, 100);
+  s.coneStart = num(j["coneStart"], s.coneStart, 0.05, 1);
   s.baseTipContactD = num(j["baseTipContactD"], s.baseTipContactD, 0.001, 1000);
   s.baseTipD = num(j["baseTipD"], s.baseTipD, 0.001, 1000);
   s.baseTipLength = num(j["baseTipLength"], s.baseTipLength, 0.001, 1000);
@@ -120,6 +124,7 @@ QJsonObject supportsJson(const SupportSet& set) {
           {"raft", set.raft},
           {"raftThickness", set.raftThickness},
           {"raftMargin", set.raftMargin},
+          {"raftShape", set.raftShape},
           {"footprint", footprintJson(set.footprint)}};
 }
 
@@ -154,6 +159,7 @@ std::shared_ptr<const SupportSet> supportsFrom(const QJsonObject& j) {
   set->raft = j["raft"].toBool();
   set->raftThickness = num(j["raftThickness"], 1, 0.01, 100);
   set->raftMargin = num(j["raftMargin"], 3, 0, 100);
+  set->raftShape = static_cast<int>(num(j["raftShape"], 0, 0, 2));
   for (const QJsonValue& v : j["footprint"].toArray()) {
     const QJsonArray p = v.toArray();
     if (p.size() == 2 && std::isfinite(p[0].toDouble()) && std::isfinite(p[1].toDouble()))

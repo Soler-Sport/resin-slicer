@@ -134,6 +134,7 @@ bool readSupport(const Json& j, LycheeSupport& s) {
   s.baseD = size(base, "diameter", s.baseD, 0.1, 200);
   s.baseH = size(base, "length", s.baseH, 0.01, 50);
   s.kneeHeight = size(base, "joinLength", s.kneeHeight, 0, 2000);
+  s.baseCone = size(base, "joinCone", s.baseCone, 0.05, 10);
   s.baseTipContactD = size(baseTip, "pointDiameter", s.baseTipContactD, 0.02, 20);
   s.baseTipD = size(baseTip, "diameter", s.baseTipD, 0.05, 20);
   s.baseTipLength = size(baseTip, "length", s.baseTipLength, 0.01, 100);
@@ -180,6 +181,8 @@ bool readScene(const std::vector<uint8_t>& d, uint64_t off, uint64_t n, const st
     if (const Json* f = child(&o, "foundation"); f && f->boolean("enabled", false)) {
       obj.foundation = true;
       obj.foundationSize = size(f, "size", 0.3, 0.05, 5);
+      obj.foundationType = f->str("type", "");
+      obj.foundationScale = size(f, "scale", 100, 10, 1000);
     }
     const Json* holeIds = o.find("holes");
     const Json* holeById = child(child(child(&scene, "holes"), "present"), "byId");
@@ -326,6 +329,8 @@ std::vector<Support> lycheeSupports(const LycheeObject& o, const Vec3& shift) {
     s.size.columnD = l.tipD;
     s.size.baseD = l.baseD;
     s.size.baseH = l.baseH;
+    s.size.coneH = l.baseCone;
+    s.size.coneStart = 0.5;  // fitted to exports of Lychee
     s.size.baseTipContactD = l.baseTipContactD;
     s.size.baseTipD = l.baseTipD;
     s.size.baseTipLength = l.baseTipLength;
