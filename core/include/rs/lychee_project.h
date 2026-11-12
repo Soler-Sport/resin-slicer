@@ -26,6 +26,13 @@ struct LycheeSupport {
   double baseTipContactD = 0.3, baseTipD = 0.5, baseTipLength = 1;
 };
 
+// A drain hole of a model, in the coordinates of its mesh. The normal leaves the model.
+struct LycheeHole {
+  Vec3 tip, tipNormal;
+  double diameter = 1, depth = 3;
+  bool square = false;  // a "cube" hole in Lychee; ours is always round
+};
+
 struct LycheeObject {
   std::string name;
   int mesh = -1;       // index into LycheeProject::meshes
@@ -33,6 +40,11 @@ struct LycheeObject {
   Vec3 rotationDeg;    // about X, then Y, then Z, like rs::Placement
   Vec3 scale{1, 1, 1};
   std::vector<LycheeSupport> supports;
+  bool hollow = false;  // hollowing is on: walls of `hollowWall` mm
+  double hollowWall = 0;
+  std::vector<LycheeHole> holes;
+  bool foundation = false;  // Lychee's foundation: a plate under the supports, `foundationSize` mm thick
+  double foundationSize = 0;
 };
 
 struct LycheeProject {

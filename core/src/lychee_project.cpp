@@ -173,6 +173,28 @@ bool readScene(const std::vector<uint8_t>& d, uint64_t off, uint64_t n, const st
       continue;
     // a leftover shrunk to nothing (seen in the samples) is not a model of the plate
     if (std::fabs(obj.scale.x) < 1e-3 || std::fabs(obj.scale.y) < 1e-3 || std::fabs(obj.scale.z) < 1e-3) continue;
+    if (const Json* h = child(&o, "hollowing"); h && h->boolean("enabled", false)) {
+      obj.hollow = true;
+      obj.hollowWall = size(h, "outer", 2, 0.2, 50);
+    }
+    if (const Json* f = child(&o, "foundation"); f && f->boolean("enabled", false)) {
+      obj.foundation = true;
+      obj.foundationSize = size(f, "size", 0.3, 0.05, 5);
+    }
+    const Json* holeIds = o.find("holes");
+    const Json* holeById = child(child(child(&scene, "holes"), "present"), "byId");
+    if (holeIds && holeIds->type == Json::Arr && holeById && holeById->type == Json::Obj)
+      for (const Json& idj : holeIds->a) {
+        const Json* hj = idj.type == Json::Str ? holeById->find(idj.s) : nullptr;
+        LycheeHole hole;
+        if (!hj || !vec(hj->find("tip"), hole.tip) || !vec(hj->find("tipNormal"), hole.tipNormal)) continue;
+        const Json* set = hj->find("settings");
+        hole.diameter = size(set, "diameter", 1, 0.1, 50);
+        hole.depth = size(set, "depth", 3, 0.1, 100);
+        const Json* type = set ? set->find("type") : nullptr;
+        hole.square = type && type->type == Json::Str && type->s == "cube";
+        obj.holes.push_back(hole);
+      }
     objects.push_back(std::move(obj));
     ids.push_back(id);
   }

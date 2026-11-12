@@ -995,6 +995,7 @@ struct Pack {
   }
   void boolean(bool v) { b += static_cast<char>(v ? 0xc3 : 0xc2); }
   void nil() { b += static_cast<char>(0xc0); }
+  void arr(size_t n) { b += static_cast<char>(0x90 | n); }
   void map(size_t n) { b += static_cast<char>(0x80 | n); }
   void key(const std::string& k) { str(k); }
   void vec(const std::string& k, double x, double y, double z) {
@@ -1050,9 +1051,9 @@ void packSupport(Pack& p, const std::string& id, const Vec3& tip, const Vec3& ba
 
 // The scene of a project with one model (a box of 10 x 20 x 30, half size, a quarter turn about Z, at (10, 20) and
 // 5 mm above the plate) and four supports.
-std::string lycheeScene(const char* hashKey = "lysHash") {
+std::string lycheeScene(const char* hashKey = "lysHash", bool extras = false) {
   Pack p;
-  p.map(2);
+  p.map(extras ? 3 : 2);
   p.key("objects");
   p.map(1);
   p.key("present");
@@ -1060,7 +1061,21 @@ std::string lycheeScene(const char* hashKey = "lysHash") {
   p.key("byId");
   p.map(1);
   p.key("o1");
-  p.map(6);
+  p.map(extras ? 9 : 6);
+  if (extras) {  // hollowing, a foundation and a hole of the model
+    p.key("hollowing");
+    p.map(2);
+    p.key("enabled"); p.boolean(true);
+    p.key("outer"); p.num(1.6);
+    p.key("foundation");
+    p.map(3);
+    p.key("enabled"); p.boolean(true);
+    p.key("size"); p.num(0.4);
+    p.key("type"); p.str("vectoriel");
+    p.key("holes");
+    p.arr(1);
+    p.str("h1");
+  }
   p.key("name"); p.str("Box");
   p.key("isOnScene"); p.boolean(true);
   p.key("properties");
@@ -1081,6 +1096,23 @@ std::string lycheeScene(const char* hashKey = "lysHash") {
   packSupport(p, "s2", {-2, 4, -15}, {4, 2, 0}, false, false, 2.5);  // leaning: its base at (8, 24), 5 mm aside
   packSupport(p, "s3", {0, 0, 15}, {0, 0, 5}, true, false, 0.5);      // its lower end on the model
   packSupport(p, "s4", {2, 4, -20}, {-2, 4, -20}, true, true, 0.5);   // a bar between s1 and s2
+  if (extras) {
+    p.key("holes");
+    p.map(1);
+    p.key("present");
+    p.map(1);
+    p.key("byId");
+    p.map(1);
+    p.key("h1");
+    p.map(3);
+    p.vec("tip", 1, 2, -15);
+    p.vec("tipNormal", 0, 0, -1);
+    p.key("settings");
+    p.map(3);
+    p.key("type"); p.str("cube");
+    p.key("diameter"); p.num(1.2);
+    p.key("depth"); p.num(3);
+  }
   return lycheeKeyed(p.b);
 }
 
@@ -1135,6 +1167,14 @@ TEST(lychee_projects) {
   LycheeProject newer;
   CHECK(parseLycheeProject(project(lycheeScene("hash"), true), newer, err) && newer.meshes.size() == 1 &&
         newer.objects.size() == 1 && newer.objects[0].supports.size() == 4);
+  CHECK(!pr.objects[0].hollow && !pr.objects[0].foundation && pr.objects[0].holes.empty());
+  // hollowing, foundation and holes come with the object
+  LycheeProject more;
+  CHECK(parseLycheeProject(project(lycheeScene("lysHash", true)), more, err) && more.objects.size() == 1);
+  const LycheeObject& mo = more.objects[0];
+  CHECK(mo.hollow && mo.hollowWall == 1.6 && mo.foundation && mo.foundationSize == 0.4);
+  CHECK(mo.holes.size() == 1 && mo.holes[0].diameter == 1.2 && mo.holes[0].depth == 3 && mo.holes[0].square &&
+        mo.holes[0].tip.z == -15 && mo.holes[0].tipNormal.z == -1);
   const LycheeObject o = pr.objects[0];
   CHECK(o.name == "Box" && o.mesh == 0 && o.supports.size() == 4);
   CHECK(o.position.x == 10 && o.position.z == 5 && o.rotationDeg.z == 90 && o.scale.x == 0.5);

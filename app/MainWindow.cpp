@@ -240,7 +240,8 @@ struct MainWindow::LoadState {
   bool lychee = false;      // a Lychee project came in
   bool lycheeBare = false;  // ... without its scene
   QString lycheeWhy;
-  int lycheeSupports = 0;
+  int lycheeSupports = 0, lycheeHoles = 0, lycheeRafts = 0;
+  std::vector<std::pair<int, double>> hollow;  // model and wall of the ones Lychee has hollowed
   QElapsedTimer timer;
   QTimer tick;
 };
@@ -2853,8 +2854,21 @@ void MainWindow::loadTick() {
           it.pl.position.y = o.position.y + back.y;
           it.lift = part.lift;
           scene_.touch(idx);
-          if (!o.supports.empty())
-            scene_.setSupportList(idx, rs::lycheeSupports(o, scene_.at(idx).pl.position - back));
+          const rs::Vec3 shift = scene_.at(idx).pl.position - back;
+          if (!o.supports.empty()) scene_.setSupportList(idx, rs::lycheeSupports(o, shift));
+          // the foundation is our raft (a plate under the bases, a millimetre wider): the same thickness, the shape differs
+          if (o.foundation && !o.supports.empty() &&
+              scene_.setRaft(idx, true, std::max(0.3, o.foundationSize), 1.0, nullptr))
+            ++st.lycheeRafts;
+          for (const rs::LycheeHole& h : o.holes) {  // a point and a direction of the mesh, turned and placed like the supports
+            const rs::Vec3 p = r.apply({h.tip.x * o.scale.x, h.tip.y * o.scale.y, h.tip.z * o.scale.z}) + shift;
+            rs::Vec3 n = r.apply({h.tipNormal.x / o.scale.x, h.tipNormal.y / o.scale.y, h.tipNormal.z / o.scale.z});
+            const double nl = rs::length(n);
+            if (nl < 1e-9) continue;
+            scene_.addHole(idx, p, n * (-1.0 / nl), h.diameter / 2, h.depth);  // into the model
+            ++st.lycheeHoles;
+          }
+          if (o.hollow) st.hollow.push_back({idx, o.hollowWall});
           st.keepLayout = true;
         } else if (part.placed) {
           ModelItem& it = scene_.at(idx);
@@ -2878,6 +2892,29 @@ void MainWindow::loadTick() {
                  });
   }
   if (st.consumed == st.launched && (st.launched == total || st.cancelled)) finishLoading();
+}
+
+// The models Lychee has hollowed are hollowed here too, one wall thickness after another (the job works on the selection).
+void MainWindow::runLycheeHollow(std::vector<std::pair<int, double>> jobs) {
+  if (jobs.empty()) return;
+  const double wall = jobs.front().second;
+  std::vector<int> rows;
+  std::vector<std::pair<int, double>> rest;
+  for (const auto& j : jobs) {
+    if (j.second == wall && j.first < scene_.count()) rows.push_back(j.first);
+    else if (j.second != wall) rest.push_back(j);
+  }
+  if (rows.empty()) {
+    runLycheeHollow(rest);
+    return;
+  }
+  scene_.setSelection(rows);
+  rs::HollowOptions h;
+  h.wall = wall;
+  h.voxel = wall / 3.0;
+  jobDone_ = [this, rest](bool) { QTimer::singleShot(0, this, [this, rest] { runLycheeHollow(rest); }); };
+  runMeshJob(MeshAction::Hollow, {}, &h);
+  if (!meshJob_) jobDone_ = nullptr;  // refused: another operation is running
 }
 
 void MainWindow::finishLoading() {
@@ -2908,10 +2945,14 @@ void MainWindow::finishLoading() {
              (st->lycheeWhy.isEmpty() ? QString() : " (" + st->lycheeWhy + ")");
     else if (st->lychee)
       msg += u8(" · Lychee: место, масштаб и поворот из проекта, поддержек: %1").arg(st->lycheeSupports);
+    if (st->lycheeRafts) msg += u8(", подложек: %1").arg(st->lycheeRafts);
+    if (st->lycheeHoles) msg += u8(", отверстий: %1").arg(st->lycheeHoles);
+    if (!st->hollow.empty()) msg += u8(", полость: %1").arg(st->hollow.size());
     statusBar()->showMessage(msg, st->lychee ? 15000 : 6000);
   } else if (st->cancelled) {
     statusBar()->showMessage(u8("Загрузка прервана"), 5000);
   }
+  if (!st->hollow.empty()) QTimer::singleShot(0, this, [this, jobs = st->hollow] { runLycheeHollow(jobs); });
   if (!st->errors.isEmpty()) {
     const int shown = std::min<int>(8, static_cast<int>(st->errors.size()));
     QString text = st->errors.mid(0, shown).join("\n");
