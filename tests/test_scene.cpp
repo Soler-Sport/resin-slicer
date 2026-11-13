@@ -418,7 +418,7 @@ TEST(supports_follow_their_model) {
   CHECK(s.at(i).supports);
   const rs::Box sb = s.supportWorld(i).bounds(), mb = set->mesh->bounds();
   CHECK(std::fabs(sb.mn.x - mb.mn.x - 7) < 1e-9 && std::fabs(sb.mn.y - mb.mn.y + 3) < 1e-9);
-  CHECK(s.plateModels(0)[0].supports == set->mesh && std::fabs(s.plateModels(0)[0].supportShift.x - 7) < 1e-9);
+  CHECK(s.plateModels(0)[0].supports == set->viewMesh() && std::fabs(s.plateModels(0)[0].supportShift.x - 7) < 1e-9);
 
   // a turn makes them invalid; undo brings them back
   s.rotateSelected(rs::Mat3::rotationZ(30), s.selectionBox().center());

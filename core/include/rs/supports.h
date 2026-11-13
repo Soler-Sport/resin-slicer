@@ -117,6 +117,10 @@ std::vector<Support> buildSupports(const Mesh& model, const std::vector<SupportP
 // One support from one point (a support added by hand), by the same three passes; false when none fits.
 bool buildSupport(const Mesh& model, const SupportPoint& point, const AutoSupportPreset& preset, Support& out);
 
+// Where the line through `p` along `dir` meets the surface of `m` nearest to `p` (within `maxDist`, either way),
+// among the faces whose outward normal has z <= maxNz (the ones a support may touch). False when there is none.
+bool surfaceAlong(const Mesh& m, const Vec3& p, const Vec3& dir, double maxDist, double maxNz, Vec3& hit, Vec3& normal);
+
 // Braces between the columns of neighbouring supports on the plate (the plain pillars and the vertical part of the
 // leaning ones): bars at heights `stepZ` apart, horizontal or crossed. Pairs of near columns are joined (each support
 // with its `neighbours` nearest within `maxDistance` mm), a bar that would run through the model or through another
@@ -148,7 +152,10 @@ Mesh makeRaft(const std::vector<Support>& supports, const std::vector<Vec2>& foo
 std::vector<Vec2> convexHull(std::vector<Vec2> points);
 
 // Closed, outward-facing solids of the supports (overlapping parts union under the non-zero fill rule).
-Mesh supportMesh(const std::vector<Support>& supports);
+// `segments` is the roundness of columns and balls: the default is what is sliced and exported, kSupportViewSegments
+// is for the screen.
+constexpr int kSupportViewSegments = 28;
+Mesh supportMesh(const std::vector<Support>& supports, int segments = 10);
 
 // findSupportPoints + buildSupports.
 std::vector<Support> autoSupport(const Mesh& model, const AutoSupportPreset& preset, const SupportCatalog& cat,

@@ -42,6 +42,8 @@ class Viewport : public QOpenGLWidget, protected QOpenGLFunctions {
   // Supports picked while editing them: (model, index in its list), sorted.
   const std::vector<std::pair<int, int>>& selectedSupports() const { return supSel_; }
   void clearSupportSelection();
+  // The support the drag would leave, shown while the button is down (an empty mesh takes it away).
+  void setSupportPreview(const rs::Mesh& m);
   // Drain holes: a left click on a model asks for a hole there, Ctrl+click on a hole asks to remove it.
   void setHoleEdit(bool on);
   // The ruler: two clicks on models or on the plate measure a distance, which stays on the view (and follows its models
@@ -91,6 +93,11 @@ class Viewport : public QOpenGLWidget, protected QOpenGLFunctions {
   void supportRemoveRequested(int index, int support);
   // A picked support dragged so that its tip lands at `point` (world) on its model, whose surface faces `normal`.
   void supportMoveRequested(int index, int support, const QVector3D& point, const QVector3D& normal);
+  // A picked support is being dragged and the cursor is over its model: where its tip would land now.
+  void supportPreviewRequested(int index, int support, const QVector3D& point, const QVector3D& normal);
+  // The tip of a picked support dragged by its gizmo to `tip` (world); `handle` is the gizmo axis (0 X, 1 Y, 2 Z, 3 XY),
+  // `commit` false while the button is down.
+  void supportTipRequested(int index, int support, const QVector3D& tip, int handle, bool commit);
   void supportDeleteRequested();  // Delete pressed with supports picked
   void supportSelectionChanged();
   void measureModeChanged(bool on);
@@ -127,6 +134,8 @@ class Viewport : public QOpenGLWidget, protected QOpenGLFunctions {
     bool active = false, moved = false;
     int handle = -1;
     Tool tool = Tool::None;
+    bool support = false;  // moves the tip of a picked support instead of the models
+    int supModel = -1, supIndex = -1;
     QVector3D anchor, pivot, axis, u, v, hit0;
     QPointF center2d;
     double s0 = 0, ang0 = 0, lastAng = 0, accum = 0, d0 = 1, len = 1, minZ = 0;
@@ -166,6 +175,8 @@ class Viewport : public QOpenGLWidget, protected QOpenGLFunctions {
 
   // gizmo
   bool gizmoAnchor(QVector3D& a) const;
+  bool supportGizmoAnchor(QVector3D& a) const;  // the tip of the one picked support (it has the move gizmo)
+  Tool gizmoTool() const { QVector3D a; return supportGizmoAnchor(a) ? Tool::Move : tool_; }
   float gizmoLen(const QVector3D& anchor) const;
   QPointF project(const QMatrix4x4& vp, const QVector3D& w) const;
   int hitTest(const QPoint& p) const;
@@ -197,7 +208,8 @@ class Viewport : public QOpenGLWidget, protected QOpenGLFunctions {
   // is within a few pixels) or of the plate floor.
   bool measureTarget(const QPoint& pos, MeasureEnd& end, rs::Vec3& world) const;
   int hoverSupModel_ = -1, hoverSup_ = -1;  // highlighted while editing supports
-  Gpu hoverSupGpu_;
+  Gpu hoverSupGpu_, supPrevGpu_;
+  Gpu uploadMesh(const rs::Mesh& m);  // flat-shaded triangles of a mesh
   std::vector<std::pair<int, int>> supSel_;        // picked supports
   std::vector<std::pair<int, Gpu>> supSelGpu_;     // their geometry per model, rebuilt when it changed
   bool supSelDirty_ = true;

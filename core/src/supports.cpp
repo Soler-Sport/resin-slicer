@@ -27,7 +27,7 @@ constexpr double kDeg = kPi / 180.0;
 constexpr double kPlateClearance = 0.3;  // points this close to the plate are carried by it
 constexpr double kSafeDist = 0.3;        // extra clearance of a column from the model (Lychee: 0.3 mm)
 constexpr double kMaxTipAngle = 60;      // tip axis from the vertical (Lychee: support.max_tip_angle)
-constexpr int kRound = 10;               // segments of the round parts
+thread_local int gRound = 10;            // segments of the round parts (set by supportMesh)
 
 // --- catalog
 
@@ -614,6 +614,7 @@ void addFrustum(Mesh& m, const Vec3& a, const Vec3& b, double ra, double rb) {
   Vec3 u, v;
   basis(w, u, v);
   const uint32_t o = static_cast<uint32_t>(m.v.size());
+  const int kRound = gRound;
   for (int i = 0; i < kRound; ++i) {
     const double t = 2 * kPi * i / kRound;
     const Vec3 dir = u * std::cos(t) + v * std::sin(t);
@@ -634,7 +635,7 @@ void addFrustum(Mesh& m, const Vec3& a, const Vec3& b, double ra, double rb) {
 
 // Appends a closed low-poly sphere.
 void addSphere(Mesh& m, const Vec3& c, double r) {
-  constexpr int rings = 5;
+  const int kRound = gRound, rings = std::max(5, kRound / 2);
   const uint32_t o = static_cast<uint32_t>(m.v.size());
   m.v.push_back(c + Vec3{0, 0, -r});
   for (int j = 1; j < rings; ++j) {
@@ -1148,7 +1149,43 @@ Mesh makeRaft(const std::vector<Support>& supports, const std::vector<Vec2>& foo
   return m;
 }
 
-Mesh supportMesh(const std::vector<Support>& supports) {
+bool surfaceAlong(const Mesh& m, const Vec3& p, const Vec3& dir, double maxDist, double maxNz, Vec3& hit, Vec3& normal) {
+  const double dl = length(dir);
+  if (dl < 1e-12) return false;
+  const Vec3 d = dir * (1.0 / dl);
+  double best = maxDist;
+  bool found = false;
+  for (const Tri& t : m.t) {
+    const Vec3 &a = m.v[t.a], &b = m.v[t.b], &c = m.v[t.c];
+    const Vec3 e1 = b - a, e2 = c - a, pv = cross(d, e2);
+    const double det = dot(e1, pv);
+    if (std::fabs(det) < 1e-12) continue;
+    const Vec3 tv = p - a;
+    const double u = dot(tv, pv) / det;
+    if (u < 0 || u > 1) continue;
+    const Vec3 qv = cross(tv, e1);
+    const double v = dot(d, qv) / det;
+    if (v < 0 || u + v > 1) continue;
+    const double tt = dot(e2, qv) / det;
+    if (std::fabs(tt) >= best) continue;
+    Vec3 n = cross(e1, e2);
+    const double nl = length(n);
+    if (nl < 1e-12) continue;
+    n = n * (1.0 / nl);
+    if (n.z > maxNz) continue;
+    best = std::fabs(tt);
+    hit = p + d * tt;
+    normal = n;
+    found = true;
+  }
+  return found;
+}
+
+Mesh supportMesh(const std::vector<Support>& supports, int segments) {
+  gRound = std::max(6, segments);
+  struct Reset {
+    ~Reset() { gRound = 10; }
+  } reset;
   Mesh m;
   for (const Support& s : supports) {
     const SupportSize& z = s.size;

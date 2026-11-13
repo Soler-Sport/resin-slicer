@@ -33,10 +33,17 @@ struct SupportSet {
   double raftThickness = 1, raftMargin = 3;
   int raftShape = 0;  // rs::RaftShape
   std::vector<rs::Vec2> footprint;
+  // The same supports rounder, for the screen (what is sliced and exported stays the low-poly `mesh`). Built when
+  // first asked for and again when `mesh` has been replaced: copies of a set may carry a stale one.
+  std::shared_ptr<rs::Mesh> viewMesh() const;
+
+ private:
+  mutable std::shared_ptr<rs::Mesh> view_;
+  mutable std::weak_ptr<rs::Mesh> viewOf_;
 };
 
 // The mesh of a set: its supports and, when there is one, its raft.
-std::shared_ptr<rs::Mesh> supportSetMesh(const SupportSet& set);
+std::shared_ptr<rs::Mesh> supportSetMesh(const SupportSet& set, int segments = 10);
 
 struct ModelItem {
   QString name;

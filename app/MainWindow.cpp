@@ -3215,6 +3215,8 @@ QWidget* MainWindow::buildSupportPage(QWidget* header) {
   connect(&scene_, &Scene::selectionChanged, this, &MainWindow::refreshSupportInfo);
   connect(view_, &Viewport::supportAddRequested, this, &MainWindow::addManualSupport);
   connect(view_, &Viewport::supportMoveRequested, this, &MainWindow::moveSupport);
+  connect(view_, &Viewport::supportPreviewRequested, this, &MainWindow::previewSupport);
+  connect(view_, &Viewport::supportTipRequested, this, &MainWindow::moveSupportTip);
   connect(view_, &Viewport::supportDeleteRequested, this, &MainWindow::deletePickedSupports);
   connect(supResize_, &QPushButton::clicked, this, &MainWindow::resizePickedSupports);
   connect(supDelete_, &QPushButton::clicked, this, &MainWindow::deletePickedSupports);
@@ -3413,7 +3415,7 @@ void MainWindow::supportTick() {
 }
 
 bool MainWindow::makeSupport(int i, const rs::Vec3& point, const rs::Vec3& normal, const rs::SupportSize& size,
-                             rs::SupportKind kind, rs::Support& out) {
+                             rs::SupportKind kind, rs::Support& out, bool quiet) {
   const rs::AutoSupportPreset* base = supportCat_.preset(supPreset_->currentData().toString().toStdString());
   if (!base) return false;
   rs::AutoSupportPreset preset = *base;
@@ -3424,7 +3426,7 @@ bool MainWindow::makeSupport(int i, const rs::Vec3& point, const rs::Vec3& norma
   pt.kind = kind;
   pt.size = size;
   if (rs::buildSupport(scene_.at(i).world, pt, preset, out)) return true;
-  statusBar()->showMessage(u8("Сюда поддержку не поставить: до платформы не дойти, а опереть на модель нельзя"), 5000);
+  if (!quiet) statusBar()->showMessage(u8("Сюда поддержку не поставить: до платформы не дойти, а опереть на модель нельзя"), 5000);
   return false;
 }
 
@@ -3450,6 +3452,42 @@ void MainWindow::moveSupport(int i, int k, const QVector3D& point, const QVector
   list[static_cast<size_t>(k)] = s;
   scene_.setSupportList(i, list);  // the same place in the list: the support stays picked
   statusBar()->showMessage(u8("Поддержка перенесена"), 3000);
+}
+
+// While a picked support is dragged: the support that would stand at the cursor, or nothing where it cannot.
+void MainWindow::previewSupport(int i, int k, const QVector3D& point, const QVector3D& normal) {
+  const std::vector<rs::Support> list = i >= 0 && i < scene_.count() ? scene_.supportsWorld(i) : std::vector<rs::Support>();
+  rs::Support s;
+  if (k < 0 || k >= static_cast<int>(list.size()) || normal.z() > 0.2f ||
+      !makeSupport(i, {point.x(), point.y(), point.z()}, {normal.x(), normal.y(), normal.z()},
+                   list[static_cast<size_t>(k)].size, list[static_cast<size_t>(k)].kind, s, true)) {
+    view_->setSupportPreview({});
+    return;
+  }
+  view_->setSupportPreview(rs::supportMesh({s}, rs::kSupportViewSegments));
+}
+
+// The tip of a support dragged by its gizmo to `tip` (world): the contact lands on the surface straight below or above
+// it (X, Y and the plane), or along the wall (Z); where there is none a support cannot go.
+void MainWindow::moveSupportTip(int i, int k, const QVector3D& tip, int handle, bool commit) {
+  const std::vector<rs::Support> list = i >= 0 && i < scene_.count() ? scene_.supportsWorld(i) : std::vector<rs::Support>();
+  if (k < 0 || k >= static_cast<int>(list.size())) return;
+  rs::Vec3 dir{0, 0, 1};
+  if (handle == 2) {
+    const rs::Vec3 t = tipNormal(list[static_cast<size_t>(k)]);
+    const rs::Vec3 flat{t.x, t.y, 0};
+    dir = rs::length(flat) > 0.2 ? flat : t;
+  }
+  rs::Vec3 hit, n;
+  if (!rs::surfaceAlong(scene_.at(i).world, {tip.x(), tip.y(), tip.z()}, dir, 8.0, 0.2, hit, n)) {
+    view_->setSupportPreview({});
+    if (commit) statusBar()->showMessage(u8("Здесь нет поверхности, на которую можно опереть поддержку"), 4000);
+    return;
+  }
+  const QVector3D h(static_cast<float>(hit.x), static_cast<float>(hit.y), static_cast<float>(hit.z));
+  const QVector3D nn(static_cast<float>(n.x), static_cast<float>(n.y), static_cast<float>(n.z));
+  if (commit) moveSupport(i, k, h, nn);
+  else previewSupport(i, k, h, nn);
 }
 
 void MainWindow::resizePickedSupports() {

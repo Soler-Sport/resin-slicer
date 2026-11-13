@@ -185,6 +185,8 @@ class MainWindow : public QMainWindow {
   void addManualSupport(int i, const QVector3D& point, const QVector3D& normal);
   // Picked supports: move one to another point, give them all the chosen size, delete them.
   void moveSupport(int i, int k, const QVector3D& point, const QVector3D& normal);
+  void previewSupport(int i, int k, const QVector3D& point, const QVector3D& normal);
+  void moveSupportTip(int i, int k, const QVector3D& tip, int handle, bool commit);
   void resizePickedSupports();
   void deletePickedSupports();
   void bracesCommand(bool on);  // braces between the columns of the supports (or none)
@@ -192,7 +194,7 @@ class MainWindow : public QMainWindow {
   // A support from `point` / `normal` on model i (world), of the given size and kind, by the three passes of the
   // automatic supports; false (with a message) when none fits.
   bool makeSupport(int i, const rs::Vec3& point, const rs::Vec3& normal, const rs::SupportSize& size,
-                   rs::SupportKind kind, rs::Support& out);
+                   rs::SupportKind kind, rs::Support& out, bool quiet = false);
   void supportTick();
   void refreshSupportInfo();
 

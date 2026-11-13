@@ -2201,6 +2201,19 @@ TEST(raft_shapes_cover_the_bases_the_way_they_say) {
   CHECK(layerArea(makeRaft(ss, {}, o), nullptr, 0.5) < 2 * pi * 9 - 5);
 }
 
+TEST(surface_along_finds_the_face_a_support_may_touch) {
+  Mesh m;  // one triangle at z = 5 whose outward side faces down
+  m.v = {{0, 0, 5}, {0, 10, 5}, {10, 0, 5}};
+  m.t = {{0, 1, 2}};
+  Vec3 hit, n;
+  CHECK(surfaceAlong(m, {2, 2, 0}, {0, 0, 1}, 10, 0.2, hit, n) && std::fabs(hit.z - 5) < 1e-9 && n.z < -0.99);
+  CHECK(surfaceAlong(m, {2, 2, 9}, {0, 0, 1}, 10, 0.2, hit, n) && std::fabs(hit.z - 5) < 1e-9);  // from above too
+  CHECK(!surfaceAlong(m, {2, 2, 20}, {0, 0, 1}, 10, 0.2, hit, n));  // too far
+  CHECK(!surfaceAlong(m, {20, 20, 0}, {0, 0, 1}, 10, 0.2, hit, n));  // beside it
+  m.t = {{0, 2, 1}};  // turned over: faces up, no place for a support
+  CHECK(!surfaceAlong(m, {2, 2, 0}, {0, 0, 1}, 10, 0.2, hit, n));
+}
+
 TEST(boolean_stops_when_cancelled) {
   const Mesh ball = makePrimitive(PrimitiveKind::Sphere, 40, 40, 40);
   Mesh other = ball;

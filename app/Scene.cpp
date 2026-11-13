@@ -195,7 +195,7 @@ std::vector<Scene::PlacedModel> Scene::plateModels(int p) const {
   if (p < 0 || p >= plateCount()) return r;
   for (const ItemState& st : plateItems(p)) {
     const SupportSet* sup = st.supports.get();
-    r.push_back({st.base, st.pl, st.visible, sup ? sup->mesh : nullptr,
+    r.push_back({st.base, st.pl, st.visible, sup ? sup->viewMesh() : nullptr,
                  sup ? rs::Vec3{st.pl.position.x - sup->x, st.pl.position.y - sup->y, 0} : rs::Vec3{}, st.holeMesh});
   }
   return r;
@@ -964,8 +964,16 @@ std::vector<rs::Support> Scene::supportsWorld(int i) const {
   return out;
 }
 
-std::shared_ptr<rs::Mesh> supportSetMesh(const SupportSet& s) {
-  auto m = std::make_shared<rs::Mesh>(rs::supportMesh(s.supports));
+std::shared_ptr<rs::Mesh> SupportSet::viewMesh() const {
+  if (!view_ || viewOf_.lock() != mesh) {
+    view_ = supportSetMesh(*this, rs::kSupportViewSegments);
+    viewOf_ = mesh;
+  }
+  return view_;
+}
+
+std::shared_ptr<rs::Mesh> supportSetMesh(const SupportSet& s, int segments) {
+  auto m = std::make_shared<rs::Mesh>(rs::supportMesh(s.supports, segments));
   if (s.raft)
     m->append(rs::makeRaft(s.supports, s.footprint, {s.raftThickness, s.raftMargin, static_cast<rs::RaftShape>(s.raftShape)}));
   return m;
