@@ -173,8 +173,11 @@ class Scene : public QObject {
   void setSupportList(int i, const std::vector<rs::Support>& world);
   // Braces between the columns of the supports of the given models, replacing the ones there were (one undo step);
   // returns how many bars were made. removeBraces returns how many it took away.
-  int addBraces(const std::vector<int>& rows, const rs::BraceOptions& o);
-  int removeBraces(const std::vector<int>& rows);
+  // `picked` (model, index in its list): when given, bars are made between those supports only and only bars that
+  // touch them are taken away; the models are the ones holding them.
+  int addBraces(const std::vector<int>& rows, const rs::BraceOptions& o,
+                const std::vector<std::pair<int, int>>& picked = {});
+  int removeBraces(const std::vector<int>& rows, const std::vector<std::pair<int, int>>& picked = {});
   // A raft under the supports of model i, or none (one undo step). False, and `why` says why, when it cannot be had:
   // no supports on the plate, or the model stands lower than the raft is thick.
   bool setRaft(int i, bool on, double thickness, double margin, QString* why = nullptr,

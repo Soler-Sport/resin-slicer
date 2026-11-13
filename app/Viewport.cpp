@@ -947,13 +947,16 @@ void Viewport::paintGL() {
       if (!hoverSupGpu_.vbo) {
         hoverSupGpu_ = uploadMesh(rs::supportMesh({it.supports->supports[static_cast<size_t>(hoverSup_)]}, rs::kSupportViewSegments));
       }
-      glDisable(GL_DEPTH_TEST);
+      glDepthFunc(GL_LEQUAL);
+      glEnable(GL_POLYGON_OFFSET_FILL);
+      glPolygonOffset(-1.f, -2.f);
       glCullFace(GL_BACK);
       glEnable(GL_CULL_FACE);
       setModel(supportMatrix(it));
-      draw(hoverSupGpu_, GL_TRIANGLES, QVector4D(0.92f, 0.30f, 0.30f, 0.85f), false);
+      draw(hoverSupGpu_, GL_TRIANGLES, QVector4D(0.92f, 0.30f, 0.30f, 1.f), false);
       glDisable(GL_CULL_FACE);
-      glEnable(GL_DEPTH_TEST);
+      glDisable(GL_POLYGON_OFFSET_FILL);
+      glDepthFunc(GL_LESS);
     }
   }
   // the picked supports, amber over everything
@@ -969,25 +972,31 @@ void Viewport::paintGL() {
       }
       supSelDirty_ = false;
     }
-    glDisable(GL_DEPTH_TEST);
+    glDepthFunc(GL_LEQUAL);
+    glEnable(GL_POLYGON_OFFSET_FILL);
+    glPolygonOffset(-1.f, -2.f);
     glCullFace(GL_BACK);
     glEnable(GL_CULL_FACE);
     for (const auto& [model, gpu] : supSelGpu_) {
       if (model >= scene_->count() || !scene_->at(model).visible) continue;
       setModel(supportMatrix(scene_->at(model)));
-      draw(gpu, GL_TRIANGLES, QVector4D(0.98f, 0.72f, 0.20f, 0.9f), false);
+      draw(gpu, GL_TRIANGLES, QVector4D(0.98f, 0.72f, 0.20f, 1.f), false);
     }
     glDisable(GL_CULL_FACE);
-    glEnable(GL_DEPTH_TEST);
+    glDisable(GL_POLYGON_OFFSET_FILL);
+    glDepthFunc(GL_LESS);
   }
   if (supPrevGpu_.vbo) {  // where the dragged support would stand, green over everything
-    glDisable(GL_DEPTH_TEST);
+    glDepthFunc(GL_LEQUAL);
+    glEnable(GL_POLYGON_OFFSET_FILL);
+    glPolygonOffset(-1.f, -2.f);
     glCullFace(GL_BACK);
     glEnable(GL_CULL_FACE);
     setModel(QMatrix4x4());
     draw(supPrevGpu_, GL_TRIANGLES, QVector4D(0.30f, 0.85f, 0.45f, 0.9f), false);
     glDisable(GL_CULL_FACE);
-    glEnable(GL_DEPTH_TEST);
+    glDisable(GL_POLYGON_OFFSET_FILL);
+    glDepthFunc(GL_LESS);
   }
   setModel(QMatrix4x4());
   prog_.setUniformValue("clipZ", 1e9f);
@@ -1262,6 +1271,7 @@ void Viewport::setSupportSelection(std::vector<std::pair<int, int>> sel) {
   std::sort(sel.begin(), sel.end());
   sel.erase(std::unique(sel.begin(), sel.end()), sel.end());
   if (sel == supSel_) return;
+  supPoint_ = 0;
   supSel_ = std::move(sel);
   supSelDirty_ = true;
   emit supportSelectionChanged();
@@ -1297,6 +1307,8 @@ void Viewport::setSupportEdit(bool on) {
   supportEdit_ = on;
   supDrag_ = SupDrag();
   setSupportPreview({});
+  supAdvanced_ = false;
+  advModel_ = advSup_ = -1;
   if (!on) clearSupportSelection();
   hoverSupModel_ = hoverSup_ = -1;
   hoverSupGpu_ = Gpu();
@@ -1386,11 +1398,30 @@ bool Viewport::pickHole(const QPoint& p, int& model, int& index) const {
   return model >= 0;
 }
 
+// The distance between the ray (o, unit d, forward only) and the segment ab; `t` is how far along the ray the closest point lies.
+static double raySegment(const QVector3D& o, const QVector3D& d, const QVector3D& a, const QVector3D& b, double& t) {
+  const QVector3D v = b - a, w = o - a;
+  const double bb = QVector3D::dotProduct(d, v), cc = QVector3D::dotProduct(v, v), dd = QVector3D::dotProduct(d, w),
+               ee = QVector3D::dotProduct(v, w);
+  const double den = cc - bb * bb;  // |d| = 1
+  double tc = den > 1e-9 ? (ee - bb * dd) / den : (cc > 1e-12 ? ee / cc : 0.0);
+  tc = std::clamp(tc, 0.0, 1.0);
+  t = -dd + tc * bb;
+  if (t < 0) {  // behind the eye: the closest point of the segment to the eye
+    t = 0;
+    tc = cc > 1e-12 ? std::clamp(ee / cc, 0.0, 1.0) : 0.0;
+  }
+  return (o + d * static_cast<float>(t) - (a + v * static_cast<float>(tc))).length();
+}
+
+// The support the ray from the cursor meets first, by its true thickness (plus a few pixels of slack): one behind
+// another is not picked through it.
 bool Viewport::pickSupport(const QPoint& p, int& model, int& index) const {
-  const QMatrix4x4 vp = projMatrix() * viewMatrix();
-  const QVector3D eye = eyePos();
-  double best = 1e300;
-  model = index = -1;
+  const Ray r = rayAt(p);
+  const V3 d = r.dir.normalized();
+  double best = 1e30;
+  V3 modelHit;  // a support the model hides is not picked (its tip touches the model, hence the slack)
+  const double modelAt = pickHit(p, &modelHit) >= 0 ? (modelHit - r.origin).length() + 1.5 : 1e30;
   for (int i = 0; i < scene_->count(); ++i) {
     const ModelItem& it = scene_->at(i);
     if (!it.visible || !it.supports) continue;
@@ -1402,17 +1433,11 @@ bool Viewport::pickSupport(const QPoint& p, int& model, int& index) const {
         const V3 a(static_cast<float>(pts[seg].x), static_cast<float>(pts[seg].y), static_cast<float>(pts[seg].z));
         const V3 b(static_cast<float>(pts[seg + 1].x), static_cast<float>(pts[seg + 1].y),
                    static_cast<float>(pts[seg + 1].z));
-        const QPointF a2 = project(vp, a), b2 = project(vp, b);
-        const QPointF ab = b2 - a2, ap = QPointF(p) - a2;
-        const double len2 = QPointF::dotProduct(ab, ab);
-        const double t = len2 > 1e-9 ? std::clamp(QPointF::dotProduct(ap, ab) / len2, 0.0, 1.0) : 0.0;
-        const QPointF q = a2 + ab * t;
-        const double dpx = std::hypot(q.x() - p.x(), q.y() - p.y());
-        if (dpx > 7) continue;
-        // among the supports near the cursor the one closest to the eye wins
-        const double depth = (a + (b - a) * static_cast<float>(t) - eye).length() + dpx * 0.01;
-        if (depth < best) {
-          best = depth;
+        double t = 0;
+        const double dist = raySegment(r.origin, d, a, b, t);
+        const double wpp = 2.0 * (ortho_ ? dist_ : t) * std::tan(kFov * 0.5f * kDeg) / std::max(1, height());
+        if (dist <= s.size.columnD / 2 + 5 * wpp && t < best && t < modelAt) {
+          best = t;
           model = i;
           index = static_cast<int>(k);
         }
@@ -1482,14 +1507,73 @@ int Viewport::pickHit(const QPoint& p, QVector3D* hit, QVector3D* normal, int* t
 
 // ------------------------------------------------------------------ gizmo
 
-bool Viewport::supportGizmoAnchor(QVector3D& a) const {
-  if (!supportEdit_ || supSel_.size() != 1) return false;
-  const auto [m, k] = supSel_[0];
-  if (m >= scene_->count()) return false;
+std::vector<std::pair<int, QVector3D>> Viewport::supportPointsOf(int m, int k) const {
+  std::vector<std::pair<int, QVector3D>> r;
+  if (m < 0 || m >= scene_->count()) return r;
   const ModelItem& it = scene_->at(m);
-  if (!it.visible || !it.supports || k >= static_cast<int>(it.supports->supports.size())) return false;
-  const rs::Vec3 t = it.supports->supports[static_cast<size_t>(k)].tip + Scene::supportShift(it);
-  a = V3(static_cast<float>(t.x), static_cast<float>(t.y), static_cast<float>(t.z));
+  if (!it.visible || !it.supports || k < 0 || k >= static_cast<int>(it.supports->supports.size())) return r;
+  const rs::Support& s = it.supports->supports[static_cast<size_t>(k)];
+  if (s.brace) return r;
+  const rs::Vec3 sh = Scene::supportShift(it);
+  auto add = [&](int id, const rs::Vec3& p) {
+    r.push_back({id, V3(static_cast<float>(p.x + sh.x), static_cast<float>(p.y + sh.y), static_cast<float>(p.z + sh.z))});
+  };
+  add(0, s.tip);
+  add(1, s.tipJoin);
+  if (rs::length(s.knee - s.tipJoin) > 1e-6) add(2, s.knee);
+  add(3, s.onModel ? s.base : rs::Vec3{s.knee.x, s.knee.y, 0});  // the foot: under the knee on the plate
+  return r;
+}
+
+std::vector<std::pair<int, QVector3D>> Viewport::pickedSupportPoints() const {
+  if (!supportEdit_ || !supAdvanced_ || supSel_.size() != 1) return {};
+  return supportPointsOf(supSel_[0].first, supSel_[0].second);
+}
+
+std::vector<Viewport::SupPoint> Viewport::shownSupportPoints() const {
+  std::vector<SupPoint> r;
+  if (!supportEdit_ || !supAdvanced_) return r;
+  const QMatrix4x4 vp = projMatrix() * viewMatrix();
+  auto add = [&](int m, int k) {
+    std::vector<QPointF> kept;  // points that would lie on one another on the screen show as one (the first stays)
+    for (const auto& [id, w] : supportPointsOf(m, k)) {
+      const QPointF q = project(vp, w);
+      bool near = false;
+      for (const QPointF& o : kept) near = near || std::hypot(q.x() - o.x(), q.y() - o.y()) < 10;
+      if (near) continue;
+      kept.push_back(q);
+      r.push_back({m, k, id, w});
+    }
+  };
+  if (supSel_.size() == 1) add(supSel_[0].first, supSel_[0].second);
+  if (advModel_ >= 0 && !(supSel_.size() == 1 && supSel_[0] == std::make_pair(advModel_, advSup_))) add(advModel_, advSup_);
+  return r;
+}
+
+bool Viewport::supportPointAt(const QPoint& p, int& model, int& index, int& id, double reach) const {
+  const QMatrix4x4 vp = projMatrix() * viewMatrix();
+  double bd = reach;
+  bool found = false;
+  for (const SupPoint& s : shownSupportPoints()) {
+    const QPointF q = project(vp, s.w);
+    const double d = std::hypot(q.x() - p.x(), q.y() - p.y());
+    if (d < bd) {
+      bd = d;
+      model = s.model;
+      index = s.index;
+      id = s.id;
+      found = true;
+    }
+  }
+  return found;
+}
+
+bool Viewport::supportGizmoAnchor(QVector3D& a) const {
+  const auto pts = pickedSupportPoints();
+  if (pts.empty()) return false;
+  a = pts[0].second;
+  for (const auto& [id, w] : pts)
+    if (id == supPoint_) a = w;
   if (drag_.active && drag_.support) a += drag_.delta;
   return true;
 }
@@ -1564,6 +1648,13 @@ int Viewport::hitTest(const QPoint& p) const {
 }
 
 void Viewport::buildGizmo(std::vector<Part>& parts) const {
+  for (const SupPoint& sp : shownSupportPoints()) {  // advanced mode: the points of a support, the one with the gizmo lit
+    const bool lit = supSel_.size() == 1 && supSel_[0] == std::make_pair(sp.model, sp.index) && sp.id == supPoint_;
+    Part pt;
+    pt.color = lit ? QVector4D(1.f, 0.9f, 0.4f, 1.f) : QVector4D(0.92f, 0.94f, 0.97f, 1.f);
+    addCube(pt.v, sp.w, gizmoLen(sp.w) * 0.05f);
+    parts.push_back(std::move(pt));
+  }
   V3 A;
   if (!gizmoAnchor(A)) return;
   const Tool tool = gizmoTool();
@@ -1639,6 +1730,7 @@ void Viewport::beginDrag(int handle, const QPoint& pos) {
     drag_.support = true;
     drag_.supModel = supSel_[0].first;
     drag_.supIndex = supSel_[0].second;
+    drag_.supPoint = supPoint_;
     drag_.minZ = 1e9;
   }
   drag_.len = gizmoLen(A);
@@ -1693,7 +1785,7 @@ void Viewport::updateDrag(const QPoint& pos, Qt::KeyboardModifiers mods) {
     if (d.support) {  // the tip: the window works out where on the surface it lands, and shows it
       d.delta = delta;
       d.moved = true;
-      emit supportTipRequested(d.supModel, d.supIndex, d.anchor + delta, d.handle, false);
+      emit supportTipRequested(d.supModel, d.supIndex, d.supPoint, d.anchor + delta, d.handle, false);
       emit gizmoInfo(lang::tr("Точка опоры   X %1   Y %2   Z %3 мм   (Ctrl — шаг 1 мм)")
                          .arg(signedMm(delta.x()), signedMm(delta.y()), signedMm(delta.z())));
       update();
@@ -1761,7 +1853,7 @@ void Viewport::endDrag(bool commit) {
   emit gizmoInfo(QString());
   if (d.support) {
     setSupportPreview({});
-    if (commit && d.moved) emit supportTipRequested(d.supModel, d.supIndex, d.anchor + d.delta, d.handle, true);
+    if (commit && d.moved) emit supportTipRequested(d.supModel, d.supIndex, d.supPoint, d.anchor + d.delta, d.handle, true);
     update();
     return;
   }
@@ -1833,8 +1925,27 @@ void Viewport::mousePressEvent(QMouseEvent* e) {
   if (supportEdit_) {
     int m = -1, k = -1;
     if (QVector3D ga; supportGizmoAnchor(ga) && !(e->modifiers() & Qt::ControlModifier)) {
-      if (const int h = hitTest(e->pos()); h >= 0) {  // the gizmo of the picked support's tip
+      if (const int h = hitTest(e->pos()); h >= 0) {  // the gizmo of the picked support's point
         beginDrag(h, e->pos());
+        return;
+      }
+    }
+    if (supAdvanced_ && !(e->modifiers() & Qt::ControlModifier)) {
+      const bool alt = e->modifiers() & Qt::AltModifier;
+      int pm = -1, pk = -1, pi = -1;
+      if (alt && !supportPointAt(e->pos(), pm, pk, pi) && pickSupport(e->pos(), pm, pk)) {  // Alt: no need to pick it first
+        advModel_ = pm;
+        advSup_ = pk;
+        if (!supportPointAt(e->pos(), pm, pk, pi, 1e9)) pm = -1;  // the nearest of its points
+      } else if (!alt) {
+        advModel_ = advSup_ = -1;
+        if (!supportPointAt(e->pos(), pm, pk, pi)) pm = -1;
+      }
+      if (pm >= 0) {  // a point of a support: the support is picked and the gizmo takes the point
+        if (supSel_ != std::vector<std::pair<int, int>>{{pm, pk}}) setSupportSelection({{pm, pk}});
+        supPoint_ = pi;
+        if (alt) beginDrag(3, e->pos());  // with Alt it is dragged at once, over the horizontal plane
+        else update();
         return;
       }
     }
@@ -1938,6 +2049,28 @@ void Viewport::endModelDrag(bool commit) {
 void Viewport::finishBand(Qt::KeyboardModifiers mods) {
   const QRect rect = QRect(pressPos_, lastPos_).normalized();
   const QMatrix4x4 vp = projMatrix() * viewMatrix();
+  if (supportEdit_) {  // supports whose tip, joint, knee or foot lies in the rectangle (Shift/Ctrl: added to the picked)
+    std::vector<std::pair<int, int>> sel;
+    if (mods & (Qt::ControlModifier | Qt::ShiftModifier)) sel = supSel_;
+    for (int m = 0; m < scene_->count(); ++m) {
+      const ModelItem& it = scene_->at(m);
+      if (!it.visible || !it.supports) continue;
+      const rs::Vec3 sh = Scene::supportShift(it);
+      for (size_t k = 0; k < it.supports->supports.size(); ++k) {
+        const rs::Support& s = it.supports->supports[k];
+        for (const rs::Vec3* p : {&s.tip, &s.tipJoin, &s.knee, &s.base}) {
+          const QPointF q = project(vp, V3(static_cast<float>(p->x + sh.x), static_cast<float>(p->y + sh.y),
+                                           static_cast<float>(p->z + sh.z)));
+          if (rect.contains(q.toPoint())) {
+            sel.push_back({m, static_cast<int>(k)});
+            break;
+          }
+        }
+      }
+    }
+    setSupportSelection(sel);
+    return;
+  }
   std::vector<int> rows;
   if (mods & (Qt::ControlModifier | Qt::ShiftModifier)) rows = scene_->selection();
   for (int i = 0; i < scene_->count(); ++i) {
@@ -2023,6 +2156,16 @@ void Viewport::mouseMoveEvent(QMouseEvent* e) {
     else setCursor(pick(e->pos()) >= 0 ? Qt::CrossCursor : Qt::ArrowCursor);
   } else if (!e->buttons() && supportEdit_) {
     int m = -1, k = -1;
+    int pm = -1, pk = -1, pi = -1;
+    if (supAdvanced_) {  // with Alt held the points of the support under the cursor show up: Alt+drag takes one
+      if (!(e->modifiers() & Qt::AltModifier)) pm = pk = -1;
+      else if (!supportPointAt(e->pos(), pm, pk, pi) && !pickSupport(e->pos(), pm, pk)) pm = pk = -1;
+      if (pm != advModel_ || pk != advSup_) {
+        advModel_ = pm;
+        advSup_ = pk;
+        update();
+      }
+    }
     if (QVector3D ga; supportGizmoAnchor(ga)) {
       const int h = hitTest(e->pos());
       if (h != hover_) {
@@ -2033,6 +2176,10 @@ void Viewport::mouseMoveEvent(QMouseEvent* e) {
         setCursor(Qt::PointingHandCursor);
         return;
       }
+    }
+    if (int qm, qk, qi; supportPointAt(e->pos(), qm, qk, qi)) {
+      setCursor(Qt::PointingHandCursor);
+      return;
     }
     const bool remove = e->modifiers() & Qt::ControlModifier;
     if (!remove || !pickSupport(e->pos(), m, k)) m = k = -1;
@@ -2101,6 +2248,14 @@ void Viewport::wheelEvent(QWheelEvent* e) {
 }
 
 void Viewport::keyPressEvent(QKeyEvent* e) {
+  if (supportEdit_ && e->key() == Qt::Key_Space && !e->isAutoRepeat()) {  // advanced editing of supports on and off
+    supAdvanced_ = !supAdvanced_;
+    advModel_ = advSup_ = -1;
+    emit gizmoInfo(supAdvanced_ ? lang::tr("Продвинутое редактирование опор: точки и гизмо выбранной опоры, Alt+перетаскивание берёт точку сразу (Пробел — выключить)")
+                                : QString());
+    update();
+    return;
+  }
   if (measure_ && e->key() == Qt::Key_Escape) {
     if (measureHaveA_) {
       measureHaveA_ = false;

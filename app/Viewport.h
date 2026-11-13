@@ -95,9 +95,9 @@ class Viewport : public QOpenGLWidget, protected QOpenGLFunctions {
   void supportMoveRequested(int index, int support, const QVector3D& point, const QVector3D& normal);
   // A picked support is being dragged and the cursor is over its model: where its tip would land now.
   void supportPreviewRequested(int index, int support, const QVector3D& point, const QVector3D& normal);
-  // The tip of a picked support dragged by its gizmo to `tip` (world); `handle` is the gizmo axis (0 X, 1 Y, 2 Z, 3 XY),
-  // `commit` false while the button is down.
-  void supportTipRequested(int index, int support, const QVector3D& tip, int handle, bool commit);
+  // A point of the picked support (0 tip, 1 end of the tip cone, 2 knee, 3 foot on the model) dragged by its gizmo to
+  // `pos` (world); `handle` is the gizmo axis (0 X, 1 Y, 2 Z, 3 XY), `commit` false while the button is down.
+  void supportTipRequested(int index, int support, int point, const QVector3D& pos, int handle, bool commit);
   void supportDeleteRequested();  // Delete pressed with supports picked
   void supportSelectionChanged();
   void measureModeChanged(bool on);
@@ -135,7 +135,7 @@ class Viewport : public QOpenGLWidget, protected QOpenGLFunctions {
     int handle = -1;
     Tool tool = Tool::None;
     bool support = false;  // moves the tip of a picked support instead of the models
-    int supModel = -1, supIndex = -1;
+    int supModel = -1, supIndex = -1, supPoint = 0;
     QVector3D anchor, pivot, axis, u, v, hit0;
     QPointF center2d;
     double s0 = 0, ang0 = 0, lastAng = 0, accum = 0, d0 = 1, len = 1, minZ = 0;
@@ -175,7 +175,18 @@ class Viewport : public QOpenGLWidget, protected QOpenGLFunctions {
 
   // gizmo
   bool gizmoAnchor(QVector3D& a) const;
-  bool supportGizmoAnchor(QVector3D& a) const;  // the tip of the one picked support (it has the move gizmo)
+  bool supportGizmoAnchor(QVector3D& a) const;  // the chosen point of the one picked support (it has the move gizmo)
+  struct SupPoint {
+    int model, index, id;  // the support and which of its points (0 tip, 1 end of the tip cone, 2 knee, 3 foot)
+    QVector3D w;           // world
+  };
+  std::vector<std::pair<int, QVector3D>> supportPointsOf(int model, int index) const;  // none for braces
+  std::vector<std::pair<int, QVector3D>> pickedSupportPoints() const;  // those of the one picked support (advanced mode)
+  std::vector<SupPoint> shownSupportPoints() const;  // the picked support's and the one under the cursor's
+  bool supportPointAt(const QPoint& p, int& model, int& index, int& id, double reach = 11) const;  // shown point near the cursor
+  int advModel_ = -1, advSup_ = -1;  // the support under the cursor in advanced mode
+  bool supAdvanced_ = false;                  // Space: the points of a picked support and their gizmo
+  int supPoint_ = 0;                          // the point of the picked support the gizmo sits on
   Tool gizmoTool() const { QVector3D a; return supportGizmoAnchor(a) ? Tool::Move : tool_; }
   float gizmoLen(const QVector3D& anchor) const;
   QPointF project(const QMatrix4x4& vp, const QVector3D& w) const;

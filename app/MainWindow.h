@@ -186,7 +186,7 @@ class MainWindow : public QMainWindow {
   // Picked supports: move one to another point, give them all the chosen size, delete them.
   void moveSupport(int i, int k, const QVector3D& point, const QVector3D& normal);
   void previewSupport(int i, int k, const QVector3D& point, const QVector3D& normal);
-  void moveSupportTip(int i, int k, const QVector3D& tip, int handle, bool commit);
+  void moveSupportTip(int i, int k, int point, const QVector3D& pos, int handle, bool commit);
   void resizePickedSupports();
   void deletePickedSupports();
   void bracesCommand(bool on);  // braces between the columns of the supports (or none)

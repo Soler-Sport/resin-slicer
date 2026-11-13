@@ -117,9 +117,9 @@ std::vector<Support> buildSupports(const Mesh& model, const std::vector<SupportP
 // One support from one point (a support added by hand), by the same three passes; false when none fits.
 bool buildSupport(const Mesh& model, const SupportPoint& point, const AutoSupportPreset& preset, Support& out);
 
-// Where the line through `p` along `dir` meets the surface of `m` nearest to `p` (within `maxDist`, either way),
-// among the faces whose outward normal has z <= maxNz (the ones a support may touch). False when there is none.
-bool surfaceAlong(const Mesh& m, const Vec3& p, const Vec3& dir, double maxDist, double maxNz, Vec3& hit, Vec3& normal);
+// The point of the surface of `m` nearest to `p` (within `maxDist`) among the faces whose outward normal has
+// z <= maxNz (the ones a support may touch). False when there is none.
+bool nearestSurface(const Mesh& m, const Vec3& p, double maxDist, double maxNz, Vec3& hit, Vec3& normal);
 
 // Braces between the columns of neighbouring supports on the plate (the plain pillars and the vertical part of the
 // leaning ones): bars at heights `stepZ` apart, horizontal or crossed. Pairs of near columns are joined (each support
@@ -131,6 +131,9 @@ struct BraceOptions {
   int neighbours = 3;       // how many nearest columns each one is joined to
   bool cross = true;        // diagonals between levels (an X) instead of a bar at every level
   double diameter = 0.8;    // thickness of the bars, mm
+  // When not empty: only these supports (indices into the list given) are joined, among themselves; the others
+  // still stand in the way of a bar.
+  std::vector<size_t> only;
 };
 std::vector<Support> makeBraces(const Mesh& model, const std::vector<Support>& supports, const BraceOptions& o = {});
 

@@ -2201,17 +2201,34 @@ TEST(raft_shapes_cover_the_bases_the_way_they_say) {
   CHECK(layerArea(makeRaft(ss, {}, o), nullptr, 0.5) < 2 * pi * 9 - 5);
 }
 
-TEST(surface_along_finds_the_face_a_support_may_touch) {
+TEST(braces_join_only_the_supports_asked_for) {
+  std::vector<Support> ss(3);
+  for (int i = 0; i < 3; ++i) {
+    Support& s = ss[static_cast<size_t>(i)];
+    s.size.baseH = 0.3;
+    s.knee = {4.0 * i, 0, 20};
+    s.tipJoin = s.tip = s.knee;
+    s.base = {s.knee.x, 0, 0};
+  }
+  BraceOptions o;
+  o.stepZ = 6;
+  const size_t all = makeBraces(Mesh{}, ss, o).size();
+  o.only = {0, 1};  // the third one is left alone
+  const std::vector<Support> two = makeBraces(Mesh{}, ss, o);
+  CHECK(all > two.size() && !two.empty());
+  for (const Support& b : two) CHECK(b.tip.x < 4.5 && b.base.x < 4.5);
+}
+
+TEST(nearest_surface_finds_the_face_a_support_may_touch) {
   Mesh m;  // one triangle at z = 5 whose outward side faces down
   m.v = {{0, 0, 5}, {0, 10, 5}, {10, 0, 5}};
   m.t = {{0, 1, 2}};
   Vec3 hit, n;
-  CHECK(surfaceAlong(m, {2, 2, 0}, {0, 0, 1}, 10, 0.2, hit, n) && std::fabs(hit.z - 5) < 1e-9 && n.z < -0.99);
-  CHECK(surfaceAlong(m, {2, 2, 9}, {0, 0, 1}, 10, 0.2, hit, n) && std::fabs(hit.z - 5) < 1e-9);  // from above too
-  CHECK(!surfaceAlong(m, {2, 2, 20}, {0, 0, 1}, 10, 0.2, hit, n));  // too far
-  CHECK(!surfaceAlong(m, {20, 20, 0}, {0, 0, 1}, 10, 0.2, hit, n));  // beside it
+  CHECK(nearestSurface(m, {2, 2, 0}, 10, 0.2, hit, n) && std::fabs(hit.z - 5) < 1e-9 && std::fabs(hit.x - 2) < 1e-9 && n.z < -0.99);
+  CHECK(nearestSurface(m, {-3, 4, 5}, 10, 0.2, hit, n) && std::fabs(hit.x) < 1e-9 && std::fabs(hit.y - 4) < 1e-9);  // off the edge
+  CHECK(!nearestSurface(m, {2, 2, 20}, 10, 0.2, hit, n));  // too far
   m.t = {{0, 2, 1}};  // turned over: faces up, no place for a support
-  CHECK(!surfaceAlong(m, {2, 2, 0}, {0, 0, 1}, 10, 0.2, hit, n));
+  CHECK(!nearestSurface(m, {2, 2, 0}, 10, 0.2, hit, n));
 }
 
 TEST(boolean_stops_when_cancelled) {

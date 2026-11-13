@@ -1029,10 +1029,15 @@ std::vector<Support> makeBraces(const Mesh& model, const std::vector<Support>& s
   };
 
   // pairs: each column with its nearest ones
+  std::vector<char> wanted(supports.size(), o.only.empty());
+  for (size_t k : o.only)
+    if (k < wanted.size()) wanted[k] = 1;
   std::vector<std::pair<size_t, size_t>> pairs;
   for (size_t i = 0; i < cols.size(); ++i) {
+    if (!wanted[cols[i].at]) continue;
     std::vector<std::pair<double, size_t>> near;
     for (size_t j = 0; j < cols.size(); ++j) {
+      if (!wanted[cols[j].at]) continue;
       const double d = std::hypot(cols[i].x - cols[j].x, cols[i].y - cols[j].y);
       if (j != i && d <= o.maxDistance && d > cols[i].radius + cols[j].radius + o.diameter) near.push_back({d, j});
     }
@@ -1149,32 +1154,46 @@ Mesh makeRaft(const std::vector<Support>& supports, const std::vector<Vec2>& foo
   return m;
 }
 
-bool surfaceAlong(const Mesh& m, const Vec3& p, const Vec3& dir, double maxDist, double maxNz, Vec3& hit, Vec3& normal) {
-  const double dl = length(dir);
-  if (dl < 1e-12) return false;
-  const Vec3 d = dir * (1.0 / dl);
+// The point of triangle abc nearest to p.
+static Vec3 closestOnTriangle(const Vec3& p, const Vec3& a, const Vec3& b, const Vec3& c) {
+  const Vec3 ab = b - a, ac = c - a, ap = p - a;
+  const double d1 = dot(ab, ap), d2 = dot(ac, ap);
+  if (d1 <= 0 && d2 <= 0) return a;
+  const Vec3 bp = p - b;
+  const double d3 = dot(ab, bp), d4 = dot(ac, bp);
+  if (d3 >= 0 && d4 <= d3) return b;
+  const double vc = d1 * d4 - d3 * d2;
+  if (vc <= 0 && d1 >= 0 && d3 <= 0) return a + ab * (d1 / (d1 - d3));
+  const Vec3 cp = p - c;
+  const double d5 = dot(ab, cp), d6 = dot(ac, cp);
+  if (d6 >= 0 && d5 <= d6) return c;
+  const double vb = d5 * d2 - d1 * d6;
+  if (vb <= 0 && d2 >= 0 && d6 <= 0) return a + ac * (d2 / (d2 - d6));
+  const double va = d3 * d6 - d5 * d4;
+  if (va <= 0 && d4 - d3 >= 0 && d5 - d6 >= 0) return b + (c - b) * ((d4 - d3) / ((d4 - d3) + (d5 - d6)));
+  const double k = 1.0 / (va + vb + vc);
+  return a + ab * (vb * k) + ac * (vc * k);
+}
+
+bool nearestSurface(const Mesh& m, const Vec3& p, double maxDist, double maxNz, Vec3& hit, Vec3& normal) {
   double best = maxDist;
   bool found = false;
   for (const Tri& t : m.t) {
     const Vec3 &a = m.v[t.a], &b = m.v[t.b], &c = m.v[t.c];
-    const Vec3 e1 = b - a, e2 = c - a, pv = cross(d, e2);
-    const double det = dot(e1, pv);
-    if (std::fabs(det) < 1e-12) continue;
-    const Vec3 tv = p - a;
-    const double u = dot(tv, pv) / det;
-    if (u < 0 || u > 1) continue;
-    const Vec3 qv = cross(tv, e1);
-    const double v = dot(d, qv) / det;
-    if (v < 0 || u + v > 1) continue;
-    const double tt = dot(e2, qv) / det;
-    if (std::fabs(tt) >= best) continue;
-    Vec3 n = cross(e1, e2);
+    if (p.x < std::min({a.x, b.x, c.x}) - best || p.x > std::max({a.x, b.x, c.x}) + best ||
+        p.y < std::min({a.y, b.y, c.y}) - best || p.y > std::max({a.y, b.y, c.y}) + best ||
+        p.z < std::min({a.z, b.z, c.z}) - best || p.z > std::max({a.z, b.z, c.z}) + best)
+      continue;
+    Vec3 n = cross(b - a, c - a);
     const double nl = length(n);
     if (nl < 1e-12) continue;
     n = n * (1.0 / nl);
     if (n.z > maxNz) continue;
-    best = std::fabs(tt);
-    hit = p + d * tt;
+    const Vec3 q = closestOnTriangle(p, a, b, c);
+    const double d = length(q - p);
+    if (d >= best) continue;
+    best = d;
+    hit = q;
     normal = n;
     found = true;
   }

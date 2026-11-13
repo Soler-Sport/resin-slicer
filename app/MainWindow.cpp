@@ -1426,6 +1426,10 @@ void MainWindow::buildCommands() {
     if (need()) scene_.duplicateSelected();
   });
   addCmd(mEdit, gEdit, "edit.delete", u8("Удалить"), "Delete", [this, need] {
+    if (view_->supportEdit()) {  // placing supports: Delete is for the picked supports, never for the model
+      deletePickedSupports();
+      return;
+    }
     if (need()) scene_.removeSelected();
   });
   addCmd(mEdit, gEdit, "edit.selectAll", u8("Выбрать всё"), "Ctrl+A", [this] { scene_.selectAll(); });
@@ -3113,7 +3117,10 @@ QWidget* MainWindow::buildSupportPage(QWidget* header) {
   auto* manual = new QLabel(u8("Клик по модели ставит поддержку, клик по поддержке выделяет её"));
   manual->setToolTip(u8("Shift+клик добавляет поддержку к выделенным или снимает её. Перетаскивание выделенной "
                         "переносит точку касания по модели. Delete удаляет выделенные, Ctrl+клик удаляет поддержку "
-                        "сразу, Esc снимает выделение."));
+                        "сразу, Esc снимает выделение. Пробел включает продвинутое редактирование: у выбранной поддержки "
+                        "появляются точки и гизмо, чтобы двигать их по осям. Alt+перетаскивание точки двигает её сразу, "
+                        "без выделения. Рамка по пустому месту выбирает поддержки внутри неё (Shift добавляет). "
+                        "Кнопки распорок действуют только на выбранные поддержки, если они выбраны."));
   manual->setObjectName("muted");
   manual->setWordWrap(true);
   auto* sr = new QHBoxLayout;
@@ -3467,19 +3474,37 @@ void MainWindow::previewSupport(int i, int k, const QVector3D& point, const QVec
   view_->setSupportPreview(rs::supportMesh({s}, rs::kSupportViewSegments));
 }
 
-// The tip of a support dragged by its gizmo to `tip` (world): the contact lands on the surface straight below or above
-// it (X, Y and the plane), or along the wall (Z); where there is none a support cannot go.
-void MainWindow::moveSupportTip(int i, int k, const QVector3D& tip, int handle, bool commit) {
-  const std::vector<rs::Support> list = i >= 0 && i < scene_.count() ? scene_.supportsWorld(i) : std::vector<rs::Support>();
+// A point of a support dragged by its gizmo to `pos` (world). The tip (0) lands on the nearest surface a support may
+// touch, and the support is built again for it; the other points (the end of the tip cone, the knee, the foot on the
+// model) move freely and the support follows them.
+void MainWindow::moveSupportTip(int i, int k, int point, const QVector3D& pos, int handle, bool commit) {
+  (void)handle;
+  std::vector<rs::Support> list = i >= 0 && i < scene_.count() ? scene_.supportsWorld(i) : std::vector<rs::Support>();
   if (k < 0 || k >= static_cast<int>(list.size())) return;
-  rs::Vec3 dir{0, 0, 1};
-  if (handle == 2) {
-    const rs::Vec3 t = tipNormal(list[static_cast<size_t>(k)]);
-    const rs::Vec3 flat{t.x, t.y, 0};
-    dir = rs::length(flat) > 0.2 ? flat : t;
+  if (point != 0) {
+    rs::Support s = list[static_cast<size_t>(k)];
+    rs::Vec3 p{pos.x(), pos.y(), pos.z()};
+    if (!s.onModel && point != 3) p.z = std::max(p.z, s.size.baseH + 0.3);  // not into the plate
+    if (point == 1) s.tipJoin = p;
+    else if (point == 2) s.knee = p;
+    else if (s.onModel) s.base = p;
+    else s.knee = {p.x, p.y, s.knee.z};  // the foot of a column on the plate is under the knee: they go together
+    if (!s.onModel) s.base = {s.knee.x, s.knee.y, 0};  // the foot of a column on the plate is under the knee
+    if (rs::length(s.tipJoin - s.tip) < 0.3) {
+      view_->setSupportPreview({});
+      return;
+    }
+    if (!commit) {
+      view_->setSupportPreview(rs::supportMesh({s}, rs::kSupportViewSegments));
+      return;
+    }
+    list[static_cast<size_t>(k)] = s;
+    scene_.setSupportList(i, list);
+    statusBar()->showMessage(u8("Точка опоры перенесена"), 3000);
+    return;
   }
   rs::Vec3 hit, n;
-  if (!rs::surfaceAlong(scene_.at(i).world, {tip.x(), tip.y(), tip.z()}, dir, 8.0, 0.2, hit, n)) {
+  if (!rs::nearestSurface(scene_.at(i).world, {pos.x(), pos.y(), pos.z()}, 8.0, 0.2, hit, n)) {
     view_->setSupportPreview({});
     if (commit) statusBar()->showMessage(u8("Здесь нет поверхности, на которую можно опереть поддержку"), 4000);
     return;
@@ -3520,9 +3545,14 @@ void MainWindow::resizePickedSupports() {
 }
 
 void MainWindow::bracesCommand(bool on) {
-  const std::vector<int> rows = supportTargets();
+  // with supports picked the bars are for them alone: the buttons work on the picked ones, if there are any
+  const std::vector<std::pair<int, int>> picked = view_->selectedSupports();
+  std::vector<int> rows;
+  for (const auto& [m, k] : picked)
+    if (rows.empty() || rows.back() != m) rows.push_back(m);
+  if (rows.empty()) rows = supportTargets();
   if (!on) {
-    const int n = scene_.removeBraces(rows);
+    const int n = scene_.removeBraces(rows, picked);
     statusBar()->showMessage(n ? u8("Распорок убрано: %1").arg(n) : u8("Распорок нет"), 4000);
     return;
   }
@@ -3532,8 +3562,9 @@ void MainWindow::bracesCommand(bool on) {
   QSettings s = appSettings();
   s.setValue("supports/braceStep", o.stepZ);
   s.setValue("supports/braceCross", o.cross);
-  const int n = scene_.addBraces(rows, o);
+  const int n = scene_.addBraces(rows, o, picked);
   const QString line = n ? u8("Распорок: %1").arg(n)
+                   : !picked.empty() ? u8("Между выбранными поддержками распорки не поставить: нужны две колонны на столе рядом, но не вплотную, и не за моделью")
                          : u8("Распорки некуда поставить: нужны две колонны на столе рядом, но не вплотную, и не за моделью");
   showToast({line}, n > 0);
   statusBar()->showMessage(line, 5000);

@@ -979,15 +979,22 @@ std::shared_ptr<rs::Mesh> supportSetMesh(const SupportSet& s, int segments) {
   return m;
 }
 
-int Scene::addBraces(const std::vector<int>& rows, const rs::BraceOptions& o) {
+int Scene::addBraces(const std::vector<int>& rows, const rs::BraceOptions& o, const std::vector<std::pair<int, int>>& picked) {
   int made = 0;
   beginBatch();
   for (int i : rows) {
     if (i < 0 || i >= count() || !items_[static_cast<size_t>(i)].supports) continue;
     std::vector<rs::Support> keep;
-    for (const rs::Support& s : supportsWorld(i))
-      if (!s.brace) keep.push_back(s);
-    const std::vector<rs::Support> bars = rs::makeBraces(items_[static_cast<size_t>(i)].world, keep, o);
+    rs::BraceOptions mine = o;
+    const std::vector<rs::Support> all = supportsWorld(i);
+    for (size_t k = 0; k < all.size(); ++k) {
+      if (all[k].brace) continue;
+      if (std::find(picked.begin(), picked.end(), std::make_pair(i, static_cast<int>(k))) != picked.end())
+        mine.only.push_back(keep.size());
+      keep.push_back(all[k]);
+    }
+    if (!picked.empty() && mine.only.size() < 2) continue;  // nothing to join on this model
+    const std::vector<rs::Support> bars = rs::makeBraces(items_[static_cast<size_t>(i)].world, keep, mine);
     made += static_cast<int>(bars.size());
     keep.insert(keep.end(), bars.begin(), bars.end());
     setSupportList(i, keep);
@@ -996,15 +1003,24 @@ int Scene::addBraces(const std::vector<int>& rows, const rs::BraceOptions& o) {
   return made;
 }
 
-int Scene::removeBraces(const std::vector<int>& rows) {
+int Scene::removeBraces(const std::vector<int>& rows, const std::vector<std::pair<int, int>>& picked) {
   int removed = 0;
   beginBatch();
   for (int i : rows) {
     if (i < 0 || i >= count() || !items_[static_cast<size_t>(i)].supports) continue;
     std::vector<rs::Support> keep;
     const std::vector<rs::Support> all = supportsWorld(i);
+    std::vector<rs::Vec2> columns;  // where the picked supports stand
+    for (const auto& [m, k] : picked)
+      if (m == i && k >= 0 && k < static_cast<int>(all.size()))
+        columns.push_back({all[static_cast<size_t>(k)].knee.x, all[static_cast<size_t>(k)].knee.y});
+    auto onPicked = [&](const rs::Vec3& p) {
+      for (const rs::Vec2& c : columns)
+        if (std::hypot(p.x - c.x, p.y - c.y) < 1e-3) return true;
+      return false;
+    };
     for (const rs::Support& s : all)
-      if (!s.brace) keep.push_back(s);
+      if (!s.brace || (!picked.empty() && !onPicked(s.tip) && !onPicked(s.base))) keep.push_back(s);
     if (keep.size() == all.size()) continue;
     removed += static_cast<int>(all.size() - keep.size());
     setSupportList(i, keep);
