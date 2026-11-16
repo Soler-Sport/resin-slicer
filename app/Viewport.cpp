@@ -198,14 +198,11 @@ double segDist(const QPointF& p, const QPointF& a, const QPointF& b) {
   return std::hypot(p.x() - q.x(), p.y() - q.y());
 }
 
-bool insideQuad(const QPointF& p, const QPointF q[4]) {
-  int pos = 0, neg = 0;
-  for (int i = 0; i < 4; ++i) {
-    const QPointF a = q[i], b = q[(i + 1) % 4];
-    const double c = (b.x() - a.x()) * (p.y() - a.y()) - (b.y() - a.y()) * (p.x() - a.x());
-    (c >= 0 ? pos : neg)++;
-  }
-  return pos == 0 || neg == 0;
+// The plane handles of the move gizmo (white cubes between two arrows): 3 = XY, 5 = XZ, 6 = YZ.
+constexpr int kPlaneHandles[] = {3, 5, 6};
+void planeAxes(int handle, int& a, int& b) {
+  a = handle == 6 ? 1 : 0;
+  b = handle == 3 ? 1 : 2;
 }
 
 // Parameter s of the point on the line p0 + s*u (|u| = 1) that is closest to the ray.
@@ -1708,12 +1705,13 @@ int Viewport::hitTest(const QPoint& p) const {
   };
   if (tool == Tool::Move) {
     for (int i = 0; i < 3; ++i) consider(i, segDist(m, a2, project(vp, A + axisVec(i) * L)), 9.0);
-    if (bestH < 0) {
-      const V3 ex = axisVec(0), ey = axisVec(1);
-      const QPointF q[4] = {project(vp, A + (ex + ey) * (0.22f * L)), project(vp, A + (ex * 0.42f + ey * 0.22f) * L),
-                            project(vp, A + (ex + ey) * (0.42f * L)), project(vp, A + (ex * 0.22f + ey * 0.42f) * L)};
-      if (insideQuad(m, q)) bestH = 3;
-    }
+    if (bestH < 0)
+      for (int h : kPlaneHandles) {
+        int a, b;
+        planeAxes(h, a, b);
+        const QPointF c = project(vp, A + (axisVec(a) + axisVec(b)) * (0.32f * L));
+        consider(h, std::hypot(m.x() - c.x(), m.y() - c.y()), 10.0);
+      }
   } else if (tool == Tool::Rotate) {
     for (int i = 0; i < 3; ++i) {
       V3 u, v;
@@ -1763,14 +1761,14 @@ void Viewport::buildGizmo(std::vector<Part>& parts) const {
       addCone(pt.v, A + e * (0.8f * L), A + e * L, L * (hot(i) ? 0.06f : 0.045f), 12);
       parts.push_back(std::move(pt));
     }
-    Part plane;
-    plane.color = hot(3) ? QVector4D(1.f, 0.9f, 0.4f, 0.75f) : QVector4D(0.95f, 0.8f, 0.3f, 0.3f);
-    const V3 ex = axisVec(0), ey = axisVec(1);
-    const V3 q0 = A + (ex + ey) * (0.22f * L), q1 = A + (ex * 0.42f + ey * 0.22f) * L, q2 = A + (ex + ey) * (0.42f * L),
-             q3 = A + (ex * 0.22f + ey * 0.42f) * L;
-    pushTri(plane.v, q0, q1, q2);
-    pushTri(plane.v, q0, q2, q3);
-    parts.push_back(std::move(plane));
+    for (int h : kPlaneHandles) {
+      int a, b;
+      planeAxes(h, a, b);
+      Part c;
+      c.color = hot(h) ? QVector4D(1.f, 0.9f, 0.4f, 1.f) : QVector4D(0.92f, 0.94f, 0.97f, 1.f);
+      addCube(c.v, A + (axisVec(a) + axisVec(b)) * (0.32f * L), L * (hot(h) ? 0.055f : 0.045f));
+      parts.push_back(std::move(c));
+    }
   } else if (tool == Tool::Rotate) {
     for (int i = 0; i < 3; ++i) {
       Part pt;
@@ -1831,9 +1829,14 @@ void Viewport::beginDrag(int handle, const QPoint& pos) {
     if (handle < 3) {
       drag_.axis = axisVec(handle);
       drag_.s0 = lineParam(r.origin, r.dir, A, drag_.axis);
-    } else if (!planeHit(r.origin, r.dir, A, V3(0, 0, 1), drag_.hit0)) {
-      drag_ = Drag();
-      return;
+    } else {
+      int pa, pb;
+      planeAxes(handle, pa, pb);
+      drag_.axis = axisVec(3 - pa - pb);  // the normal of the plane it moves in
+      if (!planeHit(r.origin, r.dir, A, drag_.axis, drag_.hit0)) {
+        drag_ = Drag();
+        return;
+      }
     }
   } else if (tool == Tool::Rotate) {
     drag_.axis = axisVec(handle);
@@ -1869,10 +1872,11 @@ void Viewport::updateDrag(const QPoint& pos, Qt::KeyboardModifiers mods) {
       delta = d.axis * static_cast<float>(s);
     } else {
       V3 hit;
-      if (!planeHit(r.origin, r.dir, d.anchor, V3(0, 0, 1), hit)) return;
+      if (!planeHit(r.origin, r.dir, d.anchor, d.axis, hit)) return;
       delta = hit - d.hit0;
-      delta.setZ(0);
-      if (mods & Qt::ControlModifier) delta = V3(std::round(delta.x()), std::round(delta.y()), 0);
+      delta -= d.axis * V3::dotProduct(delta, d.axis);
+      if (mods & Qt::ControlModifier) delta = V3(std::round(delta.x()), std::round(delta.y()), std::round(delta.z()));
+      delta.setZ(std::max(delta.z(), static_cast<float>(-d.minZ)));
     }
     if (d.support) {  // the tip: the window works out where on the surface it lands, and shows it
       d.delta = delta;
@@ -2072,6 +2076,10 @@ void Viewport::mousePressEvent(QMouseEvent* e) {
         supDrag_.model = m;
         supDrag_.index = k;
       }
+      return;
+    }
+    if (alt && !ctrl && !(e->modifiers() & Qt::ShiftModifier) && !supAdvanced_ && pickSupport(e->pos(), m, k)) {
+      emit supportBraceRequested(m, k);  // Alt on two supports: a brace between them (Ctrl+Alt still stands one on it)
       return;
     }
     QVector3D hit, n;

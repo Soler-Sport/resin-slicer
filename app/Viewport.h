@@ -94,12 +94,13 @@ class Viewport : public QOpenGLWidget, protected QOpenGLFunctions {
   // thin: with Ctrl, the thinnest support; anySurface: with Alt, on any surface, another support included.
   void supportAddRequested(int index, const QVector3D& point, const QVector3D& normal, bool thin, bool anySurface);
   void supportRemoveRequested(int index, int support);
+  void supportBraceRequested(int index, int support);  // Alt+click on a support: two of them get a brace
   // A picked support dragged so that its tip lands at `point` (world) on its model, whose surface faces `normal`.
   void supportMoveRequested(int index, int support, const QVector3D& point, const QVector3D& normal);
   // A picked support is being dragged and the cursor is over its model: where its tip would land now.
   void supportPreviewRequested(int index, int support, const QVector3D& point, const QVector3D& normal);
   // A point of the picked support (0 tip, 1 end of the tip cone, 2 knee, 3 foot on the model) dragged by its gizmo to
-  // `pos` (world); `handle` is the gizmo axis (0 X, 1 Y, 2 Z, 3 XY), `commit` false while the button is down.
+  // `pos` (world); `handle` is the gizmo axis (0 X, 1 Y, 2 Z, 3 XY, 5 XZ, 6 YZ), `commit` false while the button is down.
   void supportTipRequested(int index, int support, int point, const QVector3D& pos, int handle, bool commit);
   // The cursor is over a surface a click would put a support on: ask for its ghost (same flags as supportAddRequested).
   void supportGhostRequested(int index, const QVector3D& point, const QVector3D& normal, bool thin, bool anySurface);

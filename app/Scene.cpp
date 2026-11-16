@@ -984,18 +984,28 @@ int Scene::addBraces(const std::vector<int>& rows, const rs::BraceOptions& o, co
   beginBatch();
   for (int i : rows) {
     if (i < 0 || i >= count() || !items_[static_cast<size_t>(i)].supports) continue;
-    std::vector<rs::Support> keep;
+    std::vector<rs::Support> keep, old;
     rs::BraceOptions mine = o;
     const std::vector<rs::Support> all = supportsWorld(i);
     for (size_t k = 0; k < all.size(); ++k) {
-      if (all[k].brace) continue;
+      if (all[k].brace) {
+        if (!picked.empty()) old.push_back(all[k]);  // with supports picked only the bars between them are made anew
+        continue;
+      }
       if (std::find(picked.begin(), picked.end(), std::make_pair(i, static_cast<int>(k))) != picked.end())
         mine.only.push_back(keep.size());
       keep.push_back(all[k]);
     }
     if (!picked.empty() && mine.only.size() < 2) continue;  // nothing to join on this model
-    const std::vector<rs::Support> bars = rs::makeBraces(items_[static_cast<size_t>(i)].world, keep, mine);
+    std::vector<rs::Support> bars = rs::makeBraces(items_[static_cast<size_t>(i)].world, keep, mine);
     made += static_cast<int>(bars.size());
+    auto onPicked = [&](const rs::Vec3& p) {
+      for (size_t k : mine.only)
+        if (std::hypot(p.x - keep[k].knee.x, p.y - keep[k].knee.y) < 1e-3) return true;
+      return false;
+    };
+    for (const rs::Support& b : old)
+      if (!onPicked(b.tip) || !onPicked(b.base)) bars.push_back(b);
     keep.insert(keep.end(), bars.begin(), bars.end());
     setSupportList(i, keep);
   }

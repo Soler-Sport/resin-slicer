@@ -207,6 +207,7 @@ class MainWindow : public QMainWindow {
   void resizePickedSupports();
   void deletePickedSupports();
   void bracesCommand(bool on);  // braces between the columns of the supports (or none)
+  void braceBetween(int m, int k);
   void raftCommand(bool on);    // a raft under the supports (or none)
   // A support from `point` / `normal` on model i (world), of the given size and kind, by the three passes of the
   // automatic supports; false (with a message) when none fits.
@@ -287,6 +288,8 @@ class MainWindow : public QMainWindow {
   QPushButton* supRun_ = nullptr;
   QGroupBox* supParams_ = nullptr;
   std::vector<std::pair<std::string, QDoubleSpinBox*>> sizeBoxes_;  // catalog key -> its field
+  std::vector<std::pair<std::string, QDoubleSpinBox*>> presetBoxes_;  // the same for the numbers of the preset
+  std::pair<int, int> braceFrom_{-1, -1};  // the first support of an Alt brace: its model and index
   std::vector<std::pair<std::string, double>> sizePending_;  // the fields edited since the last apply
   std::chrono::steady_clock::time_point ghostLast_{};
   QTimer* sizeApply_ = nullptr;

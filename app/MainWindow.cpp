@@ -105,6 +105,25 @@ void storeSizeOverrides(QSettings& st, const rs::SupportSize& now, const rs::Sup
   }
 }
 
+// The numbers of an auto-support preset the supports page shows (the user's values: supports/preset/<id>/<key>).
+struct PresetField {
+  const char *key, *label;
+  double rs::AutoSupportPreset::* value;
+  double lo, hi, step;
+  int decimals;
+  const char* suffix;
+};
+const std::vector<PresetField>& presetFields() {
+  static const std::vector<PresetField> f = {
+      {"searchGround", "Длина наклона", &rs::AutoSupportPreset::searchGround, 0, 100, 1, 1, " мм"},
+      {"ignoreOverhangUnder", "Самонесущий угол", &rs::AutoSupportPreset::ignoreOverhangUnder, 0, 89, 1, 0, "°"},
+      {"overhangMinArea", "Мин. площадь", &rs::AutoSupportPreset::overhangMinArea, 0, 50, 0.1, 1, " мм²"},
+      {"stabilizationDensity", "Плотность", &rs::AutoSupportPreset::stabilizationDensity, 0.5, 50, 0.1, 1, ""},
+      {"stabilizationMinArea", "Мин. площадь", &rs::AutoSupportPreset::stabilizationMinArea, 0, 50, 0.1, 1, " мм²"},
+      {"stabilizationAngle", "Угол", &rs::AutoSupportPreset::stabilizationAngle, 0, 89, 1, 0, "°"}};
+  return f;
+}
+
 QDoubleSpinBox* dspin(double lo, double hi, double step, int dec = 2, const QString& suffix = {}) {
   auto* s = new QDoubleSpinBox;
   s->setRange(lo, hi);
@@ -3124,6 +3143,16 @@ QWidget* MainWindow::buildSupportPage(QWidget* header) {
   supportCatDefault_ = supportCat_;
   {  // what the user changed in the sizes stays changed
     const QSettings st = appSettings();
+    for (rs::AutoSupportPreset& p : supportCat_.presets)
+      for (const PresetField& fld : presetFields()) {
+        const QString key = QString("supports/preset/%1/%2").arg(QString::fromStdString(p.id), fld.key);
+        const double x = st.value(key, p.*fld.value).toDouble();
+        if (std::isfinite(x) && x >= fld.lo && x <= fld.hi) p.*fld.value = x;
+      }
+    for (rs::SupportSize& z : supportCat_.sizes) {
+      const QString name = st.value(QString("supports/size/%1/name").arg(QString::fromStdString(z.id))).toString();
+      if (!name.isEmpty()) z.name = name.toStdString();
+    }
     for (rs::SupportSize& z : supportCat_.sizes)
       for (const SizeField& f : sizeFields(z)) {
         const QString key = QString("supports/size/%1/%2").arg(QString::fromStdString(z.id), f.key);
@@ -3158,14 +3187,55 @@ QWidget* MainWindow::buildSupportPage(QWidget* header) {
   supStab_->setToolTip(u8("Редкие поддержки на крутых поверхностях, чтобы деталь не отрывалась"));
   supGround_ = new QCheckBox(u8("Только от платформы"));
   supGround_->setToolTip(u8("Не ставить поддержки на саму модель: точки, откуда до платформы не дойти, пропускаются"));
-  for (auto* c : {supIslands_, supOverhangs_, supStab_, supGround_}) f->addWidget(c);
-  auto* lr = new QHBoxLayout;
+  auto* liftRow = new QWidget;
+  auto* lr = new QHBoxLayout(liftRow);
+  lr->setContentsMargins(0, 0, 0, 0);
   supLift_ = new QCheckBox(u8("Поднять на"));
   supLift_->setToolTip(u8("Поднять модель над платформой, чтобы под ней поместились поддержки"));
   supLiftH_ = dspin(0, 50, 0.5, 1, u8(" мм"));
   lr->addWidget(supLift_);
   lr->addWidget(supLiftH_, 1);
-  f->addLayout(lr);
+  {  // the automatic supports in tabs, as Lychee has them: what is supported, and the numbers of the preset
+    auto* autoTab = new QComboBox;
+    autoTab->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+    autoTab->setMinimumContentsLength(6);
+    auto* autoStack = new QStackedWidget;
+    auto tab = [&](const char* title, const std::vector<QWidget*>& first, const std::vector<const char*>& keys) {
+      autoTab->addItem(u8(title));
+      auto* w = new QWidget;
+      auto* g = new QGridLayout(w);
+      g->setContentsMargins(0, 2, 0, 0);
+      g->setVerticalSpacing(2);
+      g->setHorizontalSpacing(2);
+      g->setColumnStretch(0, 1);
+      int row = 0;
+      for (QWidget* c : first) g->addWidget(c, row++, 0, 1, 2);
+      for (const char* key : keys)
+        for (const PresetField& fld : presetFields()) {
+          if (std::string(fld.key) != key) continue;
+          auto* b = dspin(fld.lo, fld.hi, fld.step, fld.decimals, u8(fld.suffix));
+          b->setFixedWidth(80);
+          g->addWidget(new QLabel(u8(fld.label)), row, 0);
+          g->addWidget(b, row++, 1);
+          presetBoxes_.push_back({key, b});
+          connect(b, &QDoubleSpinBox::valueChanged, this, [this, &fld](double x) {  // the preset keeps it, here and next time
+            const std::string id = supPreset_->currentData().toString().toStdString();
+            for (rs::AutoSupportPreset& p : supportCat_.presets)
+              if (p.id == id) p.*fld.value = x;
+            appSettings().setValue(QString("supports/preset/%1/%2").arg(QString::fromStdString(id), fld.key), x);
+          });
+        }
+      g->setRowStretch(row, 1);
+      autoStack->addWidget(w);
+    };
+    tab("Авто", {supIslands_, supOverhangs_, supStab_, liftRow}, {});
+    tab("Структура", {supGround_}, {"searchGround"});
+    tab("Нависания", {}, {"ignoreOverhangUnder", "overhangMinArea"});
+    tab("Стабилизация", {}, {"stabilizationDensity", "stabilizationMinArea", "stabilizationAngle"});
+    connect(autoTab, qOverload<int>(&QComboBox::currentIndexChanged), autoStack, &QStackedWidget::setCurrentIndex);
+    f->addWidget(autoTab);
+    f->addWidget(autoStack);
+  }
 
   // supports by hand
   auto* manual = new QLabel(u8("Клик по модели ставит поддержку, клик по поддержке выделяет её"));
@@ -3175,8 +3245,8 @@ QWidget* MainWindow::buildSupportPage(QWidget* header) {
                         "появляются точки и гизмо, чтобы двигать их по осям. Alt+перетаскивание точки двигает её сразу, "
                         "без выделения. Рамка по пустому месту выбирает поддержки внутри неё (Shift добавляет). "
                         "Кнопки распорок действуют только на выбранные поддержки, если они выбраны. Alt+клик ставит "
-                        "поддержку на любую поверхность, в том числе на другую поддержку, Ctrl+клик по модели ставит "
-                        "тонкую."));
+                        "поддержку на любую поверхность, Ctrl+клик по модели ставит тонкую, Ctrl+Alt+клик ставит тонкую "
+                        "и на другую поддержку. Alt+клик по двум поддержкам ставит между ними распорку."));
   manual->setObjectName("muted");
   manual->setWordWrap(true);
   auto* sr = new QHBoxLayout;
@@ -3190,6 +3260,21 @@ QWidget* MainWindow::buildSupportPage(QWidget* header) {
     c->setMinimumContentsLength(6);
   }
   sr->addWidget(supSize_, 1);
+  auto* sizeName = new QToolButton;
+  sizeName->setText(QStringLiteral("✎"));
+  sizeName->setToolTip(u8("Переименовать размер"));
+  sr->addWidget(sizeName);
+  connect(sizeName, &QToolButton::clicked, this, [this] {
+    const QString id = supSize_->currentData().toString();
+    bool ok = false;
+    const QString name = QInputDialog::getText(this, u8("Переименовать размер"), u8("Название"), QLineEdit::Normal,
+                                               supSize_->currentText(), &ok).trimmed();
+    if (!ok || name.isEmpty()) return;
+    for (rs::SupportSize& z : supportCat_.sizes)
+      if (z.id == id.toStdString()) z.name = name.toStdString();
+    supSize_->setItemText(supSize_->currentIndex(), name);
+    appSettings().setValue(QString("supports/size/%1/name").arg(id), name);
+  });
   f->addSpacing(4);
   f->addWidget(manual);
   f->addLayout(sr);
@@ -3281,6 +3366,8 @@ QWidget* MainWindow::buildSupportPage(QWidget* header) {
           if (z.id == id) z = e;
         QSettings st = appSettings();
         storeSizeOverrides(st, e, supportCatDefault_);
+        st.remove(QString("supports/size/%1/name").arg(QString::fromStdString(id)));
+        supSize_->setItemText(supSize_->currentIndex(), QString::fromStdString(e.name));
         if (!view_->selectedSupports().empty()) applySizeToPicked(e);
       }
       refreshSizeEditor();
@@ -3389,6 +3476,7 @@ QWidget* MainWindow::buildSupportPage(QWidget* header) {
   connect(&scene_, &Scene::changed, this, &MainWindow::refreshSupportInfo);
   connect(&scene_, &Scene::selectionChanged, this, &MainWindow::refreshSupportInfo);
   connect(view_, &Viewport::supportAddRequested, this, &MainWindow::addManualSupport);
+  connect(view_, &Viewport::supportBraceRequested, this, &MainWindow::braceBetween);
   connect(view_, &Viewport::supportGhostRequested, this, &MainWindow::ghostSupport);
   connect(view_, &Viewport::supportMoveRequested, this, &MainWindow::moveSupport);
   connect(view_, &Viewport::supportPreviewRequested, this, &MainWindow::previewSupport);
@@ -3432,6 +3520,12 @@ void MainWindow::supportPresetChanged() {
   supGround_->setChecked(p->onlyOnGround);
   supLift_->setChecked(p->autolift);
   supLiftH_->setValue(p->liftHeight);
+  for (const PresetField& fld : presetFields())
+    for (const auto& [key, box] : presetBoxes_)
+      if (key == fld.key) {
+        const QSignalBlocker block(box);
+        box->setValue(p->*fld.value);
+      }
   refreshSupportInfo();
 }
 
@@ -3758,6 +3852,25 @@ void MainWindow::bracesCommand(bool on) {
                          : u8("Распорки некуда поставить: нужны две колонны на столе рядом, но не вплотную, и не за моделью");
   showToast({line}, n > 0);
   statusBar()->showMessage(line, 5000);
+}
+
+// Alt+click on a support, then on another of the same model: a brace between the two, whatever stands around.
+void MainWindow::braceBetween(int m, int k) {
+  rowModel_ = -1;
+  if (braceFrom_.first != m || braceFrom_.second == k) {
+    braceFrom_ = {m, k};
+    statusBar()->showMessage(u8("Alt: кликните вторую поддержку, и между ними встанет распорка"), 5000);
+    return;
+  }
+  rs::BraceOptions o;
+  o.stepZ = supBraceStep_->value();
+  o.cross = supBraceCross_->isChecked();
+  o.maxDistance = 1e9;  // the two were named: however far apart they stand
+  const int n = scene_.addBraces({m}, o, {braceFrom_, {m, k}});
+  braceFrom_ = {-1, -1};
+  statusBar()->showMessage(n ? u8("Распорок: %1").arg(n)
+                             : u8("Между выбранными поддержками распорки не поставить: нужны две колонны на столе рядом, но не вплотную, и не за моделью"),
+                           5000);
 }
 
 void MainWindow::raftCommand(bool on) {

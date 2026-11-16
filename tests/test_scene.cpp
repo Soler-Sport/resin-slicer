@@ -594,6 +594,8 @@ TEST(braces_and_raft_follow_the_supports) {
   CHECK(s.undo() && bars() == made);
   CHECK(s.removeBraces({i}) == made && bars() == 0);
   CHECK(s.undo() && bars() == made);
+  // between two picked supports (Alt on both) the bars are made anew too, not put on top of the ones there
+  CHECK(s.addBraces({i}, rs::BraceOptions{}, {{i, 0}, {i, 1}}) == made && bars() == made);
 
   // a raft: its mesh is in the supports' mesh, on the plate, wider than the bases by the margin
   QString why;
