@@ -2221,6 +2221,17 @@ TEST(the_tip_has_a_ball_for_a_break_point) {
   CHECK(widest(supportMesh({s}), 9.6, 0.1) < 0.2);
 }
 
+TEST(the_tip_goes_into_the_model_as_far_as_asked) {
+  Support s;  // a pillar whose tip touches the model from below at z = 10
+  s.tip = {0, 0, 10};
+  s.tipJoin = s.knee = {0, 0, 8};
+  s.base = {0, 0, 0};
+  s.size.penetration = 0.3;
+  CHECK(std::fabs(supportMesh({s}).bounds().mx.z - 10.3) < 1e-9);
+  s.size.penetration = 0;
+  CHECK(std::fabs(supportMesh({s}).bounds().mx.z - 10.0) < 1e-9);
+}
+
 TEST(braces_join_only_the_supports_asked_for) {
   std::vector<Support> ss(3);
   for (int i = 0; i < 3; ++i) {

@@ -2,6 +2,7 @@
 // configuration / slice column, printer tabs and the slicing page.
 #pragma once
 
+#include <chrono>
 #include <QAction>
 #include <QButtonGroup>
 #include <QDoubleSpinBox>
@@ -191,6 +192,11 @@ class MainWindow : public QMainWindow {
   void refreshSizeEditor();
   void sizeEdited();  // the fields go to the picked supports, or to the chosen size (kept between runs)
   void applySizeToPicked(const rs::SupportSize& size);
+  // The support a click would put at `point`; false (and a message unless quiet) when it cannot stand there.
+  bool buildManualSupport(int i, const QVector3D& point, const QVector3D& normal, bool thin, bool anySurface,
+                          rs::Support& out, bool quiet);
+  void ghostSupport(int i, const QVector3D& point, const QVector3D& normal, bool thin, bool anySurface);
+  void applySizeEdit(const std::function<void(rs::SupportSize&)>& edit);  // each picked support, with its own size
   void addManualSupport(int i, const QVector3D& point, const QVector3D& normal, bool thin, bool anySurface);
   // Picked supports: move one to another point, give them all the chosen size, delete them.
   void moveSupport(int i, int k, const QVector3D& point, const QVector3D& normal);
@@ -275,6 +281,8 @@ class MainWindow : public QMainWindow {
   QPushButton* supRun_ = nullptr;
   QGroupBox* supParams_ = nullptr;
   std::vector<std::pair<std::string, QDoubleSpinBox*>> sizeBoxes_;  // catalog key -> its field
+  std::vector<std::pair<std::string, double>> sizePending_;  // the fields edited since the last apply
+  std::chrono::steady_clock::time_point ghostLast_{};
   QTimer* sizeApply_ = nullptr;
   bool sizeBusy_ = false;
   QPushButton *supResize_ = nullptr, *supDelete_ = nullptr;  // act on the picked supports

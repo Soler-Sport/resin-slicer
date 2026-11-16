@@ -1009,7 +1009,7 @@ void Viewport::paintGL() {
     glCullFace(GL_BACK);
     glEnable(GL_CULL_FACE);
     setModel(QMatrix4x4());
-    draw(supPrevGpu_, GL_TRIANGLES, QVector4D(0.30f, 0.85f, 0.45f, 0.9f), false);
+    draw(supPrevGpu_, GL_TRIANGLES, supPrevGhost_ ? QVector4D(0.78f, 0.80f, 0.84f, 0.55f) : QVector4D(0.30f, 0.85f, 0.45f, 0.9f), false);
     glDisable(GL_CULL_FACE);
     glDisable(GL_POLYGON_OFFSET_FILL);
     glDepthFunc(GL_LESS);
@@ -1310,8 +1310,9 @@ Viewport::Gpu Viewport::uploadMesh(const rs::Mesh& m) {
   return upload(v);
 }
 
-void Viewport::setSupportPreview(const rs::Mesh& m) {
+void Viewport::setSupportPreview(const rs::Mesh& m, bool ghost) {
   if (m.t.empty() && !supPrevGpu_.vbo) return;
+  supPrevGhost_ = ghost;
   makeCurrent();
   supPrevGpu_ = m.t.empty() ? Gpu() : uploadMesh(m);
   doneCurrent();
@@ -2077,6 +2078,8 @@ void Viewport::mousePressEvent(QMouseEvent* e) {
     const int i = pickHit(e->pos(), &hit, &n, nullptr, alt);
     if (i >= 0) {
       clearSupportSelection();
+      ghostModel_ = -1;
+      setSupportPreview({});
       if (!supAdvanced_) emit supportAddRequested(i, hit, n, ctrl, alt);  // advanced editing adds none
       return;
     }
@@ -2289,6 +2292,23 @@ void Viewport::mouseMoveEvent(QMouseEvent* e) {
       setCursor(Qt::PointingHandCursor);
       return;
     }
+    if (!supAdvanced_) {  // the ghost of the support a click would put here
+      const bool gAlt = e->modifiers() & Qt::AltModifier, gCtrl = e->modifiers() & Qt::ControlModifier;
+      int gm = -1, gk = -1;
+      QVector3D gh, gn;
+      const bool onSupport = !gAlt && pickSupport(e->pos(), gm, gk);
+      const int gi = onSupport ? -1 : pickHit(e->pos(), &gh, &gn, nullptr, gAlt);
+      if (gi >= 0) {
+        if (gi != ghostModel_ || (gh - ghostHit_).length() > 0.4f) {
+          ghostModel_ = gi;
+          ghostHit_ = gh;
+          emit supportGhostRequested(gi, gh, gn, gCtrl, gAlt);
+        }
+      } else if (ghostModel_ >= 0) {
+        ghostModel_ = -1;
+        setSupportPreview({});
+      }
+    }
     const bool remove = e->modifiers() & Qt::ControlModifier;
     if (!remove || !pickSupport(e->pos(), m, k)) m = k = -1;
     if (m != hoverSupModel_ || k != hoverSup_) {
@@ -2402,6 +2422,10 @@ void Viewport::keyPressEvent(QKeyEvent* e) {
 }
 
 void Viewport::leaveEvent(QEvent* e) {
+  if (ghostModel_ >= 0) {
+    ghostModel_ = -1;
+    setSupportPreview({});
+  }
   if (hover_ != -1) {
     hover_ = -1;
     update();

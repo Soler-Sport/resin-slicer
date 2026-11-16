@@ -26,6 +26,7 @@ struct SupportSize {
   double coneStart = 0.3;   // its lower radius, as a share of baseD
   double breakD = 0.6;      // the break point: a ball on the tip this wide (0 or not wider than the contact: none)
   double breakPos = 0.4;    // the centre of the ball this far from the contact along the tip
+  double penetration = 0.05;  // how far the tips go into the model, mm (so that the contact fuses with it)
   double baseTipContactD = 0.3, baseTipD = 1.1, baseTipLength = 2;  // the lower tip of a support standing on the model
 };
 

@@ -59,6 +59,7 @@ void readSize(const Json& j, SupportSize& s) {
   s.coneStart = j.num("coneStart", s.coneStart);
   s.breakD = j.num("breakD", s.breakD);
   s.breakPos = j.num("breakPos", s.breakPos);
+  s.penetration = j.num("penetration", s.penetration);
 }
 
 void readClasses(const Json* arr, std::array<SupportClass, 3>& c) {
@@ -1226,11 +1227,11 @@ Mesh supportMesh(const std::vector<Support>& supports, int segments) {
     if (ballR > z.contactD / 2 && tipLen > 2 * ballR + 0.05) {
       // a break point: a ball on a thin stem under the contact, where the tip snaps off when the supports are taken away
       const Vec3 ball = s.tip + d * std::clamp(z.breakPos, ballR, tipLen - ballR);
-      addFrustum(m, s.tip - d * 0.05, ball, z.contactD / 2, z.contactD / 2);
+      addFrustum(m, s.tip - d * z.penetration, ball, z.contactD / 2, z.contactD / 2);
       addSphere(m, ball, ballR);
       addFrustum(m, ball, s.tipJoin, ballR, z.tipD / 2);
     } else {
-      addFrustum(m, s.tip - d * 0.05, s.tipJoin, z.contactD / 2, z.tipD / 2);
+      addFrustum(m, s.tip - d * z.penetration, s.tipJoin, z.contactD / 2, z.tipD / 2);
     }
     addSphere(m, s.tipJoin, rc);
     if (length(s.knee - s.tipJoin) > 1e-6) {
@@ -1244,7 +1245,7 @@ Mesh supportMesh(const std::vector<Support>& supports, int segments) {
         addFrustum(m, s.knee, foot, rc, rc);
         addSphere(m, foot, rc);
       }
-      addFrustum(m, s.base - up * 0.05, foot, z.baseTipContactD / 2, z.baseTipD / 2);
+      addFrustum(m, s.base - up * z.penetration, foot, z.baseTipContactD / 2, z.baseTipD / 2);
       continue;
     }
     // base on the plate: a disc and a cone up to the column

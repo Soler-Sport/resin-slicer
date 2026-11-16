@@ -11,6 +11,8 @@
 #include <QCloseEvent>
 #include <QDialogButtonBox>
 #include <QDir>
+#include <QStackedWidget>
+#include <QButtonGroup>
 #include <QTimer>
 #include <QGroupBox>
 #include <QDragEnterEvent>
@@ -75,7 +77,8 @@ struct SizeField {
   int decimals;
 };
 std::vector<SizeField> sizeFields(rs::SupportSize& z) {
-  return {{"contactD", "Диаметр контакта", &z.contactD, 0.05, 5, 0.05, 2},
+  return {{"penetration", "Вдавливание в модель", &z.penetration, 0, 2, 0.01, 2},
+          {"contactD", "Диаметр контакта", &z.contactD, 0.05, 5, 0.05, 2},
           {"tipD", "Диаметр кончика у колонны", &z.tipD, 0.1, 5, 0.1, 2},
           {"tipLength", "Длина кончика", &z.tipLength, 0.3, 10, 0.1, 2},
           {"breakD", "Шарик слома: диаметр (0 — нет)", &z.breakD, 0, 3, 0.05, 2},
@@ -3188,7 +3191,7 @@ QWidget* MainWindow::buildSupportPage(QWidget* header) {
   f->addWidget(manual);
   f->addLayout(sr);
 
-  // the dimensions of the support, as Lychee has them: of the picked supports, or of the chosen size
+  // the dimensions of the support, as Lychee has them: tabs for its parts, of the picked supports or of the chosen size
   sizeApply_ = new QTimer(this);
   sizeApply_->setSingleShot(true);
   sizeApply_->setInterval(350);
@@ -3199,27 +3202,41 @@ QWidget* MainWindow::buildSupportPage(QWidget* header) {
   auto* pv = new QVBoxLayout(supParams_);
   pv->setContentsMargins(8, 4, 8, 6);
   auto* pbody = new QWidget;
-  auto* pg = new QGridLayout(pbody);
-  pg->setContentsMargins(0, 0, 0, 0);
-  pg->setVerticalSpacing(3);
+  auto* pbl = new QVBoxLayout(pbody);
+  pbl->setContentsMargins(0, 0, 0, 0);
+  pbl->setSpacing(4);
   pv->addWidget(pbody);
   {
     rs::SupportSize tmp;
     const std::vector<SizeField> all = sizeFields(tmp);
-    struct Section {
+    struct Tab {
       const char* title;
       std::vector<const char*> keys;
     };
-    const std::vector<Section> sections = {{"Кончик", {"contactD", "tipD", "tipLength", "breakD", "breakPos"}},
-                                           {"Колонна", {"columnD"}},
-                                           {"Основание", {"baseD", "baseH", "coneH", "coneStart"}},
-                                           {"Нижний кончик", {"baseTipContactD", "baseTipD", "baseTipLength"}}};
-    int row = 0;
-    for (const Section& sec : sections) {
-      auto* title = new QLabel(u8(sec.title));
-      title->setObjectName("muted");
-      pg->addWidget(title, row++, 0, 1, 2);
-      for (const char* key : sec.keys)
+    // a field may stand on two tabs (as in Lychee): both show the same value
+    const std::vector<Tab> tabs = {{"Общее", {"contactD", "tipLength", "columnD"}},
+                                   {"Кончик", {"penetration", "contactD", "tipD", "tipLength", "breakD", "breakPos"}},
+                                   {"Колонна", {"columnD"}},
+                                   {"Основание", {"baseD", "baseH", "coneH", "coneStart"}},
+                                   {"Ниж. кончик", {"baseTipContactD", "baseTipD", "baseTipLength"}}};
+    auto* tabGrid = new QGridLayout;
+    tabGrid->setSpacing(2);
+    auto* stack = new QStackedWidget;
+    auto* group = new QButtonGroup(this);
+    group->setExclusive(true);
+    int index = 0;
+    for (const Tab& tab : tabs) {
+      auto* btn = new QPushButton(u8(tab.title));
+      btn->setCheckable(true);
+      btn->setChecked(index == 0);
+      group->addButton(btn, index);
+      tabGrid->addWidget(btn, index / 3, index % 3);
+      auto* pageW = new QWidget;
+      auto* pg = new QGridLayout(pageW);
+      pg->setContentsMargins(0, 2, 0, 0);
+      pg->setVerticalSpacing(3);
+      int row = 0;
+      for (const char* key : tab.keys)
         for (const SizeField& fld : all) {
           if (std::string(fld.key) != key) continue;
           auto* b = dspin(fld.lo, fld.hi, fld.step, fld.decimals, std::string(key) == "coneStart" ? QString() : u8(" мм"));
@@ -3228,14 +3245,22 @@ QWidget* MainWindow::buildSupportPage(QWidget* header) {
           pg->addWidget(lab, row, 0);
           pg->addWidget(b, row++, 1);
           sizeBoxes_.push_back({key, b});
-          connect(b, &QDoubleSpinBox::valueChanged, this, [this] {
-            if (!sizeBusy_) sizeApply_->start();
+          connect(b, &QDoubleSpinBox::valueChanged, this, [this, k = std::string(key)](double v) {
+            if (sizeBusy_) return;
+            sizePending_.push_back({k, v});
+            sizeApply_->start();
           });
         }
+      pg->setRowStretch(row, 1);
+      stack->addWidget(pageW);
+      ++index;
     }
+    connect(group, &QButtonGroup::idClicked, stack, &QStackedWidget::setCurrentIndex);
+    pbl->addLayout(tabGrid);
+    pbl->addWidget(stack);
     auto* sizeReset = new QPushButton(u8("Как в каталоге"));
     sizeReset->setToolTip(u8("Вернуть размеру значения из файла каталога (выбранным поддержкам: перестроить с ними)"));
-    pg->addWidget(sizeReset, row, 0, 1, 2);
+    pbl->addWidget(sizeReset);
     connect(sizeReset, &QPushButton::clicked, this, [this] {
       const std::string id = supSize_->currentData().toString().toStdString();
       for (const rs::SupportSize& e : supportCatDefault_.sizes) {
@@ -3343,6 +3368,7 @@ QWidget* MainWindow::buildSupportPage(QWidget* header) {
   connect(&scene_, &Scene::changed, this, &MainWindow::refreshSupportInfo);
   connect(&scene_, &Scene::selectionChanged, this, &MainWindow::refreshSupportInfo);
   connect(view_, &Viewport::supportAddRequested, this, &MainWindow::addManualSupport);
+  connect(view_, &Viewport::supportGhostRequested, this, &MainWindow::ghostSupport);
   connect(view_, &Viewport::supportMoveRequested, this, &MainWindow::moveSupport);
   connect(view_, &Viewport::supportPreviewRequested, this, &MainWindow::previewSupport);
   connect(view_, &Viewport::supportTipRequested, this, &MainWindow::moveSupportTip);
@@ -3652,6 +3678,10 @@ void MainWindow::resizePickedSupports() {
 }
 
 void MainWindow::applySizeToPicked(const rs::SupportSize& size) {
+  applySizeEdit([&](rs::SupportSize& z) { z = size; });
+}
+
+void MainWindow::applySizeEdit(const std::function<void(rs::SupportSize&)>& edit) {
   const std::vector<std::pair<int, int>> picked = view_->selectedSupports();
   if (picked.empty()) return;
   int done = 0, failed = 0;
@@ -3663,6 +3693,8 @@ void MainWindow::applySizeToPicked(const rs::SupportSize& size) {
       const int k = picked[a].second;
       if (k >= static_cast<int>(list.size())) continue;
       const rs::Support old = list[static_cast<size_t>(k)];
+      rs::SupportSize size = old.size;
+      edit(size);
       rs::Support s;
       if (makeSupport(model, old.tip, tipNormal(old), size, old.kind, s, false, k)) {
         list[static_cast<size_t>(k)] = s;
@@ -3674,7 +3706,7 @@ void MainWindow::applySizeToPicked(const rs::SupportSize& size) {
     scene_.setSupportList(model, list);
   }
   scene_.endBatch();
-  QString msg = u8("Размер «%1»: поддержек %2").arg(QString::fromStdString(size.name)).arg(done);
+  QString msg = u8("Параметры применены: поддержек %1").arg(done);
   if (failed) msg += u8(", не перестроено %1 (остались прежними)").arg(failed);
   statusBar()->showMessage(msg, 5000);
 }
@@ -3773,30 +3805,36 @@ void MainWindow::refreshSizeEditor() {
 }
 
 void MainWindow::sizeEdited() {
-  rs::SupportSize work;
-  const bool picked = sizeSource(work);
-  if (work.id.empty() && !picked) return;
-  for (const SizeField& f : sizeFields(work))
-    for (const auto& [key, box] : sizeBoxes_)
-      if (key == f.key) *f.value = box->value();
-  if (picked) {  // the picked supports are built again with it; the catalog stays as it is
-    applySizeToPicked(work);
+  if (sizePending_.empty()) return;
+  const std::vector<std::pair<std::string, double>> pending = std::move(sizePending_);
+  sizePending_.clear();
+  auto edit = [&](rs::SupportSize& z) {  // only what was edited
+    for (const SizeField& f : sizeFields(z))
+      for (const auto& [key, value] : pending)
+        if (key == f.key) *f.value = value;
+  };
+  if (!view_->selectedSupports().empty()) {  // the picked supports are built again; the catalog stays as it is
+    applySizeEdit(edit);
     return;
   }
-  for (rs::SupportSize& z : supportCat_.sizes)
-    if (z.id == work.id) z = work;
-  QSettings st = appSettings();
-  storeSizeOverrides(st, work, supportCatDefault_);
+  const std::string id = supSize_->currentData().toString().toStdString();
+  for (rs::SupportSize& z : supportCat_.sizes) {
+    if (z.id != id) continue;
+    edit(z);
+    QSettings st = appSettings();
+    storeSizeOverrides(st, z, supportCatDefault_);
+  }
   statusBar()->showMessage(u8("Параметры размера сохранены: новые поддержки строятся с ними"), 4000);
 }
 
-void MainWindow::addManualSupport(int i, const QVector3D& point, const QVector3D& normal, bool thin, bool anySurface) {
-  if (i < 0 || i >= scene_.count()) return;
+bool MainWindow::buildManualSupport(int i, const QVector3D& point, const QVector3D& normal, bool thin, bool anySurface,
+                                    rs::Support& out, bool quiet) {
+  if (i < 0 || i >= scene_.count()) return false;
   QVector3D n = normal;
   if (n.z() > 0.2f) {
     if (!anySurface) {
-      statusBar()->showMessage(u8("Поддержку ставят на поверхность, обращённую вниз или вбок (Alt — на любую)"), 4000);
-      return;
+      if (!quiet) statusBar()->showMessage(u8("Поддержку ставят на поверхность, обращённую вниз или вбок (Alt — на любую)"), 4000);
+      return false;
     }
     n = QVector3D(n.x(), n.y(), -0.1f).normalized();  // a surface that looks up: the tip touches it from the side
   }
@@ -3807,9 +3845,26 @@ void MainWindow::addManualSupport(int i, const QVector3D& point, const QVector3D
     for (const rs::SupportSize& z : supportCat_.sizes)
       if (!size || z.columnD < size->columnD || (z.columnD == size->columnD && z.contactD < size->contactD)) size = &z;
   }
-  if (!base || !size) return;
+  if (!base || !size) return false;
+  return makeSupport(i, {point.x(), point.y(), point.z()}, {n.x(), n.y(), n.z()}, *size, rs::SupportKind::Manual, out, quiet);
+}
+
+// The grey ghost of the support under the cursor (made at most every 40 ms: it works the support out afresh).
+void MainWindow::ghostSupport(int i, const QVector3D& point, const QVector3D& normal, bool thin, bool anySurface) {
+  const auto now = std::chrono::steady_clock::now();
+  if (now - ghostLast_ < std::chrono::milliseconds(40)) return;
   rs::Support s;
-  if (!makeSupport(i, {point.x(), point.y(), point.z()}, {n.x(), n.y(), n.z()}, *size, rs::SupportKind::Manual, s)) return;
+  if (!buildManualSupport(i, point, normal, thin, anySurface, s, true)) {
+    view_->setSupportPreview({});
+    return;
+  }
+  view_->setSupportPreview(rs::supportMesh({s}, rs::kSupportViewSegments), true);
+  ghostLast_ = std::chrono::steady_clock::now();
+}
+
+void MainWindow::addManualSupport(int i, const QVector3D& point, const QVector3D& normal, bool thin, bool anySurface) {
+  rs::Support s;
+  if (!buildManualSupport(i, point, normal, thin, anySurface, s, false)) return;
   scene_.addSupport(i, s);
   statusBar()->showMessage(s.onModel ? u8("Поддержка поставлена на модель")
                                      : thin ? u8("Тонкая поддержка поставлена (%1 мм)").arg(s.tip.z, 0, 'f', 1)

@@ -45,7 +45,7 @@ class Viewport : public QOpenGLWidget, protected QOpenGLFunctions {
   const std::vector<std::pair<int, int>>& selectedSupports() const { return supSel_; }
   void clearSupportSelection();
   // The support the drag would leave, shown while the button is down (an empty mesh takes it away).
-  void setSupportPreview(const rs::Mesh& m);
+  void setSupportPreview(const rs::Mesh& m, bool ghost = false);  // ghost: grey, the support a click would put
   // Drain holes: a left click on a model asks for a hole there, Ctrl+click on a hole asks to remove it.
   void setHoleEdit(bool on);
   // The ruler: two clicks on models or on the plate measure a distance, which stays on the view (and follows its models
@@ -101,6 +101,8 @@ class Viewport : public QOpenGLWidget, protected QOpenGLFunctions {
   // A point of the picked support (0 tip, 1 end of the tip cone, 2 knee, 3 foot on the model) dragged by its gizmo to
   // `pos` (world); `handle` is the gizmo axis (0 X, 1 Y, 2 Z, 3 XY), `commit` false while the button is down.
   void supportTipRequested(int index, int support, int point, const QVector3D& pos, int handle, bool commit);
+  // The cursor is over a surface a click would put a support on: ask for its ghost (same flags as supportAddRequested).
+  void supportGhostRequested(int index, const QVector3D& point, const QVector3D& normal, bool thin, bool anySurface);
   void supportDeleteRequested();  // Delete pressed with supports picked
   void supportSelectionChanged();
   void measureModeChanged(bool on);
@@ -196,6 +198,9 @@ class Viewport : public QOpenGLWidget, protected QOpenGLFunctions {
   QVector3D advPartA_, advPartB_;
   float advPartR_ = 0;
   QLabel* advHint_ = nullptr;
+  bool supPrevGhost_ = false;
+  int ghostModel_ = -1;
+  QVector3D ghostHit_;
   bool supAdvanced_ = false;                  // Space: the points of a picked support and their gizmo
   int supPoint_ = 0;                          // the point of the picked support the gizmo sits on
   Tool gizmoTool() const { QVector3D a; return supportGizmoAnchor(a) ? Tool::Move : tool_; }
