@@ -2224,6 +2224,22 @@ TEST(the_tip_has_a_ball_for_a_break_point) {
   CHECK(widest(supportMesh({s}), 9.6, 0.1) < 0.2);
 }
 
+TEST(the_tip_ends_as_wide_as_its_column) {
+  Support s;  // a pillar: the tip from z = 10 down to 8, the column under it
+  s.tip = {0, 0, 10};
+  s.tipJoin = s.knee = {0, 0, 8};
+  s.base = {0, 0, 0};
+  s.size.tipD = 1.2;
+  s.size.breakD = 0;
+  for (double column : {0.7, 2.0}) {  // thinner and thicker than the tip was drawn for
+    s.size.columnD = column;
+    double r = 0;
+    for (const Vec3& v : supportMesh({s}).v)
+      if (v.z > 5) r = std::max(r, std::hypot(v.x, v.y));  // (above the base and its cone)
+    CHECK(std::fabs(r - column / 2) < 1e-6);
+  }
+}
+
 TEST(the_tip_goes_into_the_model_as_far_as_asked) {
   Support s;  // a pillar whose tip touches the model from below at z = 10
   s.tip = {0, 0, 10};

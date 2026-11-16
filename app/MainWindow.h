@@ -196,7 +196,9 @@ class MainWindow : public QMainWindow {
   bool buildManualSupport(int i, const QVector3D& point, const QVector3D& normal, bool thin, bool anySurface,
                           rs::Support& out, bool quiet);
   void ghostSupport(int i, const QVector3D& point, const QVector3D& normal, bool thin, bool anySurface);
-  void applySizeEdit(const std::function<void(rs::SupportSize&)>& edit);  // each picked support, with its own size
+  // Each of these supports (model, index; sorted) is built again with its own size after `edit`: the picked ones
+  // when `which` is empty.
+  void applySizeEdit(const std::function<void(rs::SupportSize&)>& edit, std::vector<std::pair<int, int>> which = {});
   void addManualSupport(int i, const QVector3D& point, const QVector3D& normal, bool thin, bool anySurface);
   // Picked supports: move one to another point, give them all the chosen size, delete them.
   void moveSupport(int i, int k, const QVector3D& point, const QVector3D& normal);

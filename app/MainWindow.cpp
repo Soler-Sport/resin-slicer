@@ -80,7 +80,6 @@ struct SizeField {
 std::vector<SizeField> sizeFields(rs::SupportSize& z) {
   return {{"penetration", "Вдавливание в модель", &z.penetration, 0, 2, 0.01, 2},
           {"contactD", "Диаметр контакта", &z.contactD, 0.05, 5, 0.05, 2},
-          {"tipD", "Диаметр у колонны", &z.tipD, 0.1, 5, 0.1, 2},
           {"tipLength", "Длина кончика", &z.tipLength, 0.3, 10, 0.1, 2},
           {"breakD", "Шарик слома", &z.breakD, 0, 3, 0.05, 2},
           {"columnD", "Диаметр колонны", &z.columnD, 0.2, 5, 0.1, 2},
@@ -89,7 +88,6 @@ std::vector<SizeField> sizeFields(rs::SupportSize& z) {
           {"coneH", "Высота конуса", &z.coneH, 0.1, 10, 0.1, 2},
           {"coneStart", "Низ конуса (доля)", &z.coneStart, 0.05, 1, 0.05, 2},
           {"baseTipContactD", "Контакт", &z.baseTipContactD, 0.05, 5, 0.05, 2},
-          {"baseTipD", "Диаметр", &z.baseTipD, 0.1, 5, 0.1, 2},
           {"baseTipLength", "Длина", &z.baseTipLength, 0.3, 10, 0.1, 2}};
 }
 
@@ -3231,10 +3229,10 @@ QWidget* MainWindow::buildSupportPage(QWidget* header) {
     };
     // a field may stand on two tabs (as in Lychee): both show the same value
     const std::vector<Tab> tabs = {{"Общее", {"contactD", "tipLength", "columnD"}},
-                                   {"Кончик", {"penetration", "contactD", "tipD", "tipLength", "breakD"}},
+                                   {"Кончик", {"penetration", "contactD", "tipLength", "breakD"}},
                                    {"Колонна", {"columnD"}},
                                    {"Основание", {"baseD", "baseH", "coneH", "coneStart"}},
-                                   {"Ниж. кончик", {"baseTipContactD", "baseTipD", "baseTipLength"}}};
+                                   {"Ниж. кончик", {"baseTipContactD", "baseTipLength"}}};
     auto* section = new QComboBox;  // the parts of the support in one line, not a block of buttons
     section->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
     section->setMinimumContentsLength(6);
@@ -3255,7 +3253,7 @@ QWidget* MainWindow::buildSupportPage(QWidget* header) {
           auto* b = dspin(fld.lo, fld.hi, fld.step, fld.decimals, std::string(key) == "coneStart" ? QString() : u8(" мм"));
           b->setButtonSymbols(QAbstractSpinBox::PlusMinus);
           auto* lab = new QLabel(u8(fld.label));
-          b->setFixedWidth(72);  // with the longest label it is as wide as the panel lets it be
+          b->setFixedWidth(80);  // with the longest label it is as wide as the panel lets it be
           pg->addWidget(lab, row, 0);
           pg->addWidget(b, row++, 1);
           sizeBoxes_.push_back({key, b});
@@ -3375,6 +3373,10 @@ QWidget* MainWindow::buildSupportPage(QWidget* header) {
   scroll->setWidgetResizable(true);
   scroll->setFrameShape(QFrame::NoFrame);
   scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+  // the body is always as wide as the panel shows, whatever its texts would like (another language, a larger
+  // font): its rows give way instead of going out of sight on the right
+  f->setSizeConstraint(QLayout::SetNoConstraint);
+  body->setMinimumWidth(1);
   scroll->setWidget(body);
   v->addWidget(scroll, 1);
 
@@ -3403,6 +3405,8 @@ QWidget* MainWindow::buildSupportPage(QWidget* header) {
   };
   connect(view_, &Viewport::supportSelectionChanged, this, pickedChanged);
   pickedChanged();
+  // another size chosen while supports are picked: they take it at once, no button needed
+  connect(supSize_, qOverload<int>(&QComboBox::currentIndexChanged), this, &MainWindow::resizePickedSupports);
   connect(supSize_, qOverload<int>(&QComboBox::currentIndexChanged), this, &MainWindow::refreshSizeEditor);
   connect(view_, &Viewport::supportSelectionChanged, this, &MainWindow::refreshSizeEditor);
   refreshSizeEditor();
@@ -3700,8 +3704,8 @@ void MainWindow::applySizeToPicked(const rs::SupportSize& size) {
   applySizeEdit([&](rs::SupportSize& z) { z = size; });
 }
 
-void MainWindow::applySizeEdit(const std::function<void(rs::SupportSize&)>& edit) {
-  const std::vector<std::pair<int, int>> picked = view_->selectedSupports();
+void MainWindow::applySizeEdit(const std::function<void(rs::SupportSize&)>& edit, std::vector<std::pair<int, int>> which) {
+  const std::vector<std::pair<int, int>> picked = which.empty() ? view_->selectedSupports() : std::move(which);
   if (picked.empty()) return;
   int done = 0, failed = 0;
   scene_.beginBatch();  // one undo step for all of them
@@ -3842,6 +3846,17 @@ void MainWindow::sizeEdited() {
     edit(z);
     QSettings st = appSettings();
     storeSizeOverrides(st, z, supportCatDefault_);
+  }
+  // the supports of this size that already stand follow at once, nothing has to be picked
+  std::vector<std::pair<int, int>> same;
+  for (int m = 0; m < scene_.count(); ++m) {
+    const std::vector<rs::Support> list = scene_.supportsWorld(m);
+    for (size_t k = 0; k < list.size(); ++k)
+      if (!list[k].brace && list[k].size.id == id) same.push_back({m, static_cast<int>(k)});
+  }
+  if (!same.empty()) {
+    applySizeEdit(edit, same);
+    return;
   }
   statusBar()->showMessage(u8("Параметры размера сохранены: новые поддержки строятся с ними"), 4000);
 }

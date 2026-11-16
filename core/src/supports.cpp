@@ -1224,15 +1224,17 @@ Mesh supportMesh(const std::vector<Support>& supports, int segments) {
     // tip: slightly into the model so the contact fuses with it
     const Vec3 d = normalized(s.tipJoin - s.tip);
     const double tipLen = length(s.tipJoin - s.tip), ballR = z.breakD / 2;
+    // the wide end of a tip is the column's: whatever the column is made, thinner or thicker, the tip follows it
+    const double tipR = rc, baseTipR = rc;
     if (ballR > z.contactD / 2 && tipLen > 2 * ballR + 0.05) {
       // a break point: a ball that sits in the model itself, nothing between them. Its centre is as far from the
       // surface as makes the circle they share the contact diameter; the penetration pushes it in further.
       const double h = std::sqrt(ballR * ballR - z.contactD * z.contactD / 4);
       const Vec3 ball = s.tip + d * std::max(0.0, h - z.penetration);
       addSphere(m, ball, ballR);
-      addFrustum(m, ball, s.tipJoin, z.contactD / 2, z.tipD / 2);  // the cone starts thin again: the ball stands out of it
+      addFrustum(m, ball, s.tipJoin, z.contactD / 2, tipR);  // the cone starts thin again: the ball stands out of it
     } else {
-      addFrustum(m, s.tip - d * z.penetration, s.tipJoin, z.contactD / 2, z.tipD / 2);
+      addFrustum(m, s.tip - d * z.penetration, s.tipJoin, z.contactD / 2, tipR);
     }
     addSphere(m, s.tipJoin, rc);
     if (length(s.knee - s.tipJoin) > 1e-6) {
@@ -1246,7 +1248,7 @@ Mesh supportMesh(const std::vector<Support>& supports, int segments) {
         addFrustum(m, s.knee, foot, rc, rc);
         addSphere(m, foot, rc);
       }
-      addFrustum(m, s.base - up * z.penetration, foot, z.baseTipContactD / 2, z.baseTipD / 2);
+      addFrustum(m, s.base - up * z.penetration, foot, z.baseTipContactD / 2, baseTipR);
       continue;
     }
     // base on the plate: a disc and a cone up to the column
