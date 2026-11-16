@@ -2208,7 +2208,7 @@ TEST(the_tip_has_a_ball_for_a_break_point) {
   s.base = {0, 0, 0};
   s.size.contactD = 0.3;
   s.size.breakD = 0.6;
-  s.size.breakPos = 0.4;
+  s.size.penetration = 0;
   auto widest = [](const Mesh& m, double z, double tol) {  // the largest radius of the vertices near height z
     double r = 0;
     for (const Vec3& v : m.v)
@@ -2216,7 +2216,10 @@ TEST(the_tip_has_a_ball_for_a_break_point) {
     return r;
   };
   const Mesh with = supportMesh({s});
-  CHECK(widest(with, 9.6, 0.1) > 0.25 && widest(with, 10.05, 0.01) < 0.16);  // a ball, 0.6 wide, on the thin stem
+  // a ball, 0.6 wide, in the model itself: its centre 0.26 under the surface, its top 0.04 inside
+  const double top = with.bounds().mx.z;
+  CHECK(widest(with, 9.74, 0.12) > 0.25);  // (the rings of a coarse ball need not pass through its middle)
+  CHECK(top > 10.0 && top < 10.05);
   s.size.breakD = 0;  // none: a plain cone from the contact
   CHECK(widest(supportMesh({s}), 9.6, 0.1) < 0.2);
 }
@@ -2226,6 +2229,7 @@ TEST(the_tip_goes_into_the_model_as_far_as_asked) {
   s.tip = {0, 0, 10};
   s.tipJoin = s.knee = {0, 0, 8};
   s.base = {0, 0, 0};
+  s.size.breakD = 0;  // a plain tip (a ball stands in the model by its own rule)
   s.size.penetration = 0.3;
   CHECK(std::fabs(supportMesh({s}).bounds().mx.z - 10.3) < 1e-9);
   s.size.penetration = 0;

@@ -1225,11 +1225,12 @@ Mesh supportMesh(const std::vector<Support>& supports, int segments) {
     const Vec3 d = normalized(s.tipJoin - s.tip);
     const double tipLen = length(s.tipJoin - s.tip), ballR = z.breakD / 2;
     if (ballR > z.contactD / 2 && tipLen > 2 * ballR + 0.05) {
-      // a break point: a ball on a thin stem under the contact, where the tip snaps off when the supports are taken away
-      const Vec3 ball = s.tip + d * std::clamp(z.breakPos, ballR, tipLen - ballR);
-      addFrustum(m, s.tip - d * z.penetration, ball, z.contactD / 2, z.contactD / 2);
+      // a break point: a ball that sits in the model itself, nothing between them. Its centre is as far from the
+      // surface as makes the circle they share the contact diameter; the penetration pushes it in further.
+      const double h = std::sqrt(ballR * ballR - z.contactD * z.contactD / 4);
+      const Vec3 ball = s.tip + d * std::max(0.0, h - z.penetration);
       addSphere(m, ball, ballR);
-      addFrustum(m, ball, s.tipJoin, ballR, z.tipD / 2);
+      addFrustum(m, ball, s.tipJoin, z.contactD / 2, z.tipD / 2);  // the cone starts thin again: the ball stands out of it
     } else {
       addFrustum(m, s.tip - d * z.penetration, s.tipJoin, z.contactD / 2, z.tipD / 2);
     }

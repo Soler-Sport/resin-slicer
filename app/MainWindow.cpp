@@ -80,18 +80,17 @@ struct SizeField {
 std::vector<SizeField> sizeFields(rs::SupportSize& z) {
   return {{"penetration", "Вдавливание в модель", &z.penetration, 0, 2, 0.01, 2},
           {"contactD", "Диаметр контакта", &z.contactD, 0.05, 5, 0.05, 2},
-          {"tipD", "Диаметр кончика у колонны", &z.tipD, 0.1, 5, 0.1, 2},
+          {"tipD", "Диаметр у колонны", &z.tipD, 0.1, 5, 0.1, 2},
           {"tipLength", "Длина кончика", &z.tipLength, 0.3, 10, 0.1, 2},
-          {"breakD", "Шарик слома: диаметр (0 — нет)", &z.breakD, 0, 3, 0.05, 2},
-          {"breakPos", "Шарик слома: расстояние от контакта", &z.breakPos, 0.05, 5, 0.05, 2},
+          {"breakD", "Шарик слома", &z.breakD, 0, 3, 0.05, 2},
           {"columnD", "Диаметр колонны", &z.columnD, 0.2, 5, 0.1, 2},
           {"baseD", "Диаметр основания", &z.baseD, 1, 20, 0.1, 2},
           {"baseH", "Высота основания", &z.baseH, 0.05, 2, 0.025, 3},
-          {"coneH", "Высота конуса основания", &z.coneH, 0.1, 10, 0.1, 2},
-          {"coneStart", "Нижний радиус конуса (доля основания)", &z.coneStart, 0.05, 1, 0.05, 2},
-          {"baseTipContactD", "Нижний кончик: контакт", &z.baseTipContactD, 0.05, 5, 0.05, 2},
-          {"baseTipD", "Нижний кончик: диаметр", &z.baseTipD, 0.1, 5, 0.1, 2},
-          {"baseTipLength", "Нижний кончик: длина", &z.baseTipLength, 0.3, 10, 0.1, 2}};
+          {"coneH", "Высота конуса", &z.coneH, 0.1, 10, 0.1, 2},
+          {"coneStart", "Низ конуса (доля)", &z.coneStart, 0.05, 1, 0.05, 2},
+          {"baseTipContactD", "Контакт", &z.baseTipContactD, 0.05, 5, 0.05, 2},
+          {"baseTipD", "Диаметр", &z.baseTipD, 0.1, 5, 0.1, 2},
+          {"baseTipLength", "Длина", &z.baseTipLength, 0.3, 10, 0.1, 2}};
 }
 
 // Keeps the fields of `now` that differ from the catalog's size; the ones that are the same again are forgotten.
@@ -115,6 +114,7 @@ QDoubleSpinBox* dspin(double lo, double hi, double step, int dec = 2, const QStr
   s->setDecimals(dec);
   s->setSuffix(suffix);
   s->setKeyboardTracking(false);
+  s->setMinimumWidth(64);  // narrower than its text would need: two of them must fit a row of the side panel
   return s;
 }
 
@@ -3187,6 +3187,10 @@ QWidget* MainWindow::buildSupportPage(QWidget* header) {
   for (const rs::SupportSize& z : supportCat_.sizes)
     supSize_->addItem(QString::fromStdString(z.name), QString::fromStdString(z.id));
   supSize_->setCurrentIndex(std::max(0, supSize_->findData(QString("spl1"))));
+  for (QComboBox* c : {supPreset_, supSize_}) {  // a long name must not widen the panel
+    c->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+    c->setMinimumContentsLength(6);
+  }
   sr->addWidget(supSize_, 1);
   f->addSpacing(4);
   f->addWidget(manual);
@@ -3195,8 +3199,9 @@ QWidget* MainWindow::buildSupportPage(QWidget* header) {
   supMini_->setToolTip(u8("Новые поддержки самого тонкого размера (то же, что Ctrl+Alt)"));
   f->addWidget(supMini_);
   auto* rr = new QHBoxLayout;
-  rr->addWidget(new QLabel(u8("Шаг ряда (Alt, два клика)")));
+  rr->addWidget(new QLabel(u8("Шаг ряда")));
   supRowStep_ = dspin(0.5, 50, 0.5, 1, u8(" мм"));
+  supRowStep_->setToolTip(u8("Alt и два клика по модели: между ними встанет ряд поддержек с этим шагом"));
   supRowStep_->setValue(appSettings().value("supports/rowStep", 3.0).toDouble());
   connect(supRowStep_, &QDoubleSpinBox::valueChanged, this, [](double v) { appSettings().setValue("supports/rowStep", v); });
   rr->addWidget(supRowStep_, 1);
@@ -3211,7 +3216,7 @@ QWidget* MainWindow::buildSupportPage(QWidget* header) {
   supParams_->setCheckable(true);
   supParams_->setChecked(appSettings().value("supports/paramsOpen", true).toBool());
   auto* pv = new QVBoxLayout(supParams_);
-  pv->setContentsMargins(8, 4, 8, 6);
+  pv->setContentsMargins(4, 18, 4, 6);  // the title of the box stands in the top margin
   auto* pbody = new QWidget;
   auto* pbl = new QVBoxLayout(pbody);
   pbl->setContentsMargins(0, 0, 0, 0);
@@ -3226,26 +3231,23 @@ QWidget* MainWindow::buildSupportPage(QWidget* header) {
     };
     // a field may stand on two tabs (as in Lychee): both show the same value
     const std::vector<Tab> tabs = {{"Общее", {"contactD", "tipLength", "columnD"}},
-                                   {"Кончик", {"penetration", "contactD", "tipD", "tipLength", "breakD", "breakPos"}},
+                                   {"Кончик", {"penetration", "contactD", "tipD", "tipLength", "breakD"}},
                                    {"Колонна", {"columnD"}},
                                    {"Основание", {"baseD", "baseH", "coneH", "coneStart"}},
                                    {"Ниж. кончик", {"baseTipContactD", "baseTipD", "baseTipLength"}}};
-    auto* tabGrid = new QGridLayout;
-    tabGrid->setSpacing(2);
+    auto* section = new QComboBox;  // the parts of the support in one line, not a block of buttons
+    section->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+    section->setMinimumContentsLength(6);
     auto* stack = new QStackedWidget;
-    auto* group = new QButtonGroup(this);
-    group->setExclusive(true);
     int index = 0;
     for (const Tab& tab : tabs) {
-      auto* btn = new QPushButton(u8(tab.title));
-      btn->setCheckable(true);
-      btn->setChecked(index == 0);
-      group->addButton(btn, index);
-      tabGrid->addWidget(btn, index / 3, index % 3);
+      section->addItem(u8(tab.title));
       auto* pageW = new QWidget;
       auto* pg = new QGridLayout(pageW);
       pg->setContentsMargins(0, 2, 0, 0);
-      pg->setVerticalSpacing(3);
+      pg->setVerticalSpacing(2);
+      pg->setHorizontalSpacing(2);
+      pg->setColumnStretch(0, 1);
       int row = 0;
       for (const char* key : tab.keys)
         for (const SizeField& fld : all) {
@@ -3253,7 +3255,7 @@ QWidget* MainWindow::buildSupportPage(QWidget* header) {
           auto* b = dspin(fld.lo, fld.hi, fld.step, fld.decimals, std::string(key) == "coneStart" ? QString() : u8(" мм"));
           b->setButtonSymbols(QAbstractSpinBox::PlusMinus);
           auto* lab = new QLabel(u8(fld.label));
-          lab->setWordWrap(true);
+          b->setFixedWidth(72);  // with the longest label it is as wide as the panel lets it be
           pg->addWidget(lab, row, 0);
           pg->addWidget(b, row++, 1);
           sizeBoxes_.push_back({key, b});
@@ -3267,8 +3269,8 @@ QWidget* MainWindow::buildSupportPage(QWidget* header) {
       stack->addWidget(pageW);
       ++index;
     }
-    connect(group, &QButtonGroup::idClicked, stack, &QStackedWidget::setCurrentIndex);
-    pbl->addLayout(tabGrid);
+    connect(section, qOverload<int>(&QComboBox::currentIndexChanged), stack, &QStackedWidget::setCurrentIndex);
+    pbl->addWidget(section);
     pbl->addWidget(stack);
     auto* sizeReset = new QPushButton(u8("Как в каталоге"));
     sizeReset->setToolTip(u8("Вернуть размеру значения из файла каталога (выбранным поддержкам: перестроить с ними)"));
@@ -3317,8 +3319,8 @@ QWidget* MainWindow::buildSupportPage(QWidget* header) {
     supBraceCross_->setChecked(st.value("supports/braceCross", true).toBool());
     supBraceCross_->setToolTip(u8("Диагонали между уровнями вместо перекладины на каждом"));
     br->addWidget(supBraceStep_, 1);
-    br->addWidget(supBraceCross_);
     f->addLayout(br);
+    f->addWidget(supBraceCross_);  // on its own line: next to the field it would be wider than the panel
     auto* br2 = new QHBoxLayout;
     auto* braceOn = new QPushButton(u8("Поставить распорки"));
     auto* braceOff = new QPushButton(u8("Убрать"));
