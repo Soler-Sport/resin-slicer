@@ -24,6 +24,8 @@ struct SupportSize {
   double baseD = 5.5, baseH = 0.275;
   double coneH = 1.5;       // height of the cone between the base disc and the column
   double coneStart = 0.3;   // its lower radius, as a share of baseD
+  double breakD = 0.6;      // the break point: a ball on the tip this wide (0 or not wider than the contact: none)
+  double breakPos = 0.4;    // the centre of the ball this far from the contact along the tip
   double baseTipContactD = 0.3, baseTipD = 1.1, baseTipLength = 2;  // the lower tip of a support standing on the model
 };
 

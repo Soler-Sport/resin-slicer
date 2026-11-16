@@ -330,6 +330,7 @@ std::vector<Support> lycheeSupports(const LycheeObject& o, const Vec3& shift) {
     s.size.baseD = l.baseD;
     s.size.baseH = l.baseH;
     s.size.coneH = l.baseCone;
+    s.size.breakD = 0;  // the tips of Lychee have no ball
     s.size.coneStart = 0.5;  // fitted to exports of Lychee
     s.size.baseTipContactD = l.baseTipContactD;
     s.size.baseTipD = l.baseTipD;

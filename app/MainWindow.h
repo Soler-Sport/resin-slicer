@@ -36,6 +36,10 @@ class QCheckBox;
 class QComboBox;
 class QPushButton;
 
+class QGroupBox;
+class QTimer;
+class QDoubleSpinBox;
+
 class MainWindow : public QMainWindow {
   Q_OBJECT
  public:
@@ -182,7 +186,12 @@ class MainWindow : public QMainWindow {
   void supportPresetChanged();
   void runAutoSupports();
   // A support placed by hand at a point of model i (a click on it in the "Опоры" mode).
-  void addManualSupport(int i, const QVector3D& point, const QVector3D& normal);
+  // The dimensions of a support, as Lychee has them, in the panel: of the picked supports, or of the chosen size.
+  bool sizeSource(rs::SupportSize& out) const;  // false: of the picked ones
+  void refreshSizeEditor();
+  void sizeEdited();  // the fields go to the picked supports, or to the chosen size (kept between runs)
+  void applySizeToPicked(const rs::SupportSize& size);
+  void addManualSupport(int i, const QVector3D& point, const QVector3D& normal, bool thin, bool anySurface);
   // Picked supports: move one to another point, give them all the chosen size, delete them.
   void moveSupport(int i, int k, const QVector3D& point, const QVector3D& normal);
   void previewSupport(int i, int k, const QVector3D& point, const QVector3D& normal);
@@ -194,7 +203,7 @@ class MainWindow : public QMainWindow {
   // A support from `point` / `normal` on model i (world), of the given size and kind, by the three passes of the
   // automatic supports; false (with a message) when none fits.
   bool makeSupport(int i, const rs::Vec3& point, const rs::Vec3& normal, const rs::SupportSize& size,
-                   rs::SupportKind kind, rs::Support& out, bool quiet = false);
+                   rs::SupportKind kind, rs::Support& out, bool quiet = false, int skip = -1);
   void supportTick();
   void refreshSupportInfo();
 
@@ -257,13 +266,17 @@ class MainWindow : public QMainWindow {
   std::shared_ptr<LoadState> load_;
   struct SupportJob;
   std::shared_ptr<SupportJob> supportJob_;
-  rs::SupportCatalog supportCat_;
+  rs::SupportCatalog supportCat_, supportCatDefault_;  // as edited, and as the files give it
   QStackedWidget* rightStack_ = nullptr;
   QComboBox *supPreset_ = nullptr, *supSize_ = nullptr;
   QCheckBox *supIslands_ = nullptr, *supOverhangs_ = nullptr, *supStab_ = nullptr, *supLift_ = nullptr,
             *supGround_ = nullptr;
   QDoubleSpinBox* supLiftH_ = nullptr;
   QPushButton* supRun_ = nullptr;
+  QGroupBox* supParams_ = nullptr;
+  std::vector<std::pair<std::string, QDoubleSpinBox*>> sizeBoxes_;  // catalog key -> its field
+  QTimer* sizeApply_ = nullptr;
+  bool sizeBusy_ = false;
   QPushButton *supResize_ = nullptr, *supDelete_ = nullptr;  // act on the picked supports
   QDoubleSpinBox *supBraceStep_ = nullptr, *supRaftT_ = nullptr, *supRaftM_ = nullptr;
   QCheckBox* supBraceCross_ = nullptr;

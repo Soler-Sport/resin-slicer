@@ -40,6 +40,7 @@ SupportSize makeSize(const char* id, const char* name, double contact, double ba
   s.baseH = baseH;
   s.baseTipContactD = contact;
   s.baseTipD = baseTipD;
+  s.breakD = contact * 2;
   return s;
 }
 
@@ -54,6 +55,10 @@ void readSize(const Json& j, SupportSize& s) {
   s.baseTipContactD = j.num("baseTipContactD", s.baseTipContactD);
   s.baseTipD = j.num("baseTipD", s.baseTipD);
   s.baseTipLength = j.num("baseTipLength", s.baseTipLength);
+  s.coneH = j.num("coneH", s.coneH);
+  s.coneStart = j.num("coneStart", s.coneStart);
+  s.breakD = j.num("breakD", s.breakD);
+  s.breakPos = j.num("breakPos", s.breakPos);
 }
 
 void readClasses(const Json* arr, std::array<SupportClass, 3>& c) {
@@ -1217,7 +1222,16 @@ Mesh supportMesh(const std::vector<Support>& supports, int segments) {
     }
     // tip: slightly into the model so the contact fuses with it
     const Vec3 d = normalized(s.tipJoin - s.tip);
-    addFrustum(m, s.tip - d * 0.05, s.tipJoin, z.contactD / 2, z.tipD / 2);
+    const double tipLen = length(s.tipJoin - s.tip), ballR = z.breakD / 2;
+    if (ballR > z.contactD / 2 && tipLen > 2 * ballR + 0.05) {
+      // a break point: a ball on a thin stem under the contact, where the tip snaps off when the supports are taken away
+      const Vec3 ball = s.tip + d * std::clamp(z.breakPos, ballR, tipLen - ballR);
+      addFrustum(m, s.tip - d * 0.05, ball, z.contactD / 2, z.contactD / 2);
+      addSphere(m, ball, ballR);
+      addFrustum(m, ball, s.tipJoin, ballR, z.tipD / 2);
+    } else {
+      addFrustum(m, s.tip - d * 0.05, s.tipJoin, z.contactD / 2, z.tipD / 2);
+    }
     addSphere(m, s.tipJoin, rc);
     if (length(s.knee - s.tipJoin) > 1e-6) {
       addFrustum(m, s.tipJoin, s.knee, rc, rc);

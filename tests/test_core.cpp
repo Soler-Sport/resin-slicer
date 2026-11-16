@@ -2201,6 +2201,26 @@ TEST(raft_shapes_cover_the_bases_the_way_they_say) {
   CHECK(layerArea(makeRaft(ss, {}, o), nullptr, 0.5) < 2 * pi * 9 - 5);
 }
 
+TEST(the_tip_has_a_ball_for_a_break_point) {
+  Support s;  // a pillar whose tip touches the model from below at z = 10
+  s.tip = {0, 0, 10};
+  s.tipJoin = s.knee = {0, 0, 8};
+  s.base = {0, 0, 0};
+  s.size.contactD = 0.3;
+  s.size.breakD = 0.6;
+  s.size.breakPos = 0.4;
+  auto widest = [](const Mesh& m, double z, double tol) {  // the largest radius of the vertices near height z
+    double r = 0;
+    for (const Vec3& v : m.v)
+      if (std::fabs(v.z - z) < tol) r = std::max(r, std::hypot(v.x, v.y));
+    return r;
+  };
+  const Mesh with = supportMesh({s});
+  CHECK(widest(with, 9.6, 0.1) > 0.25 && widest(with, 10.05, 0.01) < 0.16);  // a ball, 0.6 wide, on the thin stem
+  s.size.breakD = 0;  // none: a plain cone from the contact
+  CHECK(widest(supportMesh({s}), 9.6, 0.1) < 0.2);
+}
+
 TEST(braces_join_only_the_supports_asked_for) {
   std::vector<Support> ss(3);
   for (int i = 0; i < 3; ++i) {

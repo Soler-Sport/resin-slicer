@@ -16,6 +16,8 @@
 
 class QPainter;
 
+class QLabel;
+
 class Viewport : public QOpenGLWidget, protected QOpenGLFunctions {
   Q_OBJECT
  public:
@@ -89,7 +91,8 @@ class Viewport : public QOpenGLWidget, protected QOpenGLFunctions {
   // Right click without turning the camera: plate under the cursor (-1 outside all plates).
   void plateMenuRequested(int plate, const QPoint& globalPos);
   // Support editing: a click on model `index` at `point` (world) whose surface faces `normal`.
-  void supportAddRequested(int index, const QVector3D& point, const QVector3D& normal);
+  // thin: with Ctrl, the thinnest support; anySurface: with Alt, on any surface, another support included.
+  void supportAddRequested(int index, const QVector3D& point, const QVector3D& normal, bool thin, bool anySurface);
   void supportRemoveRequested(int index, int support);
   // A picked support dragged so that its tip lands at `point` (world) on its model, whose surface faces `normal`.
   void supportMoveRequested(int index, int support, const QVector3D& point, const QVector3D& normal);
@@ -185,6 +188,14 @@ class Viewport : public QOpenGLWidget, protected QOpenGLFunctions {
   std::vector<SupPoint> shownSupportPoints() const;  // the picked support's and the one under the cursor's
   bool supportPointAt(const QPoint& p, int& model, int& index, int& id, double reach = 11) const;  // shown point near the cursor
   int advModel_ = -1, advSup_ = -1;  // the support under the cursor in advanced mode
+  // Parts of the picked support (tip arm, middle, column): the one under the cursor lights up, a click puts the gizmo
+  // on its joint. a and b are its ends, radius the one to draw the light with; returns the id of the joint, -1 if none.
+  int supportPartAt(const QPoint& p, QVector3D& a, QVector3D& b, float& radius) const;
+  void setAdvanced(bool on);  // the advanced editing of supports on and off (Space), with its hint
+  int advPartId_ = -1;
+  QVector3D advPartA_, advPartB_;
+  float advPartR_ = 0;
+  QLabel* advHint_ = nullptr;
   bool supAdvanced_ = false;                  // Space: the points of a picked support and their gizmo
   int supPoint_ = 0;                          // the point of the picked support the gizmo sits on
   Tool gizmoTool() const { QVector3D a; return supportGizmoAnchor(a) ? Tool::Move : tool_; }
@@ -203,7 +214,9 @@ class Viewport : public QOpenGLWidget, protected QOpenGLFunctions {
     QVector3D hit0, delta;
     double planeZ = 0;
   };
-  int pickHit(const QPoint& p, QVector3D* hit, QVector3D* normal = nullptr, int* triangle = nullptr) const;
+  // withSupports: the supports of the models count as surfaces too (the owner of the support is returned)
+  int pickHit(const QPoint& p, QVector3D* hit, QVector3D* normal = nullptr, int* triangle = nullptr,
+              bool withSupports = false) const;
   // The support of the current plate drawn nearest under the cursor: model and index in its list; false if none.
   bool pickSupport(const QPoint& p, int& model, int& index) const;
   // The hole of the current plate whose centre is nearest the cursor on screen; false if none is close.
