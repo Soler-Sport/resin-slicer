@@ -15,6 +15,7 @@
 #include <QButtonGroup>
 #include <QTimer>
 #include <QGroupBox>
+#include <QScrollArea>
 #include <QDragEnterEvent>
 #include <QElapsedTimer>
 #include <QScreen>
@@ -3368,7 +3369,12 @@ QWidget* MainWindow::buildSupportPage(QWidget* header) {
   f->addSpacing(4);
   f->addWidget(supInfo_);
   f->addStretch(1);
-  v->addWidget(body, 1);
+  auto* scroll = new QScrollArea;  // the page is taller than a small window: it scrolls instead of stretching the window
+  scroll->setWidgetResizable(true);
+  scroll->setFrameShape(QFrame::NoFrame);
+  scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+  scroll->setWidget(body);
+  v->addWidget(scroll, 1);
 
   connect(supPreset_, qOverload<int>(&QComboBox::currentIndexChanged), this, [this] {
     appSettings().setValue("supports/preset", supPreset_->currentData());
