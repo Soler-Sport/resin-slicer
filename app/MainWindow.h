@@ -278,6 +278,10 @@ class MainWindow : public QMainWindow {
   QCheckBox *supIslands_ = nullptr, *supOverhangs_ = nullptr, *supStab_ = nullptr, *supLift_ = nullptr,
             *supGround_ = nullptr;
   QDoubleSpinBox* supLiftH_ = nullptr;
+  QCheckBox* supMini_ = nullptr;  // new supports are mini (the thinnest size), as with Ctrl
+  QDoubleSpinBox* supRowStep_ = nullptr;  // distance between the supports of an Alt row
+  int rowModel_ = -1;  // the first click of an Alt row: its model and point (-1: none)
+  QVector3D rowFrom_;
   QPushButton* supRun_ = nullptr;
   QGroupBox* supParams_ = nullptr;
   std::vector<std::pair<std::string, QDoubleSpinBox*>> sizeBoxes_;  // catalog key -> its field

@@ -3190,6 +3190,16 @@ QWidget* MainWindow::buildSupportPage(QWidget* header) {
   f->addSpacing(4);
   f->addWidget(manual);
   f->addLayout(sr);
+  supMini_ = new QCheckBox(u8("Мини-поддержка"));
+  supMini_->setToolTip(u8("Новые поддержки самого тонкого размера (то же, что Ctrl+Alt)"));
+  f->addWidget(supMini_);
+  auto* rr = new QHBoxLayout;
+  rr->addWidget(new QLabel(u8("Шаг ряда (Alt, два клика)")));
+  supRowStep_ = dspin(0.5, 50, 0.5, 1, u8(" мм"));
+  supRowStep_->setValue(appSettings().value("supports/rowStep", 3.0).toDouble());
+  connect(supRowStep_, &QDoubleSpinBox::valueChanged, this, [](double v) { appSettings().setValue("supports/rowStep", v); });
+  rr->addWidget(supRowStep_, 1);
+  f->addLayout(rr);
 
   // the dimensions of the support, as Lychee has them: tabs for its parts, of the picked supports or of the chosen size
   sizeApply_ = new QTimer(this);
@@ -3240,6 +3250,7 @@ QWidget* MainWindow::buildSupportPage(QWidget* header) {
         for (const SizeField& fld : all) {
           if (std::string(fld.key) != key) continue;
           auto* b = dspin(fld.lo, fld.hi, fld.step, fld.decimals, std::string(key) == "coneStart" ? QString() : u8(" мм"));
+          b->setButtonSymbols(QAbstractSpinBox::PlusMinus);
           auto* lab = new QLabel(u8(fld.label));
           lab->setWordWrap(true);
           pg->addWidget(lab, row, 0);
@@ -3840,7 +3851,11 @@ bool MainWindow::buildManualSupport(int i, const QVector3D& point, const QVector
   }
   const rs::AutoSupportPreset* base = supportCat_.preset(supPreset_->currentData().toString().toStdString());
   const rs::SupportSize* size = supportCat_.size(supSize_->currentData().toString().toStdString());
-  if (thin) {  // Ctrl: the thinnest of the sizes
+  rs::SupportSize copy;
+  const Qt::KeyboardModifiers mods = QGuiApplication::keyboardModifiers();
+  if (anySurface && (mods & Qt::ShiftModifier) && sizeSource(copy)) {  // Alt+Shift: a copy of the picked support
+    size = &copy;
+  } else if (thin || supMini_->isChecked()) {  // Ctrl: the thinnest of the sizes
     size = nullptr;
     for (const rs::SupportSize& z : supportCat_.sizes)
       if (!size || z.columnD < size->columnD || (z.columnD == size->columnD && z.contactD < size->contactD)) size = &z;
@@ -3866,6 +3881,32 @@ void MainWindow::addManualSupport(int i, const QVector3D& point, const QVector3D
   rs::Support s;
   if (!buildManualSupport(i, point, normal, thin, anySurface, s, false)) return;
   scene_.addSupport(i, s);
+  if (anySurface && !(QGuiApplication::keyboardModifiers() & Qt::ShiftModifier)) {  // Alt: two clicks make a row
+    if (rowModel_ == i) {
+      const QVector3D d = point - rowFrom_;
+      const int n = std::max(1, static_cast<int>(std::lround(d.length() / supRowStep_->value())));
+      int put = 0;
+      scene_.beginBatch();
+      for (int k = 1; k < n; ++k) {
+        const QVector3D p = rowFrom_ + d * (static_cast<float>(k) / n);
+        rs::Vec3 hit, hn;
+        rs::Support r;
+        if (!rs::nearestSurface(scene_.at(i).world, {p.x(), p.y(), p.z()}, 8.0, 1.0, hit, hn)) continue;
+        if (!buildManualSupport(i, QVector3D(hit.x, hit.y, hit.z), QVector3D(hn.x, hn.y, hn.z), thin, true, r, true)) continue;
+        scene_.addSupport(i, r);
+        ++put;
+      }
+      scene_.endBatch();
+      rowModel_ = -1;
+      statusBar()->showMessage(u8("Ряд: поставлено поддержек %1").arg(put + 2), 4000);
+      return;
+    }
+    rowModel_ = i;
+    rowFrom_ = point;
+    statusBar()->showMessage(u8("Alt: кликните вторую точку, и между ними встанет ряд поддержек"), 5000);
+    return;
+  }
+  rowModel_ = -1;
   statusBar()->showMessage(s.onModel ? u8("Поддержка поставлена на модель")
                                      : thin ? u8("Тонкая поддержка поставлена (%1 мм)").arg(s.tip.z, 0, 'f', 1)
                                             : u8("Поддержка поставлена (%1 мм)").arg(s.tip.z, 0, 'f', 1),

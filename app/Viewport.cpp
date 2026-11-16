@@ -2077,7 +2077,7 @@ void Viewport::mousePressEvent(QMouseEvent* e) {
     QVector3D hit, n;
     const int i = pickHit(e->pos(), &hit, &n, nullptr, alt);
     if (i >= 0) {
-      clearSupportSelection();
+      if (!(alt && (e->modifiers() & Qt::ShiftModifier))) clearSupportSelection();  // Alt+Shift copies the picked one
       ghostModel_ = -1;
       setSupportPreview({});
       if (!supAdvanced_) emit supportAddRequested(i, hit, n, ctrl, alt);  // advanced editing adds none
