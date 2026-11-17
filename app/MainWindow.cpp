@@ -108,19 +108,32 @@ void storeSizeOverrides(QSettings& st, const rs::SupportSize& now, const rs::Sup
 // The numbers of an auto-support preset the supports page shows (the user's values: supports/preset/<id>/<key>).
 struct PresetField {
   const char *key, *label;
-  double rs::AutoSupportPreset::* value;
+  double& (*value)(rs::AutoSupportPreset&);
   double lo, hi, step;
   int decimals;
   const char* suffix;
 };
 const std::vector<PresetField>& presetFields() {
+#define PF(m) [](rs::AutoSupportPreset& p) -> double& { return p.m; }
   static const std::vector<PresetField> f = {
-      {"searchGround", "Длина наклона", &rs::AutoSupportPreset::searchGround, 0, 100, 1, 1, " мм"},
-      {"ignoreOverhangUnder", "Самонесущий угол", &rs::AutoSupportPreset::ignoreOverhangUnder, 0, 89, 1, 0, "°"},
-      {"overhangMinArea", "Мин. площадь", &rs::AutoSupportPreset::overhangMinArea, 0, 50, 0.1, 1, " мм²"},
-      {"stabilizationDensity", "Плотность", &rs::AutoSupportPreset::stabilizationDensity, 0.5, 50, 0.1, 1, ""},
-      {"stabilizationMinArea", "Мин. площадь", &rs::AutoSupportPreset::stabilizationMinArea, 0, 50, 0.1, 1, " мм²"},
-      {"stabilizationAngle", "Угол", &rs::AutoSupportPreset::stabilizationAngle, 0, 89, 1, 0, "°"}};
+      {"searchGround", "Длина наклона", PF(searchGround), 0, 100, 1, 1, " мм"},
+      {"ignoreOverhangUnder", "Самонесущий угол", PF(ignoreOverhangUnder), 0, 89, 1, 0, "°"},
+      {"overhangMinArea", "Мин. площадь", PF(overhangMinArea), 0, 50, 0.1, 1, " мм²"},
+      {"stabilizationDensity", "Плотность", PF(stabilizationDensity), 0.5, 50, 0.1, 1, ""},
+      {"stabilizationMinArea", "Мин. площадь", PF(stabilizationMinArea), 0, 50, 0.1, 1, " мм²"},
+      {"stabilizationAngle", "Угол", PF(stabilizationAngle), 0, 89, 1, 0, "°"},
+      // the size classes: the smallest starts at 0, the next ones from an island area / a supported volume
+      {"island0Spacing", "Шаг: мелкие", PF(islandClasses[0].spacing), 0.3, 30, 0.1, 2, " мм"},
+      {"island1From", "Средние от", PF(islandClasses[1].from), 0, 10000, 0.1, 1, " мм²"},
+      {"island1Spacing", "Шаг: средние", PF(islandClasses[1].spacing), 0.3, 30, 0.1, 2, " мм"},
+      {"island2From", "Крупные от", PF(islandClasses[2].from), 0, 10000, 0.1, 1, " мм²"},
+      {"island2Spacing", "Шаг: крупные", PF(islandClasses[2].spacing), 0.3, 30, 0.1, 2, " мм"},
+      {"overhang0Spacing", "Шаг: мелкие", PF(overhangClasses[0].spacing), 0.3, 30, 0.1, 2, " мм"},
+      {"overhang1From", "Средние от", PF(overhangClasses[1].from), 0, 1e6, 100, 0, " мм³"},
+      {"overhang1Spacing", "Шаг: средние", PF(overhangClasses[1].spacing), 0.3, 30, 0.1, 2, " мм"},
+      {"overhang2From", "Крупные от", PF(overhangClasses[2].from), 0, 1e6, 100, 0, " мм³"},
+      {"overhang2Spacing", "Шаг: крупные", PF(overhangClasses[2].spacing), 0.3, 30, 0.1, 2, " мм"}};
+#undef PF
   return f;
 }
 
@@ -3147,8 +3160,8 @@ QWidget* MainWindow::buildSupportPage(QWidget* header) {
     for (rs::AutoSupportPreset& p : supportCat_.presets)
       for (const PresetField& fld : presetFields()) {
         const QString key = QString("supports/preset/%1/%2").arg(QString::fromStdString(p.id), fld.key);
-        const double x = st.value(key, p.*fld.value).toDouble();
-        if (std::isfinite(x) && x >= fld.lo && x <= fld.hi) p.*fld.value = x;
+        const double x = st.value(key, fld.value(p)).toDouble();
+        if (std::isfinite(x) && x >= fld.lo && x <= fld.hi) fld.value(p) = x;
       }
     for (rs::SupportSize& z : supportCat_.sizes) {
       const QString name = st.value(QString("supports/size/%1/name").arg(QString::fromStdString(z.id))).toString();
@@ -3222,7 +3235,7 @@ QWidget* MainWindow::buildSupportPage(QWidget* header) {
           connect(b, &QDoubleSpinBox::valueChanged, this, [this, &fld](double x) {  // the preset keeps it, here and next time
             const std::string id = supPreset_->currentData().toString().toStdString();
             for (rs::AutoSupportPreset& p : supportCat_.presets)
-              if (p.id == id) p.*fld.value = x;
+              if (p.id == id) fld.value(p) = x;
             appSettings().setValue(QString("supports/preset/%1/%2").arg(QString::fromStdString(id), fld.key), x);
           });
         }
@@ -3231,10 +3244,39 @@ QWidget* MainWindow::buildSupportPage(QWidget* header) {
     };
     tab("Авто", {supIslands_, supOverhangs_, supStab_, liftRow}, {});
     tab("Структура", {supGround_}, {"searchGround"});
-    tab("Нависания", {}, {"ignoreOverhangUnder", "overhangMinArea"});
+    tab("Острова", {}, {"island0Spacing", "island1From", "island1Spacing", "island2From", "island2Spacing"});
+    tab("Нависания", {}, {"ignoreOverhangUnder", "overhangMinArea", "overhang0Spacing", "overhang1From",
+                          "overhang1Spacing", "overhang2From", "overhang2Spacing"});
     tab("Стабилизация", {}, {"stabilizationDensity", "stabilizationMinArea", "stabilizationAngle"});
-    connect(autoTab, qOverload<int>(&QComboBox::currentIndexChanged), autoStack, &QStackedWidget::setCurrentIndex);
-    f->addWidget(autoTab);
+    // the stack is as tall as the shown tab, not the tallest one: hidden tabs are left out of its size
+    auto show = [autoStack](int idx) {
+      for (int i = 0; i < autoStack->count(); ++i)
+        autoStack->widget(i)->setSizePolicy(QSizePolicy::Preferred, i == idx ? QSizePolicy::Preferred : QSizePolicy::Ignored);
+      autoStack->setCurrentIndex(idx);
+      autoStack->adjustSize();
+    };
+    show(0);
+    connect(autoTab, qOverload<int>(&QComboBox::currentIndexChanged), autoStack, show);
+    auto* reset = new QToolButton;
+    reset->setText(u8("↺"));
+    reset->setToolTip(u8("Вернуть числа пресета как в каталоге"));
+    connect(reset, &QToolButton::clicked, this, [this] {
+      const std::string id = supPreset_->currentData().toString().toStdString();
+      const rs::AutoSupportPreset* def = supportCatDefault_.preset(id);
+      if (!def) return;
+      for (rs::AutoSupportPreset& p : supportCat_.presets) {
+        if (p.id != id) continue;
+        rs::AutoSupportPreset d = *def;
+        for (const PresetField& fld : presetFields()) fld.value(p) = fld.value(d);
+      }
+      QSettings st = appSettings();
+      st.remove(QString("supports/preset/%1").arg(QString::fromStdString(id)));
+      supportPresetChanged();
+    });
+    auto* tabRow = new QHBoxLayout;
+    tabRow->addWidget(autoTab, 1);
+    tabRow->addWidget(reset);
+    f->addLayout(tabRow);
     f->addWidget(autoStack);
   }
 
@@ -3521,11 +3563,12 @@ void MainWindow::supportPresetChanged() {
   supGround_->setChecked(p->onlyOnGround);
   supLift_->setChecked(p->autolift);
   supLiftH_->setValue(p->liftHeight);
+  rs::AutoSupportPreset q = *p;
   for (const PresetField& fld : presetFields())
     for (const auto& [key, box] : presetBoxes_)
       if (key == fld.key) {
         const QSignalBlocker block(box);
-        box->setValue(p->*fld.value);
+        box->setValue(fld.value(q));
       }
   refreshSupportInfo();
 }
