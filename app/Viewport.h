@@ -8,6 +8,7 @@
 #include <QOpenGLVertexArrayObject>
 #include <QOpenGLWidget>
 #include <QRubberBand>
+#include <future>
 #include <map>
 #include <memory>
 #include <vector>
@@ -79,6 +80,7 @@ class Viewport : public QOpenGLWidget, protected QOpenGLFunctions {
   // a negative value shows the models whole.
   void setClipHeight(double zMm);
   void setLayerHeight(double mm);  // the layer lines drawn on the models
+  bool preparing() const;          // a big model's vertex data is still being made on another thread
   // The camera orientation: unit vector from the point looked at towards the eye, and the screen's up direction.
   QVector3D eyeDir() const { return eyeDir_; }
   QVector3D upDir() const { return up_; }
@@ -224,6 +226,23 @@ class Viewport : public QOpenGLWidget, protected QOpenGLFunctions {
   // withSupports: the supports of the models count as surfaces too (the owner of the support is returned)
   int pickHit(const QPoint& p, QVector3D* hit, QVector3D* normal = nullptr, int* triangle = nullptr,
               bool withSupports = false) const;
+  // A mouse move with no button held asks the same pick several times: within it, each is worked out once.
+  struct PickMemo {
+    bool on = false, have = false, withSupports = false;
+    QPoint p;
+    int model = -1, triangle = -1;
+    QVector3D hit, normal;
+  };
+  mutable PickMemo pickMemo_;
+  // Boxes around runs of triangles of a placed model, so a pick skips the runs the ray misses. The placed mesh
+  // follows from the mesh and its placement alone: the boxes are kept while both stay the same.
+  struct PickChunks {
+    std::weak_ptr<rs::Mesh> base;
+    rs::Placement pl;
+    std::vector<rs::Box> boxes;
+  };
+  mutable std::vector<PickChunks> pickChunks_;
+  const std::vector<rs::Box>& pickChunksOf(const ModelItem& it) const;
   // The support of the current plate drawn nearest under the cursor: model and index in its list; false if none.
   bool pickSupport(const QPoint& p, int& model, int& index) const;
   // The hole of the current plate whose centre is nearest the cursor on screen; false if none is close.
@@ -279,9 +298,10 @@ class Viewport : public QOpenGLWidget, protected QOpenGLFunctions {
   Gpu platform_, grid_, border_, volume_, cap_;  // cap_: a big flat quad that fills the section at the layer slider
   struct BaseGpu {
     std::weak_ptr<rs::Mesh> owner;  // detects a freed mesh whose address was reused
-    Gpu gpu;
-    Gpu smooth;  // the same triangles with smooth normals, uploaded when a smooth light first needs them
+    Gpu gpu;  // smooth vertex normals; the facets come from the shader (faceNormals)
+    std::future<std::vector<float>> pending;  // a big mesh: its vertex data is made on another thread, drawn once ready
   };
+  void uploadPrepared();  // the meshes whose vertex data has come since the last frame
   std::map<const rs::Mesh*, BaseGpu> baseGpu_;
   const Gpu& solidGpu(BaseGpu& b);  // the buffer that suits the current light and shading
   Light light_ = Light::Shadow;

@@ -4,6 +4,8 @@
 #include <cmath>
 #include <numeric>
 
+#include "rs/parallel.h"
+
 namespace rs {
 
 int MeshSlicer::layerCountFor(double zMax, double layerHeight) {
@@ -24,19 +26,29 @@ MeshSlicer::MeshSlicer(const Mesh& mesh, double layerHeight, int layerCount)
     lo = std::max(lo, 0);
     hi = std::min(hi, n_ - 1);
   };
-  for (const Tri& t : mesh_.t) {
-    int lo, hi;
-    range(t, lo, hi);
-    for (int i = lo; i <= hi; ++i) start_[static_cast<size_t>(i) + 1]++;
-  }
+  // On all cores: the layer range of every triangle first, then each thread counts and fills its own run of layers,
+  // taking the triangles in their order, so the lists are the same whatever the number of threads.
+  const size_t nt = mesh_.t.size();
+  std::vector<std::pair<int, int>> rg(nt);
+  parallelFor(nt, 50000, [&](size_t lo, size_t hi) {
+    for (size_t i = lo; i < hi; ++i) range(mesh_.t[i], rg[i].first, rg[i].second);
+  });
+  const size_t blocks = std::min<size_t>(static_cast<size_t>(n_), static_cast<size_t>(maxThreads()) * 4);
+  auto byLayers = [&](auto&& visit) {
+    parallelFor(blocks, 1, [&](size_t b0, size_t b1) {
+      const int l0 = static_cast<int>(b0 * static_cast<size_t>(n_) / blocks);
+      const int l1 = static_cast<int>(b1 * static_cast<size_t>(n_) / blocks);
+      for (uint32_t ti = 0; ti < nt; ++ti) {
+        const int lo = std::max(rg[ti].first, l0), hi = std::min(rg[ti].second, l1 - 1);
+        for (int i = lo; i <= hi; ++i) visit(i, ti);
+      }
+    });
+  };
+  byLayers([&](int i, uint32_t) { start_[static_cast<size_t>(i) + 1]++; });
   for (int i = 0; i < n_; ++i) start_[static_cast<size_t>(i) + 1] += start_[static_cast<size_t>(i)];
   tris_.resize(start_[static_cast<size_t>(n_)]);
   std::vector<uint32_t> fill(start_.begin(), start_.end() - 1);
-  for (uint32_t ti = 0; ti < mesh_.t.size(); ++ti) {
-    int lo, hi;
-    range(mesh_.t[ti], lo, hi);
-    for (int i = lo; i <= hi; ++i) tris_[fill[static_cast<size_t>(i)]++] = ti;
-  }
+  byLayers([&](int i, uint32_t ti) { tris_[fill[static_cast<size_t>(i)]++] = ti; });
 }
 
 namespace {

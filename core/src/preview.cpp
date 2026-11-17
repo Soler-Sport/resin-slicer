@@ -4,6 +4,8 @@
 #include <cmath>
 #include <limits>
 
+#include "rs/parallel.h"
+
 namespace rs {
 
 void renderPreviewRGB(const Mesh& mesh, int width, int height, std::vector<uint8_t>& rgb) {
@@ -24,10 +26,14 @@ void renderPreviewRGB(const Mesh& mesh, int width, int height, std::vector<uint8
   const Vec3 fwd{0, std::cos(el), -std::sin(el)}, up{0, std::sin(el), std::cos(el)};
 
   std::vector<Vec3> p(mesh.v.size());  // x,y = screen, z = depth
+  parallelFor(mesh.v.size(), 50000, [&](size_t lo, size_t hi) {
+    for (size_t i = lo; i < hi; ++i) {
+      const Vec3 w = rz.apply(mesh.v[i]);
+      p[i] = {w.x, dot(w, up), dot(w, fwd)};
+    }
+  });
   double minx = 1e300, maxx = -1e300, miny = 1e300, maxy = -1e300;
   for (size_t i = 0; i < mesh.v.size(); ++i) {
-    const Vec3 w = rz.apply(mesh.v[i]);
-    p[i] = {w.x, dot(w, up), dot(w, fwd)};
     minx = std::min(minx, p[i].x);
     maxx = std::max(maxx, p[i].x);
     miny = std::min(miny, p[i].y);
@@ -45,7 +51,22 @@ void renderPreviewRGB(const Mesh& mesh, int width, int height, std::vector<uint8
     return l * (1.0 / length(l));
   }();
 
-  for (const Tri& t : mesh.t) {
+  // The rows a triangle covers, found on all cores; then every band of rows is drawn by one thread, taking the
+  // triangles in their order, so the picture is the same whatever the number of threads.
+  std::vector<std::pair<int16_t, int16_t>> rows(mesh.t.size());
+  parallelFor(mesh.t.size(), 50000, [&](size_t lo, size_t hi) {
+    for (size_t i = lo; i < hi; ++i) {
+      const double ya = sy(p[mesh.t[i].a].y), yb = sy(p[mesh.t[i].b].y), yc = sy(p[mesh.t[i].c].y);
+      const double y0 = std::max(-1.0, std::floor(std::min({ya, yb, yc}))), y1 = std::min(double(height), std::ceil(std::max({ya, yb, yc})));
+      rows[i] = {static_cast<int16_t>(y0), static_cast<int16_t>(y1)};
+    }
+  });
+  constexpr int kBand = 4;
+  parallelFor(static_cast<size_t>((height + kBand - 1) / kBand), 1, [&](size_t lo, size_t hi) {
+  const int band0 = static_cast<int>(lo) * kBand, band1 = std::min(height, static_cast<int>(hi) * kBand);
+  for (size_t ti = 0; ti < mesh.t.size(); ++ti) {
+    if (rows[ti].second < band0 || rows[ti].first >= band1) continue;
+    const Tri& t = mesh.t[ti];
     const Vec3 a = rz.apply(mesh.v[t.a]), b = rz.apply(mesh.v[t.b]), c = rz.apply(mesh.v[t.c]);
     Vec3 n = cross(b - a, c - a);
     const double nl = length(n);
@@ -64,8 +85,8 @@ void renderPreviewRGB(const Mesh& mesh, int width, int height, std::vector<uint8
     if (std::fabs(area) < 1e-12) continue;
     const int x0 = std::max(0, static_cast<int>(std::floor(std::min({ax, bx, cx2}))));
     const int x1 = std::min(width - 1, static_cast<int>(std::ceil(std::max({ax, bx, cx2}))));
-    const int y0 = std::max(0, static_cast<int>(std::floor(std::min({ay, by, cy2}))));
-    const int y1 = std::min(height - 1, static_cast<int>(std::ceil(std::max({ay, by, cy2}))));
+    const int y0 = std::max(band0, static_cast<int>(std::floor(std::min({ay, by, cy2}))));
+    const int y1 = std::min(band1 - 1, static_cast<int>(std::ceil(std::max({ay, by, cy2}))));
     for (int y = y0; y <= y1; ++y)
       for (int x = x0; x <= x1; ++x) {
         const double px = x + 0.5, py = y + 0.5;
@@ -84,6 +105,7 @@ void renderPreviewRGB(const Mesh& mesh, int width, int height, std::vector<uint8
         }
       }
   }
+  });
 }
 
 std::vector<uint8_t> renderPreview565(const Mesh& mesh, int size) {

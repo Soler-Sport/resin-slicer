@@ -368,6 +368,10 @@ int main(int argc, char** argv) {
   if (parser.isSet(shot)) {
     const QString out = parser.value(shot);
     QTimer::singleShot(1500, [&w, &app, out] {
+      w.grab();  // the first frame starts preparing big models on other threads: wait for them
+      QElapsedTimer t;
+      t.start();
+      while (w.viewport()->preparing() && t.elapsed() < 60000) QCoreApplication::processEvents(QEventLoop::AllEvents, 20);
       w.grab().save(out);
       app.quit();
     });

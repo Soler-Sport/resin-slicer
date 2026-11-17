@@ -1,8 +1,11 @@
-#include "rs/mesh.h"
+﻿#include "rs/mesh.h"
 
 #include <algorithm>
 #include <cstring>
+#include <functional>
 #include <unordered_map>
+
+#include "rs/parallel.h"
 
 namespace rs {
 
@@ -84,35 +87,65 @@ Vec3 unplacePoint(const Placement& p, const Vec3& w) {
   return {q.x / p.scale.x, q.y / p.scale.y, q.z / p.scale.z};
 }
 
+namespace {
+// Work on all cores in blocks of a fixed size: per-block results combined in block order, so a sum comes out the
+// same whatever the number of threads.
+constexpr size_t kBlock = size_t{1} << 16;
+template <typename R, typename F, typename Join>
+R byBlocks(size_t n, R init, F block, Join join) {
+  const size_t blocks = (n + kBlock - 1) / kBlock;
+  std::vector<R> part(blocks, init);
+  parallelFor(blocks, 1, [&](size_t lo, size_t hi) {
+    for (size_t b = lo; b < hi; ++b) part[b] = block(b * kBlock, std::min(n, (b + 1) * kBlock));
+  });
+  R r = init;
+  for (const R& p : part) r = join(r, p);
+  return r;
+}
+}  // namespace
+
 Box Mesh::bounds() const {
-  Box b;
-  for (const Vec3& p : v) b.add(p);
-  return b;
+  return byBlocks(v.size(), Box{}, [&](size_t lo, size_t hi) {
+    Box b;
+    for (size_t i = lo; i < hi; ++i) b.add(v[i]);
+    return b;
+  }, [](Box a, const Box& b) { a.add(b); return a; });
 }
 
 double Mesh::volume() const {
-  double s = 0;
-  for (const Tri& tr : t) s += dot(v[tr.a], cross(v[tr.b], v[tr.c]));
+  const double s = byBlocks(t.size(), 0.0, [&](size_t lo, size_t hi) {
+    double s = 0;
+    for (size_t i = lo; i < hi; ++i) s += dot(v[t[i].a], cross(v[t[i].b], v[t[i].c]));
+    return s;
+  }, std::plus<double>());
   return s / 6.0;
 }
 
 double Mesh::surfaceArea() const {
-  double s = 0;
-  for (const Tri& tr : t) s += length(cross(v[tr.b] - v[tr.a], v[tr.c] - v[tr.a])) * 0.5;
-  return s;
+  return byBlocks(t.size(), 0.0, [&](size_t lo, size_t hi) {
+    double s = 0;
+    for (size_t i = lo; i < hi; ++i) s += length(cross(v[t[i].b] - v[t[i].a], v[t[i].c] - v[t[i].a])) * 0.5;
+    return s;
+  }, std::plus<double>());
 }
 
 void Mesh::translate(const Vec3& d) {
-  for (Vec3& p : v) p = p + d;
+  parallelFor(v.size(), kBlock, [&](size_t lo, size_t hi) {
+    for (size_t i = lo; i < hi; ++i) v[i] = v[i] + d;
+  });
 }
 
 void Mesh::transform(const Mat3& m) {
-  for (Vec3& p : v) p = m.apply(p);
+  parallelFor(v.size(), kBlock, [&](size_t lo, size_t hi) {
+    for (size_t i = lo; i < hi; ++i) v[i] = m.apply(v[i]);
+  });
   if (m.determinant() < 0) flipWinding();
 }
 
 void Mesh::flipWinding() {
-  for (Tri& tr : t) std::swap(tr.b, tr.c);
+  parallelFor(t.size(), kBlock, [&](size_t lo, size_t hi) {
+    for (size_t i = lo; i < hi; ++i) std::swap(t[i].b, t[i].c);
+  });
 }
 
 void Mesh::append(const Mesh& o) {
@@ -148,51 +181,76 @@ struct QKeyHash {
 constexpr uint32_t kNoVertex = 0xFFFFFFFFu;
 }  // namespace
 
+// Points with the same rounded position become one vertex. On all cores: the points are split into groups by the
+// top bits of their hash, and every group is welded alone with its own open-addressing table (linear probing).
+// Vertex ids go out in the order the points first come, so the result does not depend on the number of threads.
 Mesh Mesh::fromSoup(const std::vector<Vec3>& soup, double weld) {
   Mesh m;
-  m.v.reserve(soup.size() / 2);
-  m.t.reserve(soup.size() / 3);
+  const size_t nt = soup.size() / 3, n = nt * 3;
   const double inv = weld > 0 ? 1.0 / weld : 0.0;
-  // Vertex ids by their rounded position in an open-addressing table of ids (linear probing): several times quicker
-  // than a node-based map on millions of points, and a fraction of its memory. Ids go out in the order the points
-  // come, as before.
-  std::vector<QKey> keys;  // the rounded position of every vertex made so far
-  keys.reserve(soup.size() / 2);
-  size_t cap = 1024;
-  while (cap < soup.size()) cap <<= 1;  // about one vertex per six points on a closed mesh: load stays low
-  std::vector<uint32_t> slots(cap, kNoVertex);
-  size_t mask = cap - 1;
-  const QKeyHash hash;
-  auto grow = [&] {
-    cap <<= 1;
-    mask = cap - 1;
-    slots.assign(cap, kNoVertex);
-    for (uint32_t id = 0; id < keys.size(); ++id) {
-      size_t s = hash(keys[id]) & mask;
-      while (slots[s] != kNoVertex) s = (s + 1) & mask;
-      slots[s] = id;
-    }
-  };
-  auto vertexId = [&](const Vec3& p) {
-    const QKey k{static_cast<int64_t>(std::llround(p.x * inv)), static_cast<int64_t>(std::llround(p.y * inv)),
-                 static_cast<int64_t>(std::llround(p.z * inv))};
-    size_t s = hash(k) & mask;
-    for (; slots[s] != kNoVertex; s = (s + 1) & mask)
-      if (keys[slots[s]] == k) return slots[s];
-    const uint32_t id = static_cast<uint32_t>(m.v.size());
-    m.v.push_back(p);
-    keys.push_back(k);
-    slots[s] = id;
-    if (keys.size() * 2 > cap) grow();
-    return id;
+  auto keyOf = [inv](const Vec3& p) {
+    return QKey{static_cast<int64_t>(std::llround(p.x * inv)), static_cast<int64_t>(std::llround(p.y * inv)),
+                static_cast<int64_t>(std::llround(p.z * inv))};
   };
   auto sane = [](const Vec3& p) {
     return std::isfinite(p.x) && std::isfinite(p.y) && std::isfinite(p.z) && std::fabs(p.x) < 1e6 && std::fabs(p.y) < 1e6 &&
            std::fabs(p.z) < 1e6;
   };
-  for (size_t i = 0; i + 2 < soup.size(); i += 3) {
-    if (!sane(soup[i]) || !sane(soup[i + 1]) || !sane(soup[i + 2])) continue;  // NaN or absurd coordinates of a damaged file
-    uint32_t a = vertexId(soup[i]), b = vertexId(soup[i + 1]), c = vertexId(soup[i + 2]);
+  const QKeyHash hash;
+  std::vector<uint8_t> ok(nt);  // NaN or absurd coordinates of a damaged file: the triangle is left out
+  std::vector<uint64_t> h(n);
+  parallelFor(nt, 50000, [&](size_t lo, size_t hi) {
+    for (size_t t = lo; t < hi; ++t) {
+      ok[t] = sane(soup[3 * t]) && sane(soup[3 * t + 1]) && sane(soup[3 * t + 2]);
+      if (ok[t])
+        for (size_t i = 3 * t; i < 3 * t + 3; ++i) h[i] = hash(keyOf(soup[i]));
+    }
+  });
+  constexpr int kBits = 8;
+  constexpr size_t kGroups = size_t{1} << kBits;
+  auto group = [&](size_t i) { return static_cast<size_t>(h[i] >> (64 - kBits)); };
+  std::vector<uint32_t> start(kGroups + 1, 0);
+  for (size_t t = 0; t < nt; ++t)
+    if (ok[t])
+      for (size_t i = 3 * t; i < 3 * t + 3; ++i) ++start[group(i) + 1];
+  for (size_t g = 0; g < kGroups; ++g) start[g + 1] += start[g];
+  std::vector<uint32_t> members(start.back()), fill(start.begin(), start.end() - 1);
+  for (size_t t = 0; t < nt; ++t)
+    if (ok[t])
+      for (size_t i = 3 * t; i < 3 * t + 3; ++i) members[fill[group(i)]++] = static_cast<uint32_t>(i);  // rising order
+  std::vector<uint32_t> rep(n, kNoVertex);  // the first point at the same place
+  parallelFor(kGroups, 1, [&](size_t lo, size_t hi) {
+    std::vector<uint32_t> slots;
+    for (size_t g = lo; g < hi; ++g) {
+      const size_t count = start[g + 1] - start[g];
+      size_t cap = 16;
+      while (cap < count * 2) cap <<= 1;  // half full at most, even when no two points meet
+      const size_t mask = cap - 1;
+      slots.assign(cap, kNoVertex);
+      for (size_t j = start[g]; j < start[g + 1]; ++j) {
+        const uint32_t i = members[j];
+        const QKey k = keyOf(soup[i]);
+        size_t s = h[i] & mask;
+        for (; slots[s] != kNoVertex; s = (s + 1) & mask)
+          if (h[slots[s]] == h[i] && keyOf(soup[slots[s]]) == k) break;
+        if (slots[s] == kNoVertex) slots[s] = i;
+        rep[i] = slots[s];
+      }
+    }
+  });
+  std::vector<uint32_t>().swap(members);
+  std::vector<uint64_t>().swap(h);
+  std::vector<uint32_t> id(n);
+  m.v.reserve(n / 5);
+  for (size_t i = 0; i < n; ++i)
+    if (rep[i] == i) {
+      id[i] = static_cast<uint32_t>(m.v.size());
+      m.v.push_back(soup[i]);
+    }
+  m.t.reserve(nt);
+  for (size_t t = 0; t < nt; ++t) {
+    if (!ok[t]) continue;
+    const uint32_t a = id[rep[3 * t]], b = id[rep[3 * t + 1]], c = id[rep[3 * t + 2]];
     if (a == b || b == c || a == c) continue;
     m.t.push_back({a, b, c});
   }

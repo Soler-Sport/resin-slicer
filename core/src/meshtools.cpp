@@ -2,10 +2,12 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <limits>
+#include <memory>
 #include <numeric>
 #include <unordered_map>
 #include <utility>
@@ -20,18 +22,15 @@ constexpr double kPi = 3.14159265358979323846;
 constexpr uint32_t kNoIndex = std::numeric_limits<uint32_t>::max();
 constexpr size_t kTrianglesAlone = 20000;  // fewer triangles than this are not worth starting threads
 
-uint64_t edgeKey(uint32_t a, uint32_t b) {
-  return (static_cast<uint64_t>(std::min(a, b)) << 32) | std::max(a, b);
-}
-
 Mesh welded(const Mesh& m) {
-  std::vector<Vec3> soup;
-  soup.reserve(m.t.size() * 3);
-  for (const Tri& t : m.t) {
-    soup.push_back(m.v[t.a]);
-    soup.push_back(m.v[t.b]);
-    soup.push_back(m.v[t.c]);
-  }
+  std::vector<Vec3> soup(m.t.size() * 3);
+  parallelFor(m.t.size(), kTrianglesAlone, [&](size_t begin, size_t end) {
+    for (size_t i = begin; i < end; ++i) {
+      soup[i * 3] = m.v[m.t[i].a];
+      soup[i * 3 + 1] = m.v[m.t[i].b];
+      soup[i * 3 + 2] = m.v[m.t[i].c];
+    }
+  });
   return Mesh::fromSoup(soup);
 }
 
@@ -55,33 +54,70 @@ struct EdgeUse {
 using EdgeMap = std::vector<std::pair<uint64_t, EdgeUse>>;
 
 EdgeMap edgesOf(const Mesh& m) {
-  // all three sides of all triangles, sorted: the sides of one edge end up next to each other
+  // all three sides of all triangles, put under the lower vertex of their edge and sorted there by the other one
+  // (then the triangle): the edges come out ordered by their key, on all cores and without one big sort
   struct Side {
-    uint64_t key;
-    uint32_t tri, forward;
+    uint32_t hi, tri, forward;
+    bool operator<(const Side& o) const { return hi != o.hi ? hi < o.hi : tri != o.tri ? tri < o.tri : forward < o.forward; }
   };
-  std::vector<Side> sides(m.t.size() * 3);
-  parallelFor(m.t.size(), kTrianglesAlone, [&](size_t begin, size_t end) {
-    for (size_t i = begin; i < end; ++i) {
-      const Tri& t = m.t[i];
-      const uint32_t vs[3] = {t.a, t.b, t.c};
-      for (size_t k = 0; k < 3; ++k) {
-        const uint32_t a = vs[k], b = vs[(k + 1) % 3];
-        sides[i * 3 + k] = {edgeKey(a, b), static_cast<uint32_t>(i), a < b ? 1u : 0u};
+  const size_t nv = m.v.size(), nt = m.t.size();
+  auto sideOf = [&](size_t i, int k, uint32_t& lo, Side& s) {
+    const Tri& t = m.t[i];
+    const uint32_t vs[3] = {t.a, t.b, t.c};
+    const uint32_t a = vs[k], b = vs[(k + 1) % 3];
+    lo = std::min(a, b);
+    s = {std::max(a, b), static_cast<uint32_t>(i), a < b ? 1u : 0u};
+  };
+  std::unique_ptr<std::atomic<uint32_t>[]> fill(new std::atomic<uint32_t>[nv + 1]);
+  for (size_t v = 0; v <= nv; ++v) fill[v] = 0;
+  parallelFor(nt, kTrianglesAlone, [&](size_t begin, size_t end) {
+    uint32_t lo;
+    Side s;
+    for (size_t i = begin; i < end; ++i)
+      for (int k = 0; k < 3; ++k) {
+        sideOf(i, k, lo, s);
+        fill[lo + 1].fetch_add(1, std::memory_order_relaxed);
+      }
+  });
+  std::vector<uint32_t> start(nv + 1, 0);
+  for (size_t v = 0; v < nv; ++v) {
+    start[v + 1] = start[v] + fill[v + 1].load(std::memory_order_relaxed);
+    fill[v] = start[v];
+  }
+  std::vector<Side> sides(nt * 3);
+  parallelFor(nt, kTrianglesAlone, [&](size_t begin, size_t end) {
+    uint32_t lo;
+    Side s;
+    for (size_t i = begin; i < end; ++i)
+      for (int k = 0; k < 3; ++k) {
+        sideOf(i, k, lo, s);
+        sides[fill[lo].fetch_add(1, std::memory_order_relaxed)] = s;
+      }
+  });
+  // per vertex: sort its sides, then count its edges; then every block writes its edges at its own place
+  std::vector<uint32_t> edgesAt(nv + 1, 0);
+  parallelFor(nv, 20000, [&](size_t begin, size_t end) {
+    for (size_t v = begin; v < end; ++v) {
+      std::sort(sides.begin() + start[v], sides.begin() + start[v + 1]);
+      uint32_t n = 0;
+      for (uint32_t k = start[v]; k < start[v + 1]; ++k) n += (k == start[v] || sides[k].hi != sides[k - 1].hi) ? 1 : 0;
+      edgesAt[v + 1] = n;
+    }
+  });
+  for (size_t v = 0; v < nv; ++v) edgesAt[v + 1] += edgesAt[v];
+  EdgeMap edges(edgesAt[nv]);
+  parallelFor(nv, 20000, [&](size_t begin, size_t end) {
+    for (size_t v = begin; v < end; ++v) {
+      size_t o = edgesAt[v];
+      for (uint32_t k = start[v]; k < start[v + 1]; ++k) {
+        const Side& s = sides[k];
+        if (k == start[v] || s.hi != sides[k - 1].hi) edges[o++] = {(static_cast<uint64_t>(v) << 32) | s.hi, EdgeUse{}};
+        EdgeUse& e = edges[o - 1].second;
+        if (e.count() < 2) e.tri[e.count()] = s.tri;
+        (s.forward ? e.fwd : e.rev)++;
       }
     }
   });
-  parallelSort(sides, [](const Side& a, const Side& b) {
-    return a.key != b.key ? a.key < b.key : a.tri != b.tri ? a.tri < b.tri : a.forward < b.forward;
-  });
-  EdgeMap edges;
-  edges.reserve(m.t.size() * 3 / 2 + 1);
-  for (const Side& s : sides) {
-    if (edges.empty() || edges.back().first != s.key) edges.push_back({s.key, EdgeUse{}});
-    EdgeUse& e = edges.back().second;
-    if (e.count() < 2) e.tri[e.count()] = s.tri;
-    (s.forward ? e.fwd : e.rev)++;
-  }
   return edges;
 }
 
@@ -229,19 +265,20 @@ double pointTriangle2(const Vec3& p, const Vec3& a, const Vec3& b, const Vec3& c
 // The connected parts of a mesh: the part (a triangle number) of every triangle.
 struct Parts {
   Dsu dsu;
-  std::unordered_map<uint32_t, double> volume;
+  std::vector<uint32_t> roots;  // one triangle of each part, rising
+  std::vector<double> volume;   // of each part, at its root
   std::unordered_map<uint32_t, std::vector<uint32_t>> vertices;  // up to 32 of each part, spread over it
-  explicit Parts(const Mesh& m) : dsu(m.t.size()) {
-    for (const auto& kv : edgesOf(m))
+  Parts(const Mesh& m, const EdgeMap& edges) : dsu(m.t.size()), volume(m.t.size(), 0.0) {
+    for (const auto& kv : edges)
       if (kv.second.count() >= 2) dsu.unite(kv.second.tri[0], kv.second.tri[1]);
-    std::unordered_map<uint32_t, uint32_t> sizes;
+    std::vector<uint32_t> sizes(m.t.size(), 0), seen(m.t.size(), 0);
     for (uint32_t i = 0; i < m.t.size(); ++i) {
       const Tri& t = m.t[i];
       const uint32_t root = dsu.find(i);
       volume[root] += dot(m.v[t.a], cross(m.v[t.b], m.v[t.c])) / 6.0;
-      ++sizes[root];
+      if (sizes[root]++ == 0) roots.push_back(root);
     }
-    std::unordered_map<uint32_t, uint32_t> seen;
+    std::sort(roots.begin(), roots.end());
     for (uint32_t i = 0; i < m.t.size(); ++i) {
       const uint32_t root = dsu.find(i);
       const uint32_t step = std::max(1u, sizes[root] / 32u);
@@ -294,13 +331,36 @@ std::vector<SortedTri> sortedTriangles(const Mesh& m) {
   return all;
 }
 
-// The check of a mesh already welded.
-MeshCheck checkWelded(const Mesh& m) {
+// After triangles were only turned round: which way each of them runs along its edges again, the same as
+// edgesOf would now give. False when an edge has more than two triangles (only two are kept): then build anew.
+bool redirect(EdgeMap& edges, const Mesh& m) {
+  std::atomic<bool> ok{true};
+  parallelFor(edges.size(), kTrianglesAlone, [&](size_t begin, size_t end) {
+    for (size_t i = begin; i < end; ++i) {
+      EdgeUse& e = edges[i].second;
+      if (e.count() > 2) {
+        ok = false;
+        return;
+      }
+      const uint32_t lo = static_cast<uint32_t>(edges[i].first >> 32), hi = static_cast<uint32_t>(edges[i].first & 0xFFFFFFFFu);
+      const uint32_t n = e.count();
+      e.fwd = e.rev = 0;
+      for (uint32_t k = 0; k < n; ++k) {
+        const Tri& t = m.t[e.tri[k]];
+        const bool along = (t.a == lo && t.b == hi) || (t.b == lo && t.c == hi) || (t.c == lo && t.a == hi);
+        (along ? e.fwd : e.rev)++;
+      }
+    }
+  });
+  return ok;
+}
+
+// The check of a mesh already welded, whose edges are given.
+MeshCheck checkWelded(const Mesh& m, const EdgeMap& edges) {
   MeshCheck c;
   c.triangles = static_cast<int>(m.t.size());
   const std::vector<SortedTri> sorted = sortedTriangles(m);
   for (size_t i = 1; i < sorted.size(); ++i) c.duplicates += sorted[i].ids == sorted[i - 1].ids ? 1 : 0;
-  const EdgeMap edges = edgesOf(m);
   Dsu parts(m.t.size());
   for (const auto& kv : edges) {
     const EdgeUse& e = kv.second;
@@ -312,22 +372,32 @@ MeshCheck checkWelded(const Mesh& m) {
   c.holes = static_cast<int>(boundaryLoops(edges).size());
   for (uint32_t i = 0; i < m.t.size(); ++i) c.shells += parts.find(i) == i ? 1 : 0;
   if (c.shells > 1 && c.shells <= kMostPartsToTest) {
-    Parts info(m);
-    std::vector<uint32_t> roots;
-    for (const auto& kv : info.volume) roots.push_back(kv.first);
-    for (uint32_t root : roots) c.excessShells += isExcess(m, info, root) ? 1 : 0;
+    Parts info(m, edges);
+    for (uint32_t root : info.roots) c.excessShells += isExcess(m, info, root) ? 1 : 0;
   }
   return c;
 }
 
 }  // namespace
 
-MeshCheck checkMesh(const Mesh& input) { return checkWelded(welded(input)); }
+MeshCheck checkMesh(const Mesh& input) {
+  const Mesh m = welded(input);
+  return checkWelded(m, edgesOf(m));
+}
 
 Mesh repairMesh(const Mesh& input, RepairReport* report, const RepairOptions& o) {
   RepairReport rep;
   Mesh m = welded(input);  // welded once: the check before works on the same mesh
-  rep.before = checkWelded(m);
+  // The edges are built again only when triangles came or went; turning triangles round only changes the way
+  // they run along them.
+  EdgeMap edges = edgesOf(m);
+  bool edgesValid = true;
+  auto currentEdges = [&]() -> const EdgeMap& {
+    if (!edgesValid) edges = edgesOf(m);
+    edgesValid = true;
+    return edges;
+  };
+  rep.before = checkWelded(m, edges);
 
   // repeated triangles: one is enough, and a pair facing each other is a skin without any thickness
   {
@@ -357,6 +427,7 @@ Mesh repairMesh(const Mesh& input, RepairReport* report, const RepairOptions& o)
     for (uint32_t i = 0; i < m.t.size(); ++i)
       if (keep[i]) kept.push_back(m.t[i]);
     rep.duplicatesRemoved = static_cast<int>(m.t.size() - kept.size());
+    if (rep.duplicatesRemoved > 0) edgesValid = false;
     m.t = std::move(kept);
   }
 
@@ -364,7 +435,7 @@ Mesh repairMesh(const Mesh& input, RepairReport* report, const RepairOptions& o)
 
   // every part faces one way: a neighbour must run along the shared edge in the other direction
   if (orient) {
-    const EdgeMap edges = edgesOf(m);
+    currentEdges();
     std::vector<std::array<uint32_t, 3>> next(m.t.size(), {kNoIndex, kNoIndex, kNoIndex});
     auto link = [&next](uint32_t from, uint32_t to) {
       for (uint32_t& n : next[from])
@@ -395,6 +466,7 @@ Mesh repairMesh(const Mesh& input, RepairReport* report, const RepairOptions& o)
     };
     std::vector<char> visited(m.t.size(), 0);
     std::vector<uint32_t> stack;
+    bool anyFlipped = false;
     for (uint32_t s = 0; s < m.t.size(); ++s) {
       if (visited[s]) continue;
       visited[s] = 1;
@@ -417,38 +489,41 @@ Mesh repairMesh(const Mesh& input, RepairReport* report, const RepairOptions& o)
       }
       // when most of a part had to turn, the seed was the odd one out
       rep.facesFlipped += std::min(flipped, partSize - flipped);
+      anyFlipped = anyFlipped || flipped > 0;
     }
+    if (anyFlipped) edgesValid = redirect(edges, m);
   }
 
   // close the holes
-  if (o.closeHoles)
-    for (const std::vector<uint32_t>& loop : boundaryLoops(edgesOf(m))) {
+  if (o.closeHoles) {
+    for (const std::vector<uint32_t>& loop : boundaryLoops(currentEdges())) {
       fillLoop(m, loop);
       ++rep.holesFilled;
     }
+    if (rep.holesFilled > 0) edgesValid = false;
+  }
 
   // a part inside out as a whole is turned, unless it lies inside another part: that is a cavity
   if (orient) {
-    Parts parts(m);
+    Parts parts(m, currentEdges());
     int asked = 0;
-    for (const auto& [root, vol] : parts.volume) {
-      if (vol >= 0 || ++asked > kMostPartsToTest) continue;
+    for (uint32_t root : parts.roots) {
+      if (parts.volume[root] >= 0 || ++asked > kMostPartsToTest) continue;
       const Tri& seed = m.t[root];
       if (windingOfOthers(m, parts, root, (m.v[seed.a] + m.v[seed.b] + m.v[seed.c]) * (1.0 / 3.0)) != 0) continue;
       for (uint32_t i = 0; i < m.t.size(); ++i)
         if (parts.dsu.find(i) == root) std::swap(m.t[i].b, m.t[i].c);
       ++rep.shellsTurned;
     }
+    if (rep.shellsTurned > 0) edgesValid = redirect(edges, m);
   }
 
   // what lies wholly inside another part goes, and with it the vertices only it used
   if (o.removeExcess) {
-    Parts parts(m);
-    if (parts.volume.size() > 1 && parts.volume.size() <= static_cast<size_t>(kMostPartsToTest)) {
-      std::vector<uint32_t> roots;
-      for (const auto& kv : parts.volume) roots.push_back(kv.first);
-      std::unordered_map<uint32_t, bool> drop;
-      for (uint32_t root : roots) {
+    Parts parts(m, currentEdges());
+    if (parts.roots.size() > 1 && parts.roots.size() <= static_cast<size_t>(kMostPartsToTest)) {
+      std::vector<char> drop(m.t.size(), 0);
+      for (uint32_t root : parts.roots) {
         drop[root] = isExcess(m, parts, root);
         rep.shellsRemoved += drop[root] ? 1 : 0;
       }
@@ -468,11 +543,12 @@ Mesh repairMesh(const Mesh& input, RepairReport* report, const RepairOptions& o)
           kept.t.push_back(r);
         }
         m = std::move(kept);
+        edgesValid = false;
       }
     }
   }
 
-  rep.after = checkMesh(m);
+  rep.after = checkWelded(m, currentEdges());  // m is still welded: the check is of the mesh handed back, not a new weld of it
   if (report) *report = rep;
   return m;
 }
@@ -572,11 +648,12 @@ Mesh hollowShell(const Mesh& solid, const HollowOptions& o, HollowReport* report
       const Tri& t = solid.t[ti];
       const Vec3 &a = solid.v[t.a], &b = solid.v[t.b], &c = solid.v[t.c];
       const double pa[3] = {a.x, a.y, a.z}, pb[3] = {b.x, b.y, b.z}, pc[3] = {c.x, c.y, c.z};
+      // only the grid points within 2h of the triangle along each axis: anything further is skipped below anyway
       auto lowCell = [&](int ax) {
-        return std::max(0, static_cast<int>(std::floor((std::min({pa[ax], pb[ax], pc[ax]}) - origin[ax]) / h)) - 2);
+        return std::max(0, static_cast<int>(std::ceil((std::min({pa[ax], pb[ax], pc[ax]}) - origin[ax]) / h - 2 - 1e-6)));
       };
       auto highCell = [&](int ax) {
-        return std::min(dims[ax] - 1, static_cast<int>(std::ceil((std::max({pa[ax], pb[ax], pc[ax]}) - origin[ax]) / h)) + 2);
+        return std::min(dims[ax] - 1, static_cast<int>(std::floor((std::max({pa[ax], pb[ax], pc[ax]}) - origin[ax]) / h + 2 + 1e-6)));
       };
       if (highCell(1) < ja || lowCell(1) >= jb) continue;  // none of its grid points are in this band
       const Vec3 n = cross(b - a, c - a);

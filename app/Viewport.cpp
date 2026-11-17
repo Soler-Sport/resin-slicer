@@ -1,6 +1,8 @@
 #include "Viewport.h"
 
+#include <QApplication>
 #include <QLabel>
+#include <QPointer>
 #include "Lang.h"
 
 #include <QKeyEvent>
@@ -12,7 +14,10 @@
 #include <QTransform>
 #include <QWheelEvent>
 #include <algorithm>
+#include <atomic>
 #include <cmath>
+#include <cstring>
+#include <memory>
 #include <mutex>
 
 #include "rs/parallel.h"
@@ -25,6 +30,8 @@ constexpr double kPi = 3.14159265358979323846;
 const QVector4D kHoleColor(0.95f, 0.55f, 0.15f, 1.f);  // drain holes are cut when slicing: the view marks them
 
 using V3 = QVector3D;
+
+std::vector<float> smoothVertices(const rs::Mesh& m);
 
 // Whether the ray from o along d can reach the box closer than maxT (slab test, with a little room around the box).
 bool rayMeetsBox(const rs::Vec3& o, const rs::Vec3& d, const rs::Box& b, double maxT) {
@@ -80,6 +87,7 @@ uniform vec3 eye;
 uniform vec3 viewDir;    // towards the eye
 uniform vec3 keyDir;     // the main light: at the camera, a little to the right and up
 uniform float layerH;    // > 0: the print layers show on the walls as thin dark lines
+uniform int faceNormals; // 1: the facets as they are (Detail, wireframe, overhangs), not the smooth vertex normals
 out vec4 frag;
 float layerLines(vec3 n) {
   if (layerH <= 0.0 || abs(n.z) > 0.98) return 1.0;  // a flat top or bottom would turn dark as a whole
@@ -96,6 +104,10 @@ void main() {
   if (vZ > clipZ) discard;
   if (flatColor == 1) { frag = color; return; }
   vec3 n = normalize(vN);
+  if (faceNormals == 1) {  // the plane of the triangle, turned to the side its vertex normals are on
+    vec3 f = normalize(cross(dFdx(vP), dFdy(vP)));
+    n = dot(f, n) < 0.0 ? -f : f;
+  }
   float layer = layerLines(n);
   float l = abs(dot(n, normalize(lightDir)));
   vec3 c = color.rgb;
@@ -619,20 +631,18 @@ void Viewport::rebuild() {
       continue;
     }
     const rs::Mesh& m = *base;
-    std::vector<float> v;
-    v.reserve(m.t.size() * 18);
-    for (const rs::Tri& t : m.t) {
-      const rs::Vec3 &a = m.v[t.a], &b = m.v[t.b], &c = m.v[t.c];
-      rs::Vec3 n = rs::cross(b - a, c - a);
-      const double l = rs::length(n);
-      if (l > 0) n = n * (1.0 / l);
-      for (const rs::Vec3* p : {&a, &b, &c})
-        pushV(v, static_cast<float>(p->x), static_cast<float>(p->y), static_cast<float>(p->z), static_cast<float>(n.x),
-              static_cast<float>(n.y), static_cast<float>(n.z));
-    }
     BaseGpu g;
     g.owner = base;
-    g.gpu = upload(v);
+    if (m.t.size() < 300000) {  // supports, holes, small models: at once, so that an edit never blinks
+      g.gpu = upload(smoothVertices(m));
+    } else {  // the window stays responsive while a big model is prepared; it shows up when ready
+      QPointer<Viewport> self(this);
+      g.pending = std::async(std::launch::async, [base, self] {
+        std::vector<float> p = smoothVertices(*base);
+        QMetaObject::invokeMethod(qApp, [self] { if (self) self->update(); }, Qt::QueuedConnection);
+        return p;
+      });
+    }
     next[base.get()] = std::move(g);
   }
   baseGpu_ = std::move(next);
@@ -642,13 +652,20 @@ void Viewport::rebuild() {
   for (int i = 0; i < scene_->count(); ++i) {
     const ModelItem& it = scene_->at(i);
     std::vector<float> v;
-    if (it.box.valid() && it.box.mn.z < 0.02)
-      for (const rs::Tri& t : it.world.t) {
-        const rs::Vec3 &a = it.world.v[t.a], &b = it.world.v[t.b], &c = it.world.v[t.c];
-        if (a.z > 0.02 || b.z > 0.02 || c.z > 0.02 || rs::cross(b - a, c - a).z >= 0) continue;
-        for (const rs::Vec3* q : {&a, &b, &c})
-          pushV(v, static_cast<float>(q->x), static_cast<float>(q->y), static_cast<float>(q->z), 0, 0, -1);
-      }
+    if (it.box.valid() && it.box.mn.z < 0.02) {
+      const rs::Mesh& w = it.world;
+      std::vector<uint8_t> down(w.t.size());  // found on all cores, gathered in order
+      rs::parallelFor(w.t.size(), 50000, [&](size_t lo, size_t hi) {
+        for (size_t j = lo; j < hi; ++j) {
+          const rs::Vec3 &a = w.v[w.t[j].a], &b = w.v[w.t[j].b], &c = w.v[w.t[j].c];
+          down[j] = a.z <= 0.02 && b.z <= 0.02 && c.z <= 0.02 && rs::cross(b - a, c - a).z < 0;
+        }
+      });
+      for (size_t j = 0; j < w.t.size(); ++j)
+        if (down[j])
+          for (uint32_t k : {w.t[j].a, w.t[j].b, w.t[j].c})
+            pushV(v, static_cast<float>(w.v[k].x), static_cast<float>(w.v[k].y), static_cast<float>(w.v[k].z), 0, 0, -1);
+    }
     bottomGpu_.push_back(v.empty() ? Gpu() : upload(v));
   }
 }
@@ -750,52 +767,73 @@ void Viewport::draw(const Gpu& g, GLenum mode, const QVector4D& color, bool flat
 
 namespace {
 
+void putV(float* o, const rs::Vec3& p, const rs::Vec3& n) {
+  o[0] = static_cast<float>(p.x), o[1] = static_cast<float>(p.y), o[2] = static_cast<float>(p.z);
+  o[3] = static_cast<float>(n.x), o[4] = static_cast<float>(n.y), o[5] = static_cast<float>(n.z);
+}
+
 // Vertex data of a mesh with one normal per triangle corner: the faces around the vertex that turn less than 35 degrees
 // from this one, by area. Curved surfaces come out smooth, the sharp edges of a box stay sharp.
 std::vector<float> smoothVertices(const rs::Mesh& m) {
   std::vector<rs::Vec3> face(m.t.size());
-  std::vector<uint32_t> start(m.v.size() + 1, 0);
-  for (size_t i = 0; i < m.t.size(); ++i) {
-    const rs::Tri& t = m.t[i];
-    face[i] = rs::cross(m.v[t.b] - m.v[t.a], m.v[t.c] - m.v[t.a]);
-    for (uint32_t v : {t.a, t.b, t.c}) ++start[v + 1];
-  }
-  for (size_t i = 1; i < start.size(); ++i) start[i] += start[i - 1];
-  std::vector<uint32_t> around(start.back()), fill(start.begin(), start.end() - 1);
-  for (size_t i = 0; i < m.t.size(); ++i)
-    for (uint32_t v : {m.t[i].a, m.t[i].b, m.t[i].c}) around[fill[v]++] = static_cast<uint32_t>(i);
-  const double creaseCos = std::cos(35.0 * 3.14159265358979 / 180.0);
-  std::vector<float> out;
-  out.reserve(m.t.size() * 18);
-  for (size_t i = 0; i < m.t.size(); ++i) {
-    const rs::Tri& t = m.t[i];
-    const double li = rs::length(face[i]);
-    for (uint32_t v : {t.a, t.b, t.c}) {
-      rs::Vec3 n = face[i];
-      for (uint32_t k = start[v]; k < start[v + 1]; ++k) {
-        const uint32_t f = around[k];
-        if (f == i) continue;
-        const double lf = rs::length(face[f]);
-        if (li > 0 && lf > 0 && rs::dot(face[i], face[f]) >= creaseCos * li * lf) n = n + face[f];
-      }
-      const double l = rs::length(n);
-      if (l > 0) n = n * (1.0 / l);
-      const rs::Vec3& p = m.v[v];
-      pushV(out, static_cast<float>(p.x), static_cast<float>(p.y), static_cast<float>(p.z), static_cast<float>(n.x),
-            static_cast<float>(n.y), static_cast<float>(n.z));
+  std::vector<double> len(m.t.size());
+  rs::parallelFor(m.t.size(), 20000, [&](size_t lo, size_t hi) {
+    for (size_t i = lo; i < hi; ++i) {
+      const rs::Tri& t = m.t[i];
+      face[i] = rs::cross(m.v[t.b] - m.v[t.a], m.v[t.c] - m.v[t.a]);
+      len[i] = rs::length(face[i]);
     }
+  });
+  // the faces around every vertex, gathered on all cores, then put in rising order: as if gathered one by one
+  const size_t nv = m.v.size();
+  std::unique_ptr<std::atomic<uint32_t>[]> fill(new std::atomic<uint32_t>[nv + 1]);
+  for (size_t v = 0; v <= nv; ++v) fill[v] = 0;
+  rs::parallelFor(m.t.size(), 20000, [&](size_t lo, size_t hi) {
+    for (size_t i = lo; i < hi; ++i)
+      for (uint32_t v : {m.t[i].a, m.t[i].b, m.t[i].c}) fill[v + 1].fetch_add(1, std::memory_order_relaxed);
+  });
+  std::vector<uint32_t> start(nv + 1, 0);
+  for (size_t v = 0; v < nv; ++v) {
+    start[v + 1] = start[v] + fill[v + 1].load(std::memory_order_relaxed);
+    fill[v] = start[v];
   }
+  std::vector<uint32_t> around(start.back());
+  rs::parallelFor(m.t.size(), 20000, [&](size_t lo, size_t hi) {
+    for (size_t i = lo; i < hi; ++i)
+      for (uint32_t v : {m.t[i].a, m.t[i].b, m.t[i].c})
+        around[fill[v].fetch_add(1, std::memory_order_relaxed)] = static_cast<uint32_t>(i);
+  });
+  rs::parallelFor(nv, 20000, [&](size_t lo, size_t hi) {
+    for (size_t v = lo; v < hi; ++v) std::sort(around.begin() + start[v], around.begin() + start[v + 1]);
+  });
+  const double creaseCos = std::cos(35.0 * 3.14159265358979 / 180.0);
+  std::vector<float> out(m.t.size() * 18);
+  rs::parallelFor(m.t.size(), 20000, [&](size_t lo, size_t hi) {
+    for (size_t i = lo; i < hi; ++i) {
+      const rs::Tri& t = m.t[i];
+      const double li = len[i];
+      float* o = out.data() + i * 18;
+      for (uint32_t v : {t.a, t.b, t.c}) {
+        rs::Vec3 n = face[i];
+        for (uint32_t k = start[v]; k < start[v + 1]; ++k) {
+          const uint32_t f = around[k];
+          if (f == i) continue;
+          if (li > 0 && len[f] > 0 && rs::dot(face[i], face[f]) >= creaseCos * li * len[f]) n = n + face[f];
+        }
+        const double l = rs::length(n);
+        if (l > 0) n = n * (1.0 / l);
+        putV(o, m.v[v], n);
+        o += 6;
+      }
+    }
+  });
   return out;
 }
 
 }  // namespace
 
 const Viewport::Gpu& Viewport::solidGpu(BaseGpu& b) {
-  // the facets are what Detail, the wireframe and the overhang colours are about
-  if (light_ == Light::Detail || shading_ == Shading::Wire || shading_ == Shading::Overhangs) return b.gpu;
-  if (!b.smooth.vbo)
-    if (const std::shared_ptr<rs::Mesh> m = b.owner.lock()) b.smooth = upload(smoothVertices(*m));
-  return b.smooth.vbo ? b.smooth : b.gpu;
+  return b.gpu;
 }
 
 void Viewport::drawSolid(const Gpu& g, const QVector4D& color, bool surface) {
@@ -811,10 +849,13 @@ void Viewport::drawSolid(const Gpu& g, const QVector4D& color, bool surface) {
     glPolygonOffset(1.f, 1.f);
   }
   if (shading_ == Shading::Overhangs && surface) prog_.setUniformValue("overhangs", 1);
+  // the facets are what Detail, the wireframe and the overhang colours are about
+  prog_.setUniformValue("faceNormals", light_ == Light::Detail || shading_ == Shading::Overhangs ? 1 : 0);
   prog_.setUniformValue("lit", static_cast<int>(light_));
   draw(g, GL_TRIANGLES, color, false);
   prog_.setUniformValue("lit", 0);
   prog_.setUniformValue("overhangs", 0);
+  prog_.setUniformValue("faceNormals", 0);
   if (lines) {
     glDisable(GL_POLYGON_OFFSET_FILL);
     polygonMode_(GL_FRONT_AND_BACK, GL_LINE);
@@ -823,9 +864,23 @@ void Viewport::drawSolid(const Gpu& g, const QVector4D& color, bool surface) {
   }
 }
 
+bool Viewport::preparing() const {
+  for (const auto& [mesh, b] : baseGpu_)
+    if (b.pending.valid() && b.pending.wait_for(std::chrono::seconds(0)) != std::future_status::ready) return true;
+  return false;
+}
+
+void Viewport::uploadPrepared() {
+  for (auto& [mesh, b] : baseGpu_) {
+    if (!b.pending.valid() || b.pending.wait_for(std::chrono::seconds(0)) != std::future_status::ready) continue;
+    b.gpu = upload(b.pending.get());
+  }
+}
+
 void Viewport::paintGL() {
   if (!glReady_) return;
   if (dirty_) rebuild();
+  uploadPrepared();
   glClearColor(0.141f, 0.145f, 0.149f, 1.f);
   glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
   glEnable(GL_DEPTH_TEST);
@@ -1482,21 +1537,56 @@ bool Viewport::pickSupport(const QPoint& p, int& model, int& index) const {
   return model >= 0;
 }
 
+constexpr size_t kPickChunk = 1024;  // triangles under one box
+
+const std::vector<rs::Box>& Viewport::pickChunksOf(const ModelItem& it) const {
+  pickChunks_.erase(std::remove_if(pickChunks_.begin(), pickChunks_.end(), [](const PickChunks& c) { return c.base.expired(); }),
+                    pickChunks_.end());
+  for (const PickChunks& c : pickChunks_)
+    if (c.base.lock() == it.base && std::memcmp(&c.pl, &it.pl, sizeof(rs::Placement)) == 0) return c.boxes;
+  if (pickChunks_.size() >= 16) pickChunks_.erase(pickChunks_.begin());
+  PickChunks c{it.base, it.pl, {}};
+  const rs::Mesh& m = it.world;
+  c.boxes.resize((m.t.size() + kPickChunk - 1) / kPickChunk);
+  rs::parallelFor(c.boxes.size(), 16, [&](size_t lo, size_t hi) {
+    for (size_t b = lo; b < hi; ++b)
+      for (size_t k = b * kPickChunk; k < std::min(m.t.size(), (b + 1) * kPickChunk); ++k) {
+        c.boxes[b].add(m.v[m.t[k].a]);
+        c.boxes[b].add(m.v[m.t[k].b]);
+        c.boxes[b].add(m.v[m.t[k].c]);
+      }
+  });
+  pickChunks_.push_back(std::move(c));
+  return pickChunks_.back().boxes;
+}
+
 int Viewport::pickHit(const QPoint& p, QVector3D* hit, QVector3D* normal, int* triangle, bool withSupports) const {
+  PickMemo& memo = pickMemo_;
+  if (memo.on && memo.have && memo.p == p && memo.withSupports == withSupports) {
+    if (memo.model >= 0 && normal) *normal = memo.normal;
+    if (memo.model >= 0 && hit) *hit = memo.hit;
+    if (triangle) *triangle = memo.triangle;
+    return memo.model;
+  }
   const Ray r = rayAt(p);
   const rs::Vec3 o{r.origin.x(), r.origin.y(), r.origin.z()}, d{r.dir.x(), r.dir.y(), r.dir.z()};
   int best = -1, bestTri = -1;
   double bestT = 1e300;
   rs::Vec3 bestN;
   // the nearest face of m (the ray starts at org in its coordinates) nearer than tBest
-  auto scan = [&](const rs::Mesh& m, const rs::Vec3& org, double& tBest, rs::Vec3& nBest, int& triBest) {
+  // with `chunks` (boxes around runs of kPickChunk triangles) a run the ray meets nowhere nearer is skipped whole
+  auto scan = [&](const rs::Mesh& m, const rs::Vec3& org, double& tBest, rs::Vec3& nBest, int& triBest,
+                  const std::vector<rs::Box>* chunks) {
     std::mutex found;
     const double t0 = tBest;
-    rs::parallelFor(m.t.size(), 50000, [&](size_t begin, size_t end) {
+    const size_t runs = (m.t.size() + kPickChunk - 1) / kPickChunk;
+    rs::parallelFor(runs, 16, [&](size_t runBegin, size_t runEnd) {
       double localT = t0;
       int localTri = -1;
       rs::Vec3 localN;
-      for (size_t k = begin; k < end; ++k) {
+      for (size_t run = runBegin; run < runEnd; ++run) {
+      if (chunks && !rayMeetsBox(org, d, (*chunks)[run], localT)) continue;
+      for (size_t k = run * kPickChunk; k < std::min(m.t.size(), (run + 1) * kPickChunk); ++k) {
         const rs::Tri& t = m.t[k];
         const rs::Vec3 &a = m.v[t.a], &b = m.v[t.b], &c = m.v[t.c];
         const rs::Vec3 e1 = b - a, e2 = c - a;
@@ -1516,6 +1606,7 @@ int Viewport::pickHit(const QPoint& p, QVector3D* hit, QVector3D* normal, int* t
           localTri = static_cast<int>(k);
         }
       }
+      }
       std::lock_guard<std::mutex> lock(found);
       if (localT < tBest) {
         tBest = localT;
@@ -1532,8 +1623,8 @@ int Viewport::pickHit(const QPoint& p, QVector3D* hit, QVector3D* normal, int* t
     double modelT = bestT;
     int modelTri = -1;
     rs::Vec3 modelN;
-    if (boxHit) scan(it.world, o, modelT, modelN, modelTri);
-    if (sup) scan(*it.supports->mesh, o - Scene::supportShift(it), modelT, modelN, modelTri);
+    if (boxHit) scan(it.world, o, modelT, modelN, modelTri, it.base ? &pickChunksOf(it) : nullptr);
+    if (sup) scan(*it.supports->mesh, o - Scene::supportShift(it), modelT, modelN, modelTri, nullptr);
     if (modelT < bestT) {
       bestT = modelT;
       bestN = modelN;
@@ -1541,10 +1632,12 @@ int Viewport::pickHit(const QPoint& p, QVector3D* hit, QVector3D* normal, int* t
       best = i;
     }
   }
-  if (best >= 0 && normal)
-    *normal = QVector3D(static_cast<float>(bestN.x), static_cast<float>(bestN.y), static_cast<float>(bestN.z)).normalized();
-  if (best >= 0 && hit) *hit = r.origin + r.dir * static_cast<float>(bestT);
+  const QVector3D bestNormal = QVector3D(static_cast<float>(bestN.x), static_cast<float>(bestN.y), static_cast<float>(bestN.z)).normalized();
+  const QVector3D bestHit = best >= 0 ? r.origin + r.dir * static_cast<float>(bestT) : QVector3D();
+  if (best >= 0 && normal) *normal = bestNormal;
+  if (best >= 0 && hit) *hit = bestHit;
   if (triangle) *triangle = bestTri;
+  if (memo.on) memo = {true, true, withSupports, p, best, bestTri, bestHit, bestNormal};
   return best;
 }
 
@@ -2225,6 +2318,12 @@ void Viewport::finishBand(Qt::KeyboardModifiers mods) {
 }
 
 void Viewport::mouseMoveEvent(QMouseEvent* e) {
+  pickMemo_ = PickMemo{};
+  pickMemo_.on = !e->buttons();  // a hover changes neither the scene nor the camera until it is handled
+  struct MemoOff {
+    PickMemo& m;
+    ~MemoOff() { m.on = false; }
+  } memoOff{pickMemo_};
   const QPoint d = e->pos() - lastPos_;
   lastPos_ = e->pos();
   if ((e->pos() - pressPos_).manhattanLength() > 4) moved_ = true;

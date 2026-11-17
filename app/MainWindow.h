@@ -19,6 +19,7 @@
 #include <QTimer>
 #include <QToolButton>
 #include <functional>
+#include <future>
 #include <map>
 #include <memory>
 #include <vector>
@@ -292,6 +293,21 @@ class MainWindow : public QMainWindow {
   std::pair<int, int> braceFrom_{-1, -1};  // the first support of an Alt brace: its model and index
   std::vector<std::pair<std::string, double>> sizePending_;  // the fields edited since the last apply
   std::chrono::steady_clock::time_point ghostLast_{};
+  // What a support made by hand goes round (the model and its other supports), with its lookup grid: kept while
+  // neither changes, or the ghost under the cursor would copy the model and build the grid on every move. It is
+  // made on another thread from the model's own mesh and placement (as Scene places it), started ahead of time.
+  struct SupportTarget {
+    int model = -1;
+    std::shared_ptr<rs::Mesh> base;
+    rs::Placement pl;
+    rs::Mesh others;  // the other supports, to see that they are still the same
+    std::shared_future<std::shared_ptr<const rs::SupportBuilder>> builder;
+  };
+  SupportTarget supTarget_;
+  std::vector<std::shared_future<std::shared_ptr<const rs::SupportBuilder>>> supTargetsLeft_;  // still running
+  // The builder for model i with these other supports; started anew unless the one kept fits. Null unless `wait`.
+  const rs::SupportBuilder* supportTarget(int i, rs::Mesh others, bool wait);
+  void prepareSupportTarget();  // for the selected model, in the supports mode
   QTimer* sizeApply_ = nullptr;
   bool sizeBusy_ = false;
   QPushButton *supResize_ = nullptr, *supDelete_ = nullptr;  // act on the picked supports

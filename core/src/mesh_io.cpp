@@ -1,5 +1,6 @@
 #include "rs/mesh_io.h"
 #include "fs_path.h"
+#include "rs/parallel.h"
 
 #include <algorithm>
 #include <cctype>
@@ -83,13 +84,14 @@ bool loadSTL(const std::string& path, Mesh& out, std::string& err) {
   }
   if (binary) {
     uint32_t n = rdU32(d.data() + 80);
-    soup.reserve(static_cast<size_t>(n) * 3);
-    const uint8_t* p = d.data() + 84;
-    for (uint32_t i = 0; i < n; ++i, p += 50)
-      for (int k = 0; k < 3; ++k) {
-        const uint8_t* q = p + 12 + k * 12;
-        soup.push_back({rdF32(q), rdF32(q + 4), rdF32(q + 8)});
-      }
+    soup.resize(static_cast<size_t>(n) * 3);
+    parallelFor(n, 50000, [&](size_t lo, size_t hi) {
+      for (size_t i = lo; i < hi; ++i)
+        for (size_t k = 0; k < 3; ++k) {
+          const uint8_t* q = d.data() + 84 + i * 50 + 12 + k * 12;
+          soup[i * 3 + k] = {rdF32(q), rdF32(q + 4), rdF32(q + 8)};
+        }
+    });
     return finish(soup, out, err);
   }
 

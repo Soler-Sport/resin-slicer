@@ -20,6 +20,7 @@
 #include "rs/mesh_io.h"
 #include "rs/meshtools.h"
 #include "rs/parallel.h"
+#include "rs/preview.h"
 #include "rs/primitives.h"
 #include "rs/raster.h"
 #include "rs/slicer.h"
@@ -1970,6 +1971,22 @@ TEST(parallel_helpers_cover_everything) {
   setMaxThreads(0);
 }
 
+TEST(preview_weld_and_volume_give_the_same_on_any_number_of_threads) {
+  const Mesh m = denseBall(150);
+  const auto pic = oneAndEight([&] { return renderPreview565(m, 290); });
+  CHECK(pic.first == pic.second);
+  std::vector<Vec3> soup;
+  for (const Tri& t : m.t)
+    for (uint32_t i : {t.a, t.b, t.c}) soup.push_back(m.v[i]);
+  const auto welded = oneAndEight([&] {
+    const Mesh w = Mesh::fromSoup(soup);
+    return std::make_pair(w.v.size(), w.t.size());
+  });
+  CHECK(welded.first == welded.second && welded.first.first == m.v.size());
+  const auto vol = oneAndEight([&] { return m.volume(); });
+  CHECK(vol.first == vol.second);
+}
+
 TEST(repair_gives_the_same_on_any_number_of_threads) {
   Mesh m = denseBall(150);
   m.t.erase(m.t.begin() + 1000, m.t.begin() + 1003);
@@ -2162,6 +2179,25 @@ TEST(damaged_model_files_are_refused_or_cleaned) {
   soup.push_back({1, 1, 1});
   soup.push_back({2, 0, 1});
   CHECK(Mesh::fromSoup(soup).t.size() == 12);
+  {  // welding on many threads: one vertex per place, numbered in the order the places first come
+    std::vector<Vec3> grid;
+    const int g = 300;
+    for (int y = 0; y < g; ++y)
+      for (int x = 0; x < g; ++x) {
+        const Vec3 a{x * 0.1, y * 0.1, 0}, b{a.x + 0.1, a.y, 0}, c{a.x + 0.1, a.y + 0.1, 0}, d{a.x, a.y + 0.1, 0};
+        grid.insert(grid.end(), {a, b, c, a, c, d});
+      }
+    const Mesh w = Mesh::fromSoup(grid);
+    bool same = w.t.size() * 3 == grid.size() && w.v.size() == static_cast<size_t>((g + 1) * (g + 1));
+    uint32_t next = 0;
+    for (size_t t = 0; same && t < w.t.size(); ++t)
+      for (int k = 0; k < 3; ++k) {
+        const uint32_t i = k == 0 ? w.t[t].a : k == 1 ? w.t[t].b : w.t[t].c;
+        same = same && length(w.v[i] - grid[t * 3 + k]) < 1e-9 && i <= next;
+        if (i == next) ++next;
+      }
+    CHECK(same);
+  }
   // a PLY announcing a trillion elements is a broken file, not an endless loop
   const std::string ply = tempPath("bomb.ply");
   {

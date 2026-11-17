@@ -51,6 +51,7 @@
 #include <chrono>
 #include <cmath>
 #include <future>
+#include <cstring>
 #include <memory>
 #include <thread>
 
@@ -343,6 +344,7 @@ MainWindow::MainWindow() {
   }
   connect(&scene_, &Scene::changed, this, [this] {
     dirty_ = true;
+    prepareSupportTarget();  // the model or its supports may have changed: the ghost will want the new ones
     refreshList();
     refreshFields();
     refreshStatus();
@@ -351,6 +353,7 @@ MainWindow::MainWindow() {
   });
   connect(&scene_, &Scene::platesChanged, this, [this] { dirty_ = true; });
   connect(&scene_, &Scene::selectionChanged, this, [this] {
+    prepareSupportTarget();
     updatingList_ = true;
     list_->blockSignals(true);
     syncListSelection(list_, scene_);
@@ -1129,6 +1132,7 @@ void MainWindow::buildUi() {
     }
     toolbars_->setCurrentIndex(i == kModeRepair ? 1 : 0);
     view_->setSupportEdit(i == kModeSupports);
+    prepareSupportTarget();
     if (i != kModePrepare && panel_ != ToolPanel::None) setPanel(ToolPanel::None);
     if (i == kModeSlice) showSlicePage();
     else stack_->setCurrentIndex(0);
@@ -3748,11 +3752,41 @@ bool MainWindow::makeSupport(int i, const rs::Vec3& point, const rs::Vec3& norma
   // may rest on one of them
   std::vector<rs::Support> others = scene_.supportsWorld(i);
   if (skip >= 0 && skip < static_cast<int>(others.size())) others.erase(others.begin() + skip);
-  rs::Mesh target = scene_.at(i).world;
-  target.append(rs::supportMesh(others));
-  if (rs::buildSupport(target, pt, preset, out)) return true;
+  if (supportTarget(i, rs::supportMesh(others), true)->build(pt, preset, out)) return true;
   if (!quiet) statusBar()->showMessage(u8("Сюда поддержку не поставить: до платформы не дойти, а опереть на модель нельзя"), 5000);
   return false;
+}
+
+const rs::SupportBuilder* MainWindow::supportTarget(int i, rs::Mesh others, bool wait) {
+  const ModelItem& it = scene_.at(i);
+  auto same = [](const auto& a, const auto& b) {
+    return a.size() == b.size() && (a.empty() || std::memcmp(a.data(), b.data(), a.size() * sizeof(a[0])) == 0);
+  };
+  const SupportTarget& k = supTarget_;
+  if (!k.builder.valid() || k.model != i || k.base != it.base || std::memcmp(&k.pl, &it.pl, sizeof(rs::Placement)) != 0 ||
+      !same(k.others.v, others.v) || !same(k.others.t, others.t)) {
+    // a builder still being made is kept until it is done: letting it go would wait for it here
+    if (k.builder.valid() && k.builder.wait_for(std::chrono::seconds(0)) != std::future_status::ready)
+      supTargetsLeft_.push_back(k.builder);
+    supTargetsLeft_.erase(std::remove_if(supTargetsLeft_.begin(), supTargetsLeft_.end(),
+                                         [](const auto& f) { return f.wait_for(std::chrono::seconds(0)) == std::future_status::ready; }),
+                          supTargetsLeft_.end());
+    // the model placed as Scene::recompute places it (the same numbers as its `world`), with the other supports
+    auto make = [base = it.base, pl = it.pl, extra = others] {
+      rs::Mesh m = base->placed(pl);
+      m.append(extra);
+      return std::make_shared<const rs::SupportBuilder>(std::move(m));
+    };
+    supTarget_ = {i, it.base, it.pl, std::move(others), std::async(std::launch::async, std::move(make)).share()};
+  }
+  return wait ? supTarget_.builder.get().get() : nullptr;
+}
+
+void MainWindow::prepareSupportTarget() {
+  if (!modes_ || modes_->currentIndex() != kModeSupports) return;
+  const int i = scene_.selected() >= 0 ? scene_.selected() : (scene_.count() > 0 ? 0 : -1);
+  if (i < 0 || !scene_.at(i).visible) return;
+  supportTarget(i, rs::supportMesh(scene_.supportsWorld(i)), false);
 }
 
 // The direction a support's tip comes from: from the contact point towards its joint (outwards from the model).

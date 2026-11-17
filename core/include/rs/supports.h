@@ -6,6 +6,7 @@
 #include <array>
 #include <atomic>
 #include <functional>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -119,6 +120,17 @@ std::vector<Support> buildSupports(const Mesh& model, const std::vector<SupportP
 
 // One support from one point (a support added by hand), by the same three passes; false when none fits.
 bool buildSupport(const Mesh& model, const SupportPoint& point, const AutoSupportPreset& preset, Support& out);
+
+// buildSupport again and again on the same mesh (the ghost under the cursor): the lookup grid is built once.
+class SupportBuilder {
+ public:
+  explicit SupportBuilder(Mesh model);
+  bool build(const SupportPoint& point, const AutoSupportPreset& preset, Support& out) const;
+
+ private:
+  struct Data;
+  std::shared_ptr<const Data> d_;
+};
 
 // The point of the surface of `m` nearest to `p` (within `maxDist`) among the faces whose outward normal has
 // z <= maxNz (the ones a support may touch). False when there is none.

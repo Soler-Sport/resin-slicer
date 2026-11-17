@@ -126,36 +126,54 @@ class TriGrid {
     }
     // a few huge triangles over fine cells must not fill the memory: then the cells grow until the list fits
     constexpr uint64_t kMostEntries = 300000000;
-    std::vector<uint32_t> counts;
+    const size_t nt = m.t.size();
+    struct Cells {
+      int x0, x1, y0, y1;
+    };
+    std::vector<Cells> cells(nt);
     for (;;) {
       nx_ = std::max(1, static_cast<int>(std::ceil((box_.mx.x - box_.mn.x) / cell_)) + 1);
       ny_ = std::max(1, static_cast<int>(std::ceil((box_.mx.y - box_.mn.y) / cell_)) + 1);
-      counts.assign(static_cast<size_t>(nx_) * ny_ + 1, 0);
-      uint64_t entries = 0;
-      for (const Tri& t : m.t) {
-        const Vec3 &a = m.v[t.a], &b = m.v[t.b], &c = m.v[t.c];
-        const int x0 = cx(std::min({a.x, b.x, c.x})), x1 = cx(std::max({a.x, b.x, c.x}));
-        const int y0 = cy(std::min({a.y, b.y, c.y})), y1 = cy(std::max({a.y, b.y, c.y}));
-        entries += static_cast<uint64_t>(x1 - x0 + 1) * static_cast<uint64_t>(y1 - y0 + 1);
-        if (entries > kMostEntries && cell_ < cell) break;  // at the largest cell the list is what it is
-        for (int y = y0; y <= y1; ++y)
-          for (int x = x0; x <= x1; ++x) ++counts[static_cast<size_t>(y) * nx_ + x + 1];
-      }
-      if (entries <= kMostEntries || cell_ >= cell) break;
+      std::atomic<uint64_t> entries{0};
+      parallelFor(nt, 50000, [&](size_t lo, size_t hi) {
+        uint64_t e = 0;
+        for (size_t i = lo; i < hi; ++i) {
+          const Vec3 &a = m.v[m.t[i].a], &b = m.v[m.t[i].b], &c = m.v[m.t[i].c];
+          Cells& k = cells[i];
+          k = {cx(std::min({a.x, b.x, c.x})), cx(std::max({a.x, b.x, c.x})), cy(std::min({a.y, b.y, c.y})), cy(std::max({a.y, b.y, c.y}))};
+          e += static_cast<uint64_t>(k.x1 - k.x0 + 1) * static_cast<uint64_t>(k.y1 - k.y0 + 1);
+        }
+        entries += e;
+      });
+      if (entries <= kMostEntries || cell_ >= cell) break;  // at the largest cell the list is what it is
       cell_ = std::min(cell_ * 2, cell);
     }
+    // On all cores: every block of grid rows counts, then fills, its own cells, taking the triangles in their
+    // order, so the lists are the same whatever the number of threads.
+    std::vector<uint32_t> counts(static_cast<size_t>(nx_) * ny_ + 1, 0);
+    const size_t blocks = std::min<size_t>(static_cast<size_t>(ny_), static_cast<size_t>(maxThreads()) * 4);
+    auto byRows = [&](auto&& visit) {
+      parallelFor(blocks, 1, [&](size_t b0, size_t b1) {
+        const int r0 = static_cast<int>(b0 * static_cast<size_t>(ny_) / blocks), r1 = static_cast<int>(b1 * static_cast<size_t>(ny_) / blocks);
+        for (uint32_t i = 0; i < nt; ++i) {
+          const Cells& k = cells[i];
+          for (int y = std::max(k.y0, r0); y <= std::min(k.y1, r1 - 1); ++y)
+            for (int x = k.x0; x <= k.x1; ++x) visit(static_cast<size_t>(y) * nx_ + x, i);
+        }
+      });
+    };
+    byRows([&](size_t c, uint32_t) { ++counts[c + 1]; });
     for (size_t i = 1; i < counts.size(); ++i) counts[i] += counts[i - 1];
     start_ = counts;
     items_.resize(counts.back());
-    normal_.resize(m.t.size());
-    for (size_t i = 0; i < m.t.size(); ++i) {
-      const Vec3 &a = m.v[m.t[i].a], &b = m.v[m.t[i].b], &c = m.v[m.t[i].c];
-      normal_[i] = normalized(cross(b - a, c - a));
-      const int x0 = cx(std::min({a.x, b.x, c.x})), x1 = cx(std::max({a.x, b.x, c.x}));
-      const int y0 = cy(std::min({a.y, b.y, c.y})), y1 = cy(std::max({a.y, b.y, c.y}));
-      for (int y = y0; y <= y1; ++y)
-        for (int x = x0; x <= x1; ++x) items_[counts[static_cast<size_t>(y) * nx_ + x]++] = static_cast<uint32_t>(i);
-    }
+    byRows([&](size_t c, uint32_t i) { items_[counts[c]++] = i; });
+    normal_.resize(nt);
+    parallelFor(nt, 50000, [&](size_t lo, size_t hi) {
+      for (size_t i = lo; i < hi; ++i) {
+        const Vec3 &a = m.v[m.t[i].a], &b = m.v[m.t[i].b], &c = m.v[m.t[i].c];
+        normal_[i] = normalized(cross(b - a, c - a));
+      }
+    });
   }
 
   const Vec3& normal(int tri) const { return normal_[static_cast<size_t>(tri)]; }
@@ -267,11 +285,11 @@ class PointSet {
       return false;
     }
     const Grid& g = gridFor(r);
-    const long long kx = idx(p.x, g.cell), ky = idx(p.y, g.cell), kz = idx(p.z, g.cell);
-    for (long long dz = -1; dz <= 1; ++dz)
-      for (long long dy = -1; dy <= 1; ++dy)
-        for (long long dx = -1; dx <= 1; ++dx) {
-          auto it = g.map.find(pack(kx + dx, ky + dy, kz + dz));
+    // only the cells the box of radius r around p reaches: mostly 8 of the 27
+    for (long long z = idx(p.z - r, g.cell); z <= idx(p.z + r, g.cell); ++z)
+      for (long long y = idx(p.y - r, g.cell); y <= idx(p.y + r, g.cell); ++y)
+        for (long long x = idx(p.x - r, g.cell); x <= idx(p.x + r, g.cell); ++x) {
+          auto it = g.map.find(pack(x, y, z));
           if (it == g.map.end()) continue;
           for (uint32_t k : it->second)
             if (length(all_[k] - p) < r) return true;
@@ -330,6 +348,28 @@ struct IslandHit {
   std::vector<SupportPoint> points;
 };
 
+// The set runs of a layer, collected from the run stream of the scan (one strip, levels 0 or 1).
+struct IslandRun {
+  int y, x0, x1;
+};
+class RunCollector : public RunEncoder {
+ public:
+  RunCollector(int width, std::vector<IslandRun>& out) : w_(static_cast<uint64_t>(width)), out_(out) {}
+  void put(uint8_t level, uint64_t count) override {
+    if (level && count) {  // a set run never crosses the end of a row: the scan ends every row on its own
+      const int x = static_cast<int>(pos_ % w_);
+      out_.push_back({static_cast<int>(pos_ / w_), x, x + static_cast<int>(count) - 1});
+    }
+    pos_ += count;
+  }
+  uint64_t pixels() const override { return pos_; }
+  std::vector<uint8_t> finish() override { return {}; }
+
+ private:
+  uint64_t w_, pos_ = 0;
+  std::vector<IslandRun>& out_;
+};
+
 void findIslands(const Mesh& m, const TriGrid& grid, const AutoSupportPreset& preset, const SupportCatalog& cat,
                  double h, SupportControl* ctl, std::vector<SupportPoint>& out) {
   const Box box = m.bounds();
@@ -361,17 +401,11 @@ void findIslands(const Mesh& m, const TriGrid& grid, const AutoSupportPreset& pr
 
   auto work = [&](int t) {
     const int a = first + span * t / threads, b = first + span * (t + 1) / threads;
-    std::vector<uint8_t> prev, cur;
     std::vector<Contour> contours;
-    std::vector<int> label(static_cast<size_t>(W) * H, 0), stack, pixels;
-    int stamp = 0;
-    // the connected parts of a layer, found on runs of set pixels per row (8-connected, as the flood below)
-    struct Run {
-      int y, x0, x1;
-    };
-    std::vector<Run> runs;
-    std::vector<int> parent;
-    std::vector<char> touch, handled;
+    std::vector<IslandRun> prev, runs;  // the set runs of the layer below and of this one, in row order
+    std::vector<int> stack, pixels, parent, roots, members;
+    std::vector<char> touch;
+    std::vector<uint8_t> boxPx;  // one island over its bounding box: 1 set, 2 reached
     auto root = [&](int i) {
       while (parent[static_cast<size_t>(i)] != i) {
         parent[static_cast<size_t>(i)] = parent[static_cast<size_t>(parent[static_cast<size_t>(i)])];
@@ -379,90 +413,100 @@ void findIslands(const Mesh& m, const TriGrid& grid, const AutoSupportPreset& pr
       }
       return i;
     };
-    auto raster = [&](int layer, std::vector<uint8_t>& img) {
+    // a layer as runs straight from the scan: no full-size image to clear, fill and read again
+    auto raster = [&](int layer, std::vector<IslandRun>& out) {
       contours.clear();
+      out.clear();
       if (layer >= 0) slicer.slice(layer, contours);
-      img.assign(static_cast<size_t>(W) * H, 0);
-      if (!contours.empty()) rasterizeToBitmap(contours, spec, img);
+      if (contours.empty()) return;
+      RunCollector collect(W, out);
+      rasterizeToEncoders(contours, spec, {&collect});
     };
     raster(a - 1, prev);
     for (int layer = a; layer < b; ++layer) {
       if (ctl && ctl->cancel) return;
-      raster(layer, cur);
-      ++stamp;
+      raster(layer, runs);
       const double zLayer = (layer + 0.5) * h;
-      // A part is an island when none of its pixels is set on the layer below. Only islands are flooded pixel by
-      // pixel (from their first pixel in row order, as before, so they give the same points); a part that rests on
-      // the layer below, usually most of the section, is known from its runs alone.
-      runs.clear();
-      parent.clear();
-      touch.clear();
-      size_t prevRow = 0;
-      for (int y = 0; y < H; ++y) {
-        const uint8_t* row = cur.data() + static_cast<size_t>(y) * W;
-        const uint8_t* below = prev.data() + static_cast<size_t>(y) * W;
-        const size_t rowStart = runs.size();
-        for (int x = 0; x < W;) {
-          if (x + 8 <= W) {  // eight empty pixels at a time (the bitmaps hold 0 or 1)
-            uint64_t c8;
-            std::memcpy(&c8, row + x, 8);
-            if (c8 == 0) {
-              x += 8;
-              continue;
+      // A part is an island when none of its pixels is set on the layer below. The parts are found on the runs
+      // (8-connected); only islands are flooded pixel by pixel, from their first pixel in row order.
+      parent.resize(runs.size());
+      std::iota(parent.begin(), parent.end(), 0);
+      touch.assign(runs.size(), 0);
+      size_t j = 0;  // the run below: both lists go in row order and the runs of a row do not overlap
+      for (size_t i = 0; i < runs.size(); ++i) {
+        const IslandRun& r = runs[i];
+        while (j < prev.size() && (prev[j].y < r.y || (prev[j].y == r.y && prev[j].x1 < r.x0))) ++j;
+        touch[i] = j < prev.size() && prev[j].y == r.y && prev[j].x0 <= r.x1;
+      }
+      // join with the runs of the row above that touch these, diagonals included
+      size_t aboveStart = 0, aboveEnd = 0;
+      for (size_t rowStart = 0; rowStart < runs.size();) {
+        const int y = runs[rowStart].y;
+        size_t rowEnd = rowStart;
+        while (rowEnd < runs.size() && runs[rowEnd].y == y) ++rowEnd;
+        if (aboveEnd > aboveStart && runs[aboveStart].y == y - 1) {
+          size_t k0 = aboveStart;
+          for (size_t i = rowStart; i < rowEnd; ++i) {
+            while (k0 < aboveEnd && runs[k0].x1 + 1 < runs[i].x0) ++k0;
+            for (size_t k = k0; k < aboveEnd && runs[k].x0 <= runs[i].x1 + 1; ++k) {
+              const int ri = root(static_cast<int>(i)), rk = root(static_cast<int>(k));
+              if (ri != rk) parent[static_cast<size_t>(std::max(ri, rk))] = std::min(ri, rk);
             }
           }
-          if (!row[x]) {
-            ++x;
-            continue;
-          }
-          const int x0 = x;
-          while (x < W && row[x]) ++x;
-          runs.push_back({y, x0, x - 1});
-          parent.push_back(static_cast<int>(runs.size() - 1));
-          touch.push_back(std::memchr(below + x0, 1, static_cast<size_t>(x - x0)) != nullptr);
         }
-        // join with the runs of the row above that touch these, diagonals included
-        size_t j = prevRow;
-        for (size_t i = rowStart; i < runs.size(); ++i) {
-          while (j < rowStart && runs[j].x1 + 1 < runs[i].x0) ++j;
-          for (size_t k = j; k < rowStart && runs[k].x0 <= runs[i].x1 + 1; ++k) {
-            const int ri = root(static_cast<int>(i)), rk = root(static_cast<int>(k));
-            if (ri != rk) parent[static_cast<size_t>(std::max(ri, rk))] = std::min(ri, rk);
-          }
-        }
-        prevRow = rowStart;
+        aboveStart = rowStart;
+        aboveEnd = rowEnd;
+        rowStart = rowEnd;
       }
-      for (size_t i = 0; i < runs.size(); ++i)
-        if (touch[i]) touch[static_cast<size_t>(root(static_cast<int>(i)))] = 1;
-      handled.assign(runs.size(), 0);
+      roots.resize(runs.size());
       for (size_t i = 0; i < runs.size(); ++i) {
-        const int r = root(static_cast<int>(i));
-        if (touch[static_cast<size_t>(r)] || handled[static_cast<size_t>(r)]) continue;
-        handled[static_cast<size_t>(r)] = 1;
-        const int start = runs[i].y * W + runs[i].x0;
-        // flood the island from its first pixel
-        bool touches = false;
+        roots[i] = root(static_cast<int>(i));  // the smallest run of the part: its first in row order
+        if (touch[i]) touch[static_cast<size_t>(roots[i])] = 1;
+      }
+      // the runs of the islands, island by island in the order of their first runs
+      members.clear();
+      for (size_t i = 0; i < runs.size(); ++i)
+        if (!touch[static_cast<size_t>(roots[i])]) members.push_back(static_cast<int>(i));
+      std::stable_sort(members.begin(), members.end(), [&](int p, int q) { return roots[static_cast<size_t>(p)] < roots[static_cast<size_t>(q)]; });
+      for (size_t g = 0; g < members.size();) {
+        const int r = roots[static_cast<size_t>(members[g])];
+        size_t e = g;
+        int bx0 = W, bx1 = -1, by0 = H, by1 = -1;
+        for (; e < members.size() && roots[static_cast<size_t>(members[e])] == r; ++e) {
+          const IslandRun& run = runs[static_cast<size_t>(members[e])];
+          bx0 = std::min(bx0, run.x0);
+          bx1 = std::max(bx1, run.x1);
+          by0 = std::min(by0, run.y);
+          by1 = std::max(by1, run.y);
+        }
+        const int bw = bx1 - bx0 + 1, bh = by1 - by0 + 1;
+        boxPx.assign(static_cast<size_t>(bw) * bh, 0);
+        for (size_t k = g; k < e; ++k) {
+          const IslandRun& run = runs[static_cast<size_t>(members[k])];
+          std::memset(boxPx.data() + static_cast<size_t>(run.y - by0) * bw + (run.x0 - bx0), 1, static_cast<size_t>(run.x1 - run.x0 + 1));
+        }
+        g = e;
+        // flood the island from its first pixel, in the same order as over the whole image
+        const IslandRun& firstRun = runs[static_cast<size_t>(r)];
         pixels.clear();
-        stack.assign(1, start);
-        label[static_cast<size_t>(start)] = stamp;
+        stack.assign(1, (firstRun.y - by0) * bw + (firstRun.x0 - bx0));
+        boxPx[static_cast<size_t>(stack[0])] = 2;
         while (!stack.empty()) {
-          const int p = stack.back();
+          const int lp = stack.back();
           stack.pop_back();
-          pixels.push_back(p);
-          if (prev[static_cast<size_t>(p)]) touches = true;
-          const int x = p % W, y = p / W;
+          const int x = lp % bw, y = lp / bw;
+          pixels.push_back((y + by0) * W + (x + bx0));
           for (int dy = -1; dy <= 1; ++dy)
             for (int dx = -1; dx <= 1; ++dx) {
               const int nx = x + dx, ny = y + dy;
-              if (nx < 0 || ny < 0 || nx >= W || ny >= H) continue;
-              const int q = ny * W + nx;
-              if (cur[static_cast<size_t>(q)] && label[static_cast<size_t>(q)] != stamp) {
-                label[static_cast<size_t>(q)] = stamp;
+              if (nx < 0 || ny < 0 || nx >= bw || ny >= bh) continue;
+              const int q = ny * bw + nx;
+              if (boxPx[static_cast<size_t>(q)] == 1) {
+                boxPx[static_cast<size_t>(q)] = 2;
                 stack.push_back(q);
               }
             }
         }
-        if (touches) continue;
         // points over the island: the pixel nearest its centre first, then every `spacing` mm
         const double area = pixels.size() * px * px;
         const SupportClass& cls = classFor(preset.islandClasses, area);
@@ -512,7 +556,7 @@ void findIslands(const Mesh& m, const TriGrid& grid, const AutoSupportPreset& pr
         }
         if (!hit.points.empty()) found[static_cast<size_t>(t)].push_back(std::move(hit));
       }
-      std::swap(prev, cur);
+      std::swap(prev, runs);
       const int d = ++done;
       if (ctl && ctl->progress && (d % 16 == 0 || d == span)) {
         std::lock_guard<std::mutex> lock(progressMutex);
@@ -547,30 +591,32 @@ std::vector<std::vector<int>> regions(const Mesh& m, const std::vector<char>& wa
     return i;
   };
   // all sides of the wanted triangles, sorted: triangles sharing an edge end up next to each other
-  std::vector<std::pair<unsigned long long, int>> sides;
-  for (size_t i = 0; i < m.t.size(); ++i) {
-    if (!want[i]) continue;
-    const uint32_t v[3] = {m.t[i].a, m.t[i].b, m.t[i].c};
-    for (int e = 0; e < 3; ++e) {
-      const uint32_t p = std::min(v[e], v[(e + 1) % 3]), q = std::max(v[e], v[(e + 1) % 3]);
-      sides.push_back({(static_cast<unsigned long long>(p) << 32) | q, static_cast<int>(i)});
+  std::vector<size_t> at(m.t.size() + 1, 0);  // where the sides of each wanted triangle go
+  for (size_t i = 0; i < m.t.size(); ++i) at[i + 1] = at[i] + (want[i] ? 3 : 0);
+  std::vector<std::pair<unsigned long long, int>> sides(at.back());
+  parallelFor(m.t.size(), 50000, [&](size_t lo, size_t hi) {
+    for (size_t i = lo; i < hi; ++i) {
+      if (!want[i]) continue;
+      const uint32_t v[3] = {m.t[i].a, m.t[i].b, m.t[i].c};
+      for (int e = 0; e < 3; ++e) {
+        const uint32_t p = std::min(v[e], v[(e + 1) % 3]), q = std::max(v[e], v[(e + 1) % 3]);
+        sides[at[i] + static_cast<size_t>(e)] = {(static_cast<unsigned long long>(p) << 32) | q, static_cast<int>(i)};
+      }
     }
-  }
+  });
   parallelSort(sides, [](const std::pair<unsigned long long, int>& a, const std::pair<unsigned long long, int>& b) { return a < b; });
   for (size_t s = 1; s < sides.size(); ++s)
     if (sides[s].first == sides[s - 1].first) parent[static_cast<size_t>(find(sides[s].second))] = find(sides[s - 1].second);
-  std::unordered_map<int, size_t> index;
+  std::vector<int> index(m.t.size(), -1);  // region of each root
   std::vector<std::vector<int>> r;
   for (size_t i = 0; i < m.t.size(); ++i) {
     if (!want[i]) continue;
-    const int root = find(static_cast<int>(i));
-    auto it = index.find(root);
-    if (it == index.end()) {
-      index.emplace(root, r.size());
-      r.push_back({static_cast<int>(i)});
-    } else {
-      r[it->second].push_back(static_cast<int>(i));
+    int& k = index[static_cast<size_t>(find(static_cast<int>(i)))];
+    if (k < 0) {
+      k = static_cast<int>(r.size());
+      r.emplace_back();
     }
+    r[static_cast<size_t>(k)].push_back(static_cast<int>(i));
   }
   return r;
 }
@@ -582,34 +628,40 @@ double triArea(const Mesh& m, int i) {
 
 // Candidate points spread over the region's triangles about `spacing` / 3 apart, lowest first.
 std::vector<std::pair<Vec3, int>> candidates(const Mesh& m, const std::vector<int>& tris, double spacing) {
-  std::vector<std::pair<Vec3, int>> c;
   const double cellArea = (spacing / 3) * (spacing / 3);
-  for (int i : tris) {
-    const Tri& t = m.t[static_cast<size_t>(i)];
-    const Vec3 &a = m.v[t.a], &b = m.v[t.b], &cc = m.v[t.c];
-    // the lowest corner always (local minima need a point), the centre, then an even spread (R2 sequence)
-    const Vec3* low = &a;
-    if (b.z < low->z) low = &b;
-    if (cc.z < low->z) low = &cc;
-    c.push_back({*low, i});
-    c.push_back({(a + b + cc) * (1.0 / 3), i});
-    const int n = static_cast<int>(std::min(4000.0, triArea(m, i) / cellArea));
-    for (int k = 1; k <= n; ++k) {
-      double u = std::fmod(0.5 + k * 0.7548776662466927, 1.0), v = std::fmod(0.5 + k * 0.5698402909980532, 1.0);
-      if (u + v > 1) {
-        u = 1 - u;
-        v = 1 - v;
+  // the points of each triangle at their own place in the list: made on all cores in the same order as one by one
+  std::vector<size_t> at(tris.size() + 1, 0);
+  for (size_t j = 0; j < tris.size(); ++j)
+    at[j + 1] = at[j] + 2 + static_cast<size_t>(std::min(4000.0, triArea(m, tris[j]) / cellArea));
+  std::vector<std::pair<Vec3, int>> c(at.back());
+  parallelFor(tris.size(), 2000, [&](size_t lo, size_t hi) {
+    for (size_t j = lo; j < hi; ++j) {
+      const int i = tris[j];
+      const Tri& t = m.t[static_cast<size_t>(i)];
+      const Vec3 &a = m.v[t.a], &b = m.v[t.b], &cc = m.v[t.c];
+      // the lowest corner always (local minima need a point), the centre, then an even spread (R2 sequence)
+      const Vec3* low = &a;
+      if (b.z < low->z) low = &b;
+      if (cc.z < low->z) low = &cc;
+      size_t o = at[j];
+      c[o++] = {*low, i};
+      c[o++] = {(a + b + cc) * (1.0 / 3), i};
+      for (int k = 1; o < at[j + 1]; ++k) {
+        double u = std::fmod(0.5 + k * 0.7548776662466927, 1.0), v = std::fmod(0.5 + k * 0.5698402909980532, 1.0);
+        if (u + v > 1) {
+          u = 1 - u;
+          v = 1 - v;
+        }
+        c[o++] = {a + (b - a) * u + (cc - a) * v, i};
       }
-      c.push_back({a + (b - a) * u + (cc - a) * v, i});
     }
-  }
+  });
   // lowest first, equal heights in the order made (as a stable sort would leave them), sorted on all cores
   std::vector<std::pair<double, uint32_t>> order(c.size());
   for (size_t k = 0; k < c.size(); ++k) order[k] = {c[k].first.z, static_cast<uint32_t>(k)};
   parallelSort(order, [](const std::pair<double, uint32_t>& a, const std::pair<double, uint32_t>& b) { return a < b; });
-  std::vector<std::pair<Vec3, int>> sorted;
-  sorted.reserve(c.size());
-  for (const auto& o : order) sorted.push_back(c[o.second]);
+  std::vector<std::pair<Vec3, int>> sorted(c.size());
+  for (size_t k = 0; k < order.size(); ++k) sorted[k] = c[order[k].second];
   return sorted;
 }
 
@@ -793,6 +845,25 @@ std::vector<SupportPoint> findSupportPoints(const Mesh& model, const AutoSupport
   auto downAngle = [&](size_t i) { return std::acos(std::clamp(-normal[i].z, -1.0, 1.0)) / kDeg; };
   // a face inside another shell of the model (overlapping bodies) carries nothing
   auto hidden = [&](const Vec3& p, int tri) { return grid.inside(p + normal[static_cast<size_t>(tri)] * 0.05); };
+  // Takes the candidates in order, each unless a point taken before lies closer than r or it is hidden. Whether
+  // one of the points from before this call is that close is worked out on all cores first; only the rest is
+  // compared one by one with the points this call adds. The result is that of taking them one by one.
+  auto pick = [&](const std::vector<std::pair<Vec3, int>>& cands, double r, SupportKind kind, const SupportSize& size) {
+    if (cands.empty()) return;
+    (void)taken.near(cands.front().first, r);  // makes the lookup grid for r now: the threads below only read it
+    std::vector<char> clear(cands.size());
+    parallelFor(cands.size(), 4096, [&](size_t lo, size_t hi) {
+      for (size_t i = lo; i < hi; ++i) clear[i] = !taken.near(cands[i].first, r);
+    });
+    PointSet added(2.0);
+    for (size_t i = 0; i < cands.size(); ++i) {
+      const auto& [p, tri] = cands[i];
+      if (!clear[i] || added.near(p, r) || hidden(p, tri)) continue;
+      taken.add(p);
+      added.add(p);
+      pts.push_back({p, normal[static_cast<size_t>(tri)], kind, size});
+    }
+  };
   auto facesDown = [&](double limit) {
     std::vector<char> want(model.t.size(), 0);
     for (size_t i = 0; i < model.t.size(); ++i)
@@ -824,11 +895,7 @@ std::vector<SupportPoint> findSupportPoints(const Mesh& model, const AutoSupport
       if (area < preset.overhangMinArea) continue;
       const SupportClass& cls = classFor(preset.overhangClasses, volume);
       const SupportSize size = sizeOf(cat, cls.size);
-      for (const auto& [p, tri] : candidates(model, reg, cls.spacing)) {
-        if (taken.near(p, cls.spacing) || hidden(p, tri)) continue;
-        taken.add(p);
-        pts.push_back({p, normal[static_cast<size_t>(tri)], SupportKind::Overhang, size});
-      }
+      pick(candidates(model, reg, cls.spacing), cls.spacing, SupportKind::Overhang, size);
     }
   }
   if (ctl && ctl->cancel) return {};
@@ -840,11 +907,7 @@ std::vector<SupportPoint> findSupportPoints(const Mesh& model, const AutoSupport
       double area = 0;
       for (int i : reg) area += triArea(model, i);
       if (area < preset.stabilizationMinArea) continue;
-      for (const auto& [p, tri] : candidates(model, reg, preset.stabilizationDensity)) {
-        if (taken.near(p, preset.stabilizationDensity) || hidden(p, tri)) continue;
-        taken.add(p);
-        pts.push_back({p, normal[static_cast<size_t>(tri)], SupportKind::Stabilization, size});
-      }
+      pick(candidates(model, reg, preset.stabilizationDensity), preset.stabilizationDensity, SupportKind::Stabilization, size);
     }
   }
   return pts;
@@ -968,6 +1031,18 @@ std::vector<Support> buildSupports(const Mesh& model, const std::vector<SupportP
 bool buildSupport(const Mesh& model, const SupportPoint& point, const AutoSupportPreset& preset, Support& out) {
   const TriGrid grid(model, 2.0);
   return placeSupport(grid, point, preset, out) != Placed::None;
+}
+
+struct SupportBuilder::Data {
+  Mesh mesh;
+  TriGrid grid;  // over `mesh` above: built after it, and it keeps a reference to it
+  explicit Data(Mesh m) : mesh(std::move(m)), grid(mesh, 2.0) {}
+};
+
+SupportBuilder::SupportBuilder(Mesh model) : d_(std::make_shared<const Data>(std::move(model))) {}
+
+bool SupportBuilder::build(const SupportPoint& point, const AutoSupportPreset& preset, Support& out) const {
+  return placeSupport(d_->grid, point, preset, out) != Placed::None;
 }
 
 namespace {

@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <climits>
 #include <cmath>
+#include <cstring>
 
 namespace rs {
 
@@ -50,9 +51,9 @@ std::vector<Edge> buildEdges(const std::vector<Contour>& contours, const RasterS
 // Pixel-centre sampling: a pixel is on when its centre lies inside the outline.
 void scanBinary(const std::vector<Edge>& edges, const RasterSpec& s, RowSink& sink) {
   const int W = s.width, H = s.height;
-  std::vector<int> dif(static_cast<size_t>(W) + 2, 0);
   std::vector<uint8_t> levels(static_cast<size_t>(W), 0);
   std::vector<std::pair<double, int>> xs;
+  std::vector<std::pair<int, int>> spans;
   std::vector<int> active;
   size_t next = 0;
   int y = 0, pendingEmpty = 0;
@@ -88,7 +89,9 @@ void scanBinary(const std::vector<Edge>& edges, const RasterSpec& s, RowSink& si
       xs.emplace_back(ed.x0 + (ys - ed.y0) * ed.dxdy, ed.dir);
     }
     std::sort(xs.begin(), xs.end());
-    int minx = W, maxx = -1, wind = 0;
+    // the spans come in rising order and never overlap: each is filled at once
+    spans.clear();
+    int wind = 0;
     double start = 0;
     for (const auto& cx : xs) {
       const int prev = wind;
@@ -98,25 +101,17 @@ void scanBinary(const std::vector<Edge>& edges, const RasterSpec& s, RowSink& si
       } else if (prev != 0 && wind == 0) {
         const double xa = std::max(0.0, start), xb = std::min<double>(W, cx.first);
         const int i0 = static_cast<int>(std::ceil(xa - 0.5)), i1 = static_cast<int>(std::ceil(xb - 0.5));
-        if (i1 > i0) {
-          dif[static_cast<size_t>(i0)]++;
-          dif[static_cast<size_t>(i1)]--;
-          minx = std::min(minx, i0);
-          maxx = std::max(maxx, i1 - 1);
-        }
+        if (i1 > i0) spans.emplace_back(i0, i1);
       }
     }
-    if (maxx < minx) {
+    if (spans.empty()) {
       ++pendingEmpty;
     } else {
       flushEmpty();
-      int run = 0;
-      for (int x = minx; x <= maxx; ++x) {
-        run += dif[static_cast<size_t>(x)];
-        levels[static_cast<size_t>(x)] = run > 0 ? static_cast<uint8_t>(s.maxLevel) : 0;
-      }
+      const int minx = spans.front().first, maxx = spans.back().second - 1;
+      std::memset(levels.data() + minx, 0, static_cast<size_t>(maxx - minx + 1));
+      for (const auto& [a, b] : spans) std::memset(levels.data() + a, s.maxLevel, static_cast<size_t>(b - a));
       sink.row(minx, maxx, levels.data());
-      for (int x = minx; x <= std::min(maxx + 1, W + 1); ++x) dif[static_cast<size_t>(x)] = 0;
     }
     ++y;
   }
@@ -327,6 +322,8 @@ class EncoderSink : public RowSink {
     while (x <= x1) {
       const uint8_t l = lv[x];
       int e = x + 1;
+      const uint64_t same = 0x0101010101010101ULL * l;  // eight pixels of this level at a time first
+      for (uint64_t w; e + 8 <= x1 + 1 && (std::memcpy(&w, lv + e, 8), w == same);) e += 8;
       while (e <= x1 && lv[e] == l) ++e;
       run(l, x, e);
       stats.levelSum += static_cast<uint64_t>(l) * static_cast<uint64_t>(e - x);
