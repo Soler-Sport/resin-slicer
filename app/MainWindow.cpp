@@ -2802,6 +2802,7 @@ void MainWindow::refreshStatus() {
   }
   const int m = static_cast<int>(secs / 60.0 + 0.5);
   updateLayerSlider(layers);
+  view_->setLayerHeight(p.layerHeight);
   ovResin_->setText(QString::fromStdString(state_.resin.name));
   ovLayerH_->setText(u8("%1 мм").arg(p.layerHeight, 0, 'f', 2));
   ovLayers_->setText(QString::number(layers));

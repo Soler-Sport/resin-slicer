@@ -101,6 +101,8 @@ int main(int argc, char** argv) {
   parser.addOption(checkWinOpt);
   QCommandLineOption layerOpt("layer", "Move the layer slider of the 3D view to layer <n>", "n");
   parser.addOption(layerOpt);
+  QCommandLineOption wheelOpt("wheel", "Turn the mouse wheel over the 3D view by <n> notches (positive zooms in)", "n");
+  parser.addOption(wheelOpt);
   QCommandLineOption primOpt("primitive", "Add a primitive: kind,x,y,z (kind 0 box, 1 cylinder, 2 cone, 3 pyramid, 4 sphere, 5 torus)", "spec");
   parser.addOption(primOpt);
   QCommandLineOption textOpt("text", "Add a text plate: text,size mm,thickness mm (no commas in the text)", "spec");
@@ -312,6 +314,13 @@ int main(int argc, char** argv) {
       w.waitForSupports();  // "support.auto", repair and hollowing work in the background
     }
   if (parser.isSet(saveProjectOpt) && !w.saveProjectTo(parser.value(saveProjectOpt))) return 1;
+  if (parser.isSet(wheelOpt)) {
+    Viewport* v = w.viewport();
+    const QPointF at(v->width() / 2.0, v->height() / 2.0);
+    QWheelEvent e(at, v->mapToGlobal(at), {}, {0, 120 * parser.value(wheelOpt).toInt()}, Qt::NoButton,
+                  Qt::NoModifier, Qt::NoScrollPhase, false);
+    QApplication::sendEvent(v, &e);
+  }
   if (parser.isSet(dragOpt)) {
     const QStringList c = parser.value(dragOpt).split(',');
     if (c.size() == 4 || c.size() == 5) {

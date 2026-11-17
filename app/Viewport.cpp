@@ -79,11 +79,24 @@ uniform int orthoView;
 uniform vec3 eye;
 uniform vec3 viewDir;    // towards the eye
 uniform vec3 keyDir;     // the main light: at the camera, a little to the right and up
+uniform float layerH;    // > 0: the print layers show on the walls as thin dark lines
 out vec4 frag;
+float layerLines(vec3 n) {
+  if (layerH <= 0.0 || abs(n.z) > 0.98) return 1.0;  // a flat top or bottom would turn dark as a whole
+  float t = vZ / layerH;
+  float w = fwidth(t);                                 // layers per pixel
+  float f = fract(t);
+  float d = 0.5 - abs(f - 0.5);                        // distance to the nearest layer border, in layers
+  float line = 1.0 - smoothstep(0.0, max(w, 1e-4), d);
+  float ridge = mix(0.80, 1.08, f);                    // each layer darker at its foot, lighter at its top: a stair
+  float k = mix(ridge, 0.5, line);
+  return mix(1.0, k, clamp(2.0 - 4.0 * w, 0.0, 1.0)); // fade out once the lines come closer than ~4 px
+}
 void main() {
   if (vZ > clipZ) discard;
   if (flatColor == 1) { frag = color; return; }
   vec3 n = normalize(vN);
+  float layer = layerLines(n);
   float l = abs(dot(n, normalize(lightDir)));
   vec3 c = color.rgb;
   if (overhangs == 1) {  // the limits of the Default support preset: cos 50 and cos 80 degrees from straight down
@@ -97,10 +110,10 @@ void main() {
     // matte, no highlight: fitted to the three faces of a cube in the reference (1.00, 0.92, 0.54 of the brightest)
     vec3 shade = c * (0.35 + 0.89 * max(dot(n, keyDir), 0.0));
     if (lit == 2) shade *= vec3(0.96, 0.95, 0.97);  // the reference is a little darker and cooler here
-    frag = vec4(shade, color.a);
+    frag = vec4(shade * layer, color.a);
     return;
   }
-  frag = vec4(c * (0.28 + 0.72 * l), color.a);
+  frag = vec4(c * (0.28 + 0.72 * l) * layer, color.a);
 }
 )";
 
@@ -696,6 +709,11 @@ void Viewport::setClipHeight(double zMm) {
   update();
 }
 
+void Viewport::setLayerHeight(double mm) {
+  layerH_ = static_cast<float>(mm);
+  update();
+}
+
 QVector3D Viewport::eyePos() const { return target_ + dist_ * eyeDir_; }
 
 QMatrix4x4 Viewport::viewMatrix() const {
@@ -707,11 +725,12 @@ QMatrix4x4 Viewport::viewMatrix() const {
 QMatrix4x4 Viewport::projMatrix() const {
   QMatrix4x4 p;
   const float aspect = static_cast<float>(width()) / std::max(1, height());
+  const float nearZ = std::min(10.f, dist_ * 0.2f);  // the close zoom must not cut away what is looked at
   if (ortho_) {
     const float hh = dist_ * std::tan(kFov * 0.5f * kDeg), hw = hh * aspect;
-    p.ortho(-hw, hw, -hh, hh, 10.f, 10000.f);
+    p.ortho(-hw, hw, -hh, hh, nearZ, 10000.f);
   } else {
-    p.perspective(kFov, aspect, 10.f, 10000.f);
+    p.perspective(kFov, aspect, nearZ, 10000.f);
   }
   return p;
 }
@@ -832,6 +851,7 @@ void Viewport::paintGL() {
   };
   setModel(QMatrix4x4());
   prog_.setUniformValue("clipZ", 1e9f);
+  prog_.setUniformValue("layerH", 0.f);
 
   // every plate, the current one with a bright border; the models of the others are drawn lighter and can't be
   // picked until their plate is clicked
@@ -885,6 +905,7 @@ void Viewport::paintGL() {
   const bool seeThrough = xray_;
   if (seeThrough) glDepthMask(GL_FALSE);
   prog_.setUniformValue("clipZ", clipZ_);
+  prog_.setUniformValue("layerH", layerH_);
   for (int i = 0; i < scene_->count(); ++i) {
     const ModelItem& it = scene_->at(i);
     if (!it.visible) continue;
@@ -1013,6 +1034,7 @@ void Viewport::paintGL() {
   }
   setModel(QMatrix4x4());
   prog_.setUniformValue("clipZ", 1e9f);
+  prog_.setUniformValue("layerH", 0.f);
 
   // Section: the models are open at the cut. Count, per pixel, the faces left behind the cut (back faces add,
   // front faces subtract); a non-zero count means the ray runs inside the solid, so the cut plane is painted there.
@@ -2379,7 +2401,7 @@ void Viewport::mouseReleaseEvent(QMouseEvent* e) {
 
 void Viewport::wheelEvent(QWheelEvent* e) {
   const float f = std::pow(0.9992f, static_cast<float>(e->angleDelta().y()));
-  dist_ = std::clamp(dist_ * f, 40.f, 4000.f);
+  dist_ = std::clamp(dist_ * f, 5.f, 4000.f);  // close enough to see single 0.05 mm layers
   update();
 }
 

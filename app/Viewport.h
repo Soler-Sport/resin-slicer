@@ -78,6 +78,7 @@ class Viewport : public QOpenGLWidget, protected QOpenGLFunctions {
   // Hides everything above this height (mm) so the inside of the models can be looked at layer by layer;
   // a negative value shows the models whole.
   void setClipHeight(double zMm);
+  void setLayerHeight(double mm);  // the layer lines drawn on the models
   // The camera orientation: unit vector from the point looked at towards the eye, and the screen's up direction.
   QVector3D eyeDir() const { return eyeDir_; }
   QVector3D upDir() const { return up_; }
@@ -298,6 +299,7 @@ class Viewport : public QOpenGLWidget, protected QOpenGLFunctions {
   bool moved_ = false;
   bool xray_ = false, ortho_ = false, uniformScale_ = true;
   float clipZ_ = 1e9f;
+  float layerH_ = 0.f;
 
   Tool tool_ = Tool::None;
   int hover_ = -1;
