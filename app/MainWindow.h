@@ -215,6 +215,7 @@ class MainWindow : public QMainWindow {
   bool makeSupport(int i, const rs::Vec3& point, const rs::Vec3& normal, const rs::SupportSize& size,
                    rs::SupportKind kind, rs::Support& out, bool quiet = false, int skip = -1);
   void realignPickedSupports();  // Alt+V
+  void mergePickedSupports();    // Alt+N
   void supportTick();
   void refreshSupportInfo();
 

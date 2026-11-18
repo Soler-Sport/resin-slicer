@@ -1077,6 +1077,58 @@ Support SupportBuilder::straighten(const Support& old) const {
   return s;
 }
 
+bool SupportBuilder::merge(std::vector<Support>& supports, std::string& why) const {
+  std::vector<size_t> join;
+  for (size_t k = 0; k < supports.size(); ++k)
+    if (!supports[k].brace) join.push_back(k);
+  if (join.size() < 2) {
+    why = "two or more supports are needed";
+    return false;
+  }
+  // the junction: above the middle of the ends of the tips, low enough for every slanted part to fall at 45 degrees
+  Vec3 mid;
+  for (size_t k : join) mid = mid + supports[k].tipJoin;
+  mid = mid * (1.0 / static_cast<double>(join.size()));
+  double z = 1e300, lowest = 1e300, footTop = 0, r = 0;
+  for (size_t k : join) {
+    const Support& s = supports[k];
+    z = std::min(z, s.tipJoin.z - std::hypot(s.tipJoin.x - mid.x, s.tipJoin.y - mid.y));
+    lowest = std::min(lowest, s.tipJoin.z);
+    footTop = std::max(footTop, s.size.baseH + s.size.coneH);
+    r = std::max(r, s.size.columnD / 2 + kSafeDist);
+  }
+  z = std::min(z, lowest - 0.5);  // a tip right above the middle still gets a bit of column of its own
+  if (z < footTop + 0.5) {
+    why = "the supports are too far apart or too low to meet above one foot";
+    return false;
+  }
+  const Vec3 j{mid.x, mid.y, z};
+  // the trunk and the slanted parts must stay out of the model (the trunk as wide as the thickest column)
+  for (int k = -1; k < 6; ++k) {
+    const double a = k * 60 * kDeg;
+    double hz = 0;
+    if (d_->grid.vertical(j.x + (k < 0 ? 0 : r * std::cos(a)), j.y + (k < 0 ? 0 : r * std::sin(a)), j.z, -1, hz, nullptr,
+                          d_->modelTris) &&
+        hz > 0) {
+      why = "the model is under the place where the supports would meet";
+      return false;
+    }
+  }
+  for (size_t k : join)
+    if (d_->grid.segmentHits(supports[k].tipJoin, j)) {
+      why = "a slanted part would go through the model";
+      return false;
+    }
+  for (size_t k : join) {
+    Support& s = supports[k];
+    s.knee = j;
+    s.base = {j.x, j.y, 0};
+    s.onModel = false;
+    s.footDir = {0, 0, 1};
+  }
+  return true;
+}
+
 namespace {
 
 // Distance of p from the segment a-b, seen from above.

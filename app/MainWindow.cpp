@@ -1545,12 +1545,14 @@ QAction* MainWindow::addCmd(QMenu* menu, const QString& group, const QString& id
 
 void MainWindow::buildCommands() {
   const QString gFile = u8("Файл"), gEdit = u8("Правка"), gModel = u8("Модель"), gView = u8("Вид"),
-                gQuick = u8("Быстрые действия"), gHelp = u8("Справка"), gSupport = u8("Поддержки");
+                gQuick = u8("Быстрые действия"), gHelp = u8("Справка"), gSupport = u8("Поддержки"),
+                gSettings = u8("Настройки");
   QMenu* mFile = hamburger_->addMenu(gFile);
   QMenu* mEdit = hamburger_->addMenu(gEdit);
   QMenu* mModel = hamburger_->addMenu(gModel);
   QMenu* mView = hamburger_->addMenu(gView);
   QMenu* mQuick = hamburger_->addMenu(gQuick);
+  QMenu* mSettings = hamburger_->addMenu(gSettings);
   QMenu* mHelp = hamburger_->addMenu(gHelp);
 
   auto need = [this] {
@@ -1720,8 +1722,10 @@ void MainWindow::buildCommands() {
   addCmd(mSupport, gSupport, "support.mode", u8("Режим «Поддержки»"), "", [this] { modes_->setCurrentIndex(kModeSupports); });
   addCmd(mSupport, gSupport, "support.auto", u8("Авто-поддержки для выбранных (или всех) моделей"), "",
          [this] { runAutoSupports(); });
-  addCmd(mSupport, gSupport, "support.braces", u8("Поставить распорки между поддержками"), "",
+  addCmd(mSupport, gSupport, "support.braces", u8("Поставить распорки между поддержками"), "Alt+B",
          [this] { bracesCommand(true); });
+  addCmd(mSupport, gSupport, "support.merge", u8("Объединить выбранные поддержки на одно основание"), "Alt+N",
+         [this] { mergePickedSupports(); });
   addCmd(mSupport, gSupport, "support.bracesOff", u8("Убрать распорки"), "", [this] { bracesCommand(false); });
   addCmd(mSupport, gSupport, "support.realign", u8("Поставить основания выбранных поддержек под кончики"), "Alt+V",
          [this] { realignPickedSupports(); });
@@ -1861,7 +1865,7 @@ void MainWindow::buildCommands() {
   addCmd(mView, gView, "view.fit", u8("Показать все модели"), "Ctrl+Space", [this] { view_->fitAll(); });
 
   // Help
-  addCmd(mHelp, gHelp, "help.shortcuts", u8("Горячие клавиши…"), "F1", [this] { editShortcuts(); }, false);
+  addCmd(mSettings, gSettings, "help.shortcuts", u8("Горячие клавиши…"), "F1", [this] { editShortcuts(); }, false);
   // the language takes effect on the next start (every window builds its texts once); both names stay readable
   QMenu* mLang = mHelp->addMenu(QString::fromUtf8("Язык / Language"));
   auto* langGroup = new QActionGroup(mLang);
@@ -3404,7 +3408,8 @@ QWidget* MainWindow::buildSupportPage(QWidget* header) {
                         "без выделения. Рамка по пустому месту выбирает поддержки внутри неё (Shift добавляет). "
                         "Кнопки распорок действуют только на выбранные поддержки, если они выбраны. Alt+клик ставит "
                         "поддержку на любую поверхность, Ctrl+клик по модели ставит тонкую, Ctrl+Alt+клик ставит тонкую "
-                        "и на другую поддержку. Alt+клик по двум поддержкам ставит между ними распорку."));
+                        "и на другую поддержку. Alt+клик по двум поддержкам ставит между ними распорку. Alt+B ставит распорки, "
+                        "Alt+V ставит основания выбранных ровно под кончики, Alt+N сводит выбранные на одно основание."));
   manual->setObjectName("muted");
   manual->setWordWrap(true);
   auto* sr = new QHBoxLayout;
@@ -3938,6 +3943,45 @@ void MainWindow::moveSupport(int i, int k, const QVector3D& point, const QVector
   statusBar()->showMessage(u8("Кончик перенесён, основание на месте (Alt+V — поставить основание под кончик)"), 4000);
 }
 
+// A brace has no tie to its columns, only its two ends: a brace with an end that sat on the column of a support that
+// moved (`moved`: its place in `list` and how it was) and is not on that column now would hang in the air. Such braces
+// go from `list`; how many.
+static int dropLooseBraces(std::vector<rs::Support>& list, const std::vector<std::pair<size_t, rs::Support>>& moved) {
+  auto distToSegment = [](const rs::Vec3& p, const rs::Vec3& a, const rs::Vec3& b) {
+    const rs::Vec3 ab = b - a;
+    const double l2 = rs::dot(ab, ab);
+    const double t = l2 > 0 ? std::clamp(rs::dot(p - a, ab) / l2, 0.0, 1.0) : 0.0;
+    return rs::length(p - (a + ab * t));
+  };
+  auto onColumn = [&](const rs::Vec3& p, const rs::Support& s) {
+    const double r = s.size.columnD / 2 + 0.2;
+    return distToSegment(p, s.tipJoin, s.knee) < r || distToSegment(p, s.knee, s.base) < r;
+  };
+  std::vector<char> loose(list.size(), 0);
+  for (const auto& [k, before] : moved)
+    for (size_t b = 0; b < list.size(); ++b)
+      if (list[b].brace)
+        for (const rs::Vec3& end : {list[b].tip, list[b].base})
+          if (onColumn(end, before) && !onColumn(end, list[k])) loose[b] = 1;
+  int dropped = 0;
+  for (size_t k = list.size(); k-- > 0;)
+    if (loose[k]) {
+      list.erase(list.begin() + static_cast<std::ptrdiff_t>(k));
+      ++dropped;
+    }
+  return dropped;
+}
+
+// The picked supports of each model, as places in its list: (model, places), in the order of the models.
+static std::vector<std::pair<int, std::vector<size_t>>> pickedByModel(const std::vector<std::pair<int, int>>& picked) {
+  std::vector<std::pair<int, std::vector<size_t>>> out;
+  for (const auto& [m, k] : picked) {
+    if (out.empty() || out.back().first != m) out.push_back({m, {}});
+    out.back().second.push_back(static_cast<size_t>(k));
+  }
+  return out;
+}
+
 // Alt+V: the picked supports made straight, the column straight down under the tip (on the model, if it is there).
 void MainWindow::realignPickedSupports() {
   const std::vector<std::pair<int, int>> picked = view_->selectedSupports();
@@ -3947,48 +3991,24 @@ void MainWindow::realignPickedSupports() {
   }
   int done = 0, bracesDropped = 0;
   scene_.beginBatch();  // one undo step for all of them
-  for (size_t a = 0; a < picked.size();) {
-    const int model = picked[a].first;
+  for (const auto& [model, places] : pickedByModel(picked)) {
     std::vector<rs::Support> list = scene_.supportsWorld(model);
-    size_t end = a;
     std::vector<char> moving(list.size(), 0);
-    for (; end < picked.size() && picked[end].first == model; ++end)
-      if (static_cast<size_t>(picked[end].second) < list.size()) moving[static_cast<size_t>(picked[end].second)] = 1;
-    // what a column can stand on: the model and the supports that stay (one lookup grid for all of them)
+    for (size_t k : places)
+      if (k < list.size()) moving[k] = 1;
+    // what is in the way: the model and the supports that stay (one lookup grid for all of them)
     std::vector<rs::Support> staying;
     for (size_t k = 0; k < list.size(); ++k)
       if (!moving[k]) staying.push_back(list[k]);
     const rs::SupportBuilder* target = supportTarget(model, rs::supportMesh(staying), true);
-    // a brace has no tie to its columns, only its two ends: one that sat on a column that moved hangs in the air
-    auto distToSegment = [](const rs::Vec3& p, const rs::Vec3& a, const rs::Vec3& b) {
-      const rs::Vec3 ab = b - a;
-      const double l2 = rs::dot(ab, ab);
-      const double t = l2 > 0 ? std::clamp(rs::dot(p - a, ab) / l2, 0.0, 1.0) : 0.0;
-      return rs::length(p - (a + ab * t));
-    };
-    auto onColumn = [&](const rs::Vec3& p, const rs::Support& s) {
-      const double r = s.size.columnD / 2 + 0.2;
-      return distToSegment(p, s.tipJoin, s.knee) < r || distToSegment(p, s.knee, s.base) < r;
-    };
-    std::vector<char> loose(list.size(), 0);
+    std::vector<std::pair<size_t, rs::Support>> moved;
     for (size_t k = 0; k < list.size(); ++k) {
       if (!moving[k] || list[k].brace) continue;
-      const rs::Support before = list[k];
-      list[k] = target->straighten(before);
+      moved.push_back({k, list[k]});
+      list[k] = target->straighten(list[k]);
       ++done;
-      for (size_t b = 0; b < list.size(); ++b)
-        if (list[b].brace)
-          for (const rs::Vec3& end : {list[b].tip, list[b].base})
-            if (onColumn(end, before) && !onColumn(end, list[k])) loose[b] = 1;
     }
-    int dropped = 0;
-    for (size_t k = list.size(); k-- > 0;)
-      if (loose[k]) {
-        list.erase(list.begin() + static_cast<std::ptrdiff_t>(k));
-        ++dropped;
-      }
-    bracesDropped += dropped;
-    a = end;
+    bracesDropped += dropLooseBraces(list, moved);
     scene_.setSupportList(model, list);
   }
   scene_.endBatch();
@@ -3996,6 +4016,56 @@ void MainWindow::realignPickedSupports() {
   QString msg = u8("Основания под кончиками: поддержек %1").arg(done);
   if (bracesDropped > 0) msg += u8(", убрано повисших распорок %1").arg(bracesDropped);
   statusBar()->showMessage(msg, 5000);
+}
+
+// Alt+N: the picked supports of a model joined into one: their slanted parts meet above the middle of them and one
+// trunk goes down from there to one foot.
+void MainWindow::mergePickedSupports() {
+  const std::vector<std::pair<int, int>> picked = view_->selectedSupports();
+  int merged = 0, bracesDropped = 0;
+  QString refused;
+  scene_.beginBatch();  // one undo step for all of them
+  for (const auto& [model, places] : pickedByModel(picked)) {
+    std::vector<rs::Support> list = scene_.supportsWorld(model);
+    std::vector<rs::Support> group;
+    std::vector<size_t> where;
+    for (size_t k : places)
+      if (k < list.size() && !list[k].brace) {
+        group.push_back(list[k]);
+        where.push_back(k);
+      }
+    if (group.size() < 2) continue;
+    // only the model is in the way (the supports joined are what is built)
+    std::string why;
+    if (!supportTarget(model, {}, true)->merge(group, why)) {
+      // the reasons of the core, in the words of the program
+      refused = why.find("too far") != std::string::npos ? u8("поддержки слишком далеко друг от друга или слишком низко")
+                : why.find("under the place") != std::string::npos ? u8("под местом схода модель")
+                : why.find("slanted") != std::string::npos ? u8("наклонная часть прошла бы сквозь модель")
+                                                           : QString::fromStdString(why);
+      continue;
+    }
+    std::vector<std::pair<size_t, rs::Support>> moved;
+    for (size_t g = 0; g < where.size(); ++g) {
+      moved.push_back({where[g], list[where[g]]});
+      list[where[g]] = group[g];
+    }
+    bracesDropped += dropLooseBraces(list, moved);
+    merged += static_cast<int>(group.size());
+    scene_.setSupportList(model, list);
+  }
+  scene_.endBatch();
+  if (bracesDropped > 0) view_->clearSupportSelection();  // the places in the lists moved up: the picks would be others
+  if (merged == 0) {
+    statusBar()->showMessage(refused.isEmpty() ? u8("Выберите две поддержки или больше на одной модели: Alt+N сводит их на одно основание")
+                                               : u8("Не объединено: ") + refused,
+                             6000);
+    return;
+  }
+  QString msg = u8("Объединено поддержек: %1").arg(merged);
+  if (bracesDropped > 0) msg += u8(", убрано повисших распорок %1").arg(bracesDropped);
+  if (!refused.isEmpty()) msg += u8(" · не все: ") + refused;
+  statusBar()->showMessage(msg, 6000);
 }
 
 // While a picked support is dragged: the support that would stand at the cursor, or nothing where it cannot.

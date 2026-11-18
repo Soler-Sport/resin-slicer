@@ -136,6 +136,11 @@ class SupportBuilder {
   // The support made straight: the column straight down from the end of its tip to the first surface of the model
   // below it (it then stands on the model) or to the plate. The tip stays as it is; a brace is returned as it is.
   Support straighten(const Support& old) const;
+  // Supports joined into one (two or more, braces left out): each keeps its tip, its slanted part runs from the end
+  // of its tip to one point above the middle of them (at about 45 degrees), and one trunk goes from there to one
+  // foot on the plate. False, with the reason in `why` and the supports as they were, when the trunk or a slanted
+  // part would go through the model, or the tips are too far apart or too low for it.
+  bool merge(std::vector<Support>& supports, std::string& why) const;
 
  private:
   struct Data;

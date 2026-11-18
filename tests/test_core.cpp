@@ -2382,6 +2382,39 @@ TEST(moving_the_tip_leaves_the_foot_where_it_stands_and_straighten_puts_it_under
   CHECK(moveSupportTip(s, {3, 0, 10}, {0, 0, -1}).tip.x == 0);  // a brace is not a support with a tip
 }
 
+TEST(merging_supports_joins_them_over_one_foot) {
+  auto pillar = [](double x, double z) {
+    Support s;
+    s.size = defaultSupportCatalog().sizes.front();
+    s.tip = {x, 0, z + s.size.tipLength};
+    s.tipJoin = s.knee = {x, 0, z};
+    s.base = {x, 0, 0};
+    return s;
+  };
+  Mesh far;  // a face far away: nothing in the way
+  far.v = {{100, 100, 5}, {110, 100, 5}, {100, 110, 5}};
+  far.t = {{0, 1, 2}};
+  std::vector<Support> two = {pillar(0, 10), pillar(4, 10)};
+  std::string why;
+  CHECK(SupportBuilder(far).merge(two, why));
+  for (const Support& s : two) {
+    CHECK(std::fabs(s.knee.x - 2) < 1e-9 && std::fabs(s.knee.z - 8) < 1e-9);  // they meet above the middle, at 45 degrees
+    CHECK(std::fabs(s.base.x - 2) < 1e-9 && s.base.z == 0 && !s.onModel);      // on one foot
+  }
+  CHECK(two[0].tip.x == 0 && two[1].tip.x == 4);  // the tips stay
+
+  Mesh under = far;  // a face looking up between them, below where they would meet
+  under.v.push_back({0, -5, 2});
+  under.v.push_back({5, -5, 2});
+  under.v.push_back({0, 5, 2});
+  under.t.push_back({3, 4, 5});
+  std::vector<Support> blocked = {pillar(0, 10), pillar(4, 10)};
+  CHECK(!SupportBuilder(under).merge(blocked, why) && blocked[0].knee.x == 0);  // refused, nothing changed
+
+  std::vector<Support> apart = {pillar(0, 3), pillar(40, 3)};
+  CHECK(!SupportBuilder(far).merge(apart, why) && why.find("too far") != std::string::npos);
+}
+
 TEST(nearest_surface_finds_the_face_a_support_may_touch) {
   Mesh m;  // one triangle at z = 5 whose outward side faces down
   m.v = {{0, 0, 5}, {0, 10, 5}, {10, 0, 5}};
