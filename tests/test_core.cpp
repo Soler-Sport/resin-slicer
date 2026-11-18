@@ -280,6 +280,48 @@ TEST(inflate_and_3mf) {
   CHECK(std::fabs(m.bounds().mn.x - 5.0) < 1e-9);  // build item transform applied
 }
 
+// Bambu Studio / Orca: the mesh in a part of its own, the main part pointing at it with p:path (and a scale)
+TEST(threemf_with_objects_in_their_own_parts) {
+  const std::string object =
+      "<model unit=\"millimeter\"><resources><object id=\"1\"><mesh><vertices><vertex x=\"0\" y=\"0\" z=\"0\"/>"
+      "<vertex x=\"10\" y=\"0\" z=\"0\"/><vertex x=\"0\" y=\"10\" z=\"0\"/><vertex x=\"0\" y=\"0\" z=\"10\"/></vertices>"
+      "<triangles><triangle v1=\"0\" v2=\"2\" v3=\"1\"/><triangle v1=\"0\" v2=\"1\" v3=\"3\"/>"
+      "<triangle v1=\"1\" v2=\"2\" v3=\"3\"/><triangle v1=\"0\" v2=\"3\" v3=\"2\"/></triangles></mesh></object></resources></model>";
+  const std::string main =
+      "<model unit=\"millimeter\" xmlns:p=\"http://schemas.microsoft.com/3dmanufacturing/production/2015/06\">"
+      "<resources><object id=\"2\"><components><component p:path=\"/3D/Objects/object_1.model\" objectid=\"1\" "
+      "transform=\"2 0 0 0 2 0 0 0 2 0 0 0\"/></components></object></resources>"
+      "<build><item objectid=\"2\" transform=\"1 0 0 0 1 0 0 0 1 100 0 0\"/></build></model>";
+  // stored zip, the object's part first (the main part is not the first .model in the archive)
+  const std::vector<std::pair<std::string, std::string>> parts = {{"3D/Objects/object_1.model", object}, {"3D/3dmodel.model", main}};
+  std::vector<uint8_t> z, cd;
+  auto le16 = [](std::vector<uint8_t>& b, uint32_t v) { b.push_back(v & 255); b.push_back((v >> 8) & 255); };
+  auto le32 = [&](std::vector<uint8_t>& b, uint32_t v) { le16(b, v & 0xFFFF); le16(b, v >> 16); };
+  for (const auto& [name, xml] : parts) {
+    const uint32_t at = static_cast<uint32_t>(z.size()), n = static_cast<uint32_t>(xml.size());
+    le32(z, 0x04034b50); le16(z, 20); le16(z, 0); le16(z, 0); le16(z, 0); le16(z, 0); le32(z, 0); le32(z, n); le32(z, n);
+    le16(z, static_cast<uint32_t>(name.size())); le16(z, 0);
+    z.insert(z.end(), name.begin(), name.end());
+    z.insert(z.end(), xml.begin(), xml.end());
+    le32(cd, 0x02014b50); le16(cd, 20); le16(cd, 20); le16(cd, 0); le16(cd, 0); le16(cd, 0); le16(cd, 0); le32(cd, 0);
+    le32(cd, n); le32(cd, n); le16(cd, static_cast<uint32_t>(name.size())); le16(cd, 0); le16(cd, 0); le16(cd, 0);
+    le16(cd, 0); le32(cd, 0); le32(cd, at);
+    cd.insert(cd.end(), name.begin(), name.end());
+  }
+  const uint32_t cdStart = static_cast<uint32_t>(z.size());
+  z.insert(z.end(), cd.begin(), cd.end());
+  le32(z, 0x06054b50); le16(z, 0); le16(z, 0); le16(z, 2); le16(z, 2); le32(z, static_cast<uint32_t>(cd.size()));
+  le32(z, cdStart); le16(z, 0);
+  const std::string path = tempPath("parts.3mf");
+  std::ofstream(path, std::ios::binary).write(reinterpret_cast<const char*>(z.data()), static_cast<std::streamsize>(z.size()));
+  Mesh m;
+  std::string err;
+  CHECK(loadMesh(path, m, err));
+  CHECK(m.t.size() == 4);                                                 // the object once, from its own part
+  CHECK(std::fabs(std::fabs(m.volume()) - 8 * 1000.0 / 6.0) < 1e-6);      // scaled twice by the component
+  CHECK(std::fabs(m.bounds().mn.x - 100) < 1e-9 && std::fabs(m.bounds().mx.x - 120) < 1e-9);  // placed by the item
+}
+
 // Files made to exhaust memory or time are refused quickly.
 TEST(hostile_model_files_are_refused) {
   std::string err;
@@ -2304,6 +2346,32 @@ TEST(braces_join_only_the_supports_asked_for) {
   const std::vector<Support> two = makeBraces(Mesh{}, ss, o);
   CHECK(all > two.size() && !two.empty());
   for (const Support& b : two) CHECK(b.tip.x < 4.5 && b.base.x < 4.5);
+}
+
+TEST(moving_the_tip_leaves_the_foot_where_it_stands_and_straighten_puts_it_under) {
+  Support s;  // a straight pillar from (0, 0, 10) to the plate
+  s.size = defaultSupportCatalog().sizes.front();
+  s.tip = {0, 0, 10};
+  s.tipJoin = s.knee = {0, 0, 10 - s.size.tipLength};
+  s.base = {0, 0, 0};
+  const Support m = moveSupportTip(s, {3, 0, 10}, {0, 0, -1});
+  CHECK(m.base.x == 0 && m.base.y == 0 && m.base.z == 0);         // the foot did not move
+  CHECK(m.tip.x == 3 && std::fabs(m.tipJoin.x - 3) < 1e-9);         // the tip did, straight down from the face
+  CHECK(m.knee.x == 0 && m.knee.y == 0 && m.knee.z < m.tipJoin.z);  // the column bends above the foot
+  CHECK(std::fabs((m.tipJoin.z - m.knee.z) - 3) < 1e-9);            // at 45 degrees to the tip
+
+  Mesh shelf;  // a face looking up at z = 2 under x = 3, nothing under x = 20
+  shelf.v = {{0, -5, 2}, {10, -5, 2}, {0, 5, 2}};
+  shelf.t = {{0, 1, 2}};
+  const SupportBuilder b(shelf);
+  const Support up = b.straighten(m);
+  CHECK(up.onModel && std::fabs(up.base.x - 3) < 1e-9 && std::fabs(up.base.z - 2) < 1e-9);  // on the shelf
+  CHECK(up.knee.x == up.tipJoin.x && up.knee.z == up.tipJoin.z && up.tip.x == 3);         // straight, same tip
+  const Support down = b.straighten(moveSupportTip(s, {20, 0, 10}, {0, 0, -1}));
+  CHECK(!down.onModel && std::fabs(down.base.x - 20) < 1e-9 && down.base.z == 0);         // free: on the plate
+
+  s.brace = true;
+  CHECK(moveSupportTip(s, {3, 0, 10}, {0, 0, -1}).tip.x == 0);  // a brace is not a support with a tip
 }
 
 TEST(nearest_surface_finds_the_face_a_support_may_touch) {

@@ -1,4 +1,6 @@
 #include "MainWindow.h"
+
+#include "SupportDiagram.h"
 #include "Lang.h"
 
 #include <QActionGroup>
@@ -53,6 +55,7 @@
 #include <future>
 #include <cstring>
 #include <memory>
+#include <numeric>
 #include <thread>
 
 #include "PrinterDialog.h"
@@ -162,6 +165,111 @@ QFrame* separator(bool vertical) {
 }
 
 QString u8(const char* s) { return lang::tr(s); }
+
+// Calls `f` when the mouse comes over a widget or it takes the focus (the support diagram follows the fields).
+class HoverCall : public QObject {
+ public:
+  HoverCall(QObject* parent, std::function<void()> f) : QObject(parent), f_(std::move(f)) {}
+  bool eventFilter(QObject*, QEvent* e) override {
+    if (e->type() == QEvent::Enter || e->type() == QEvent::FocusIn) f_();
+    return false;
+  }
+
+ private:
+  std::function<void()> f_;
+};
+
+// Tabs that wrap onto a second row in a narrow panel (a tab bar would scroll): `cols` per row, one checked.
+QWidget* wrappingTabs(const QStringList& titles, const QStringList& tips, int cols, QWidget* owner,
+                      const std::function<void(int)>& picked) {
+  auto* w = new QWidget;
+  auto* g = new QGridLayout(w);
+  g->setContentsMargins(0, 0, 0, 0);
+  g->setHorizontalSpacing(0);
+  g->setVerticalSpacing(2);
+  auto* group = new QButtonGroup(w);
+  // the tabs of a shorter last row share its whole width: the grid has a column for every share a row can need
+  int units = 1;
+  for (int k = 2; k <= cols; ++k) units = std::lcm(units, k);
+  for (int i = 0; i < titles.size(); ++i) {
+    auto* b = new QToolButton;
+    b->setObjectName("segtab");
+    b->setText(titles[i]);
+    if (i < tips.size() && !tips[i].isEmpty()) b->setToolTip(tips[i]);
+    b->setCheckable(true);
+    b->setChecked(i == 0);
+    b->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed);
+    group->addButton(b, i);
+    const int row = i / cols, inRow = std::min<int>(cols, static_cast<int>(titles.size()) - row * cols), span = units / inRow;
+    g->addWidget(b, row, (i % cols) * span, 1, span);
+  }
+  for (int c = 0; c < units; ++c) g->setColumnStretch(c, 1);
+  QObject::connect(group, &QButtonGroup::idClicked, owner, picked);
+  return w;
+}
+
+// The favourite entries of a list as buttons under it, and a star that adds the current one or takes it off.
+// Kept in supports/favorites/<key> (ids); at first the first three entries.
+QWidget* favoriteChips(QComboBox* combo, const QString& key, QToolButton*& star) {
+  auto* chips = new QWidget;
+  auto* g = new QGridLayout(chips);
+  g->setContentsMargins(0, 0, 0, 0);
+  g->setSpacing(3);
+  for (int c = 0; c < 3; ++c) g->setColumnStretch(c, 1);
+  star = new QToolButton;
+  star->setObjectName("star");
+  QToolButton* st = star;
+  const QString settingsKey = "supports/favorites/" + key;
+  auto ids = [combo, settingsKey] {
+    QStringList first;
+    for (int i = 0; i < std::min(3, combo->count()); ++i) first << combo->itemData(i).toString();
+    return appSettings().value(settingsKey, first).toStringList();
+  };
+  auto sync = [combo, chips, st, ids] {  // which one is chosen, and the star of the current entry
+    const QString cur = combo->currentData().toString();
+    for (QToolButton* b : chips->findChildren<QToolButton*>()) b->setChecked(b->property("id").toString() == cur);
+    const bool fav = ids().contains(cur);
+    st->setText(fav ? QString::fromUtf8("★") : QString::fromUtf8("☆"));
+    st->setToolTip(fav ? u8("Убрать из избранного") : u8("В избранное: кнопкой под списком"));
+  };
+  auto rebuild = [combo, chips, g, ids, sync] {
+    for (QToolButton* b : chips->findChildren<QToolButton*>()) {
+      b->hide();
+      b->deleteLater();  // it may be the one whose click got us here
+    }
+    int n = 0;
+    for (const QString& id : ids()) {
+      const int i = combo->findData(id);
+      if (i < 0) continue;
+      auto* b = new QToolButton;
+      b->setObjectName("chip");
+      b->setText(combo->itemText(i));
+      b->setToolTip(combo->itemText(i));
+      b->setProperty("id", id);
+      b->setCheckable(true);
+      b->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed);
+      QObject::connect(b, &QToolButton::clicked, combo, [combo, id] {
+        combo->setCurrentIndex(std::max(0, combo->findData(id)));
+      });
+      g->addWidget(b, n / 3, n % 3);
+      ++n;
+    }
+    chips->setVisible(n > 0);
+    sync();
+  };
+  QObject::connect(star, &QToolButton::clicked, combo, [combo, ids, settingsKey, rebuild] {
+    QStringList l = ids();
+    const QString cur = combo->currentData().toString();
+    if (l.contains(cur)) l.removeAll(cur);
+    else l << cur;
+    appSettings().setValue(settingsKey, l);
+    rebuild();
+  });
+  QObject::connect(combo, qOverload<int>(&QComboBox::currentIndexChanged), chips, sync);
+  QObject::connect(combo->model(), &QAbstractItemModel::dataChanged, chips, rebuild);  // a renamed entry
+  rebuild();
+  return chips;
+}
 
 // What one file brings: a model, or (a CHITUBOX project) several models with their places on the plate.
 struct Loaded {
@@ -587,7 +695,8 @@ QWidget* MainWindow::buildRepairToolbar() {
 QWidget* MainWindow::buildRightPanel() {
   auto* panel = new QWidget;
   panel->setObjectName("rightPanel");
-  panel->setFixedWidth(250);
+  constexpr int kRightPanelWidth = 320;  // the supports page with its tabs, diagram and favourites needs the room
+  panel->setFixedWidth(kRightPanelWidth);
   auto* v = new QVBoxLayout(panel);
   v->setContentsMargins(0, 0, 0, 0);
   v->setSpacing(0);
@@ -1614,6 +1723,8 @@ void MainWindow::buildCommands() {
   addCmd(mSupport, gSupport, "support.braces", u8("Поставить распорки между поддержками"), "",
          [this] { bracesCommand(true); });
   addCmd(mSupport, gSupport, "support.bracesOff", u8("Убрать распорки"), "", [this] { bracesCommand(false); });
+  addCmd(mSupport, gSupport, "support.realign", u8("Поставить основания выбранных поддержек под кончики"), "Alt+V",
+         [this] { realignPickedSupports(); });
   addCmd(mSupport, gSupport, "support.raft", u8("Сделать подложку под поддержками"), "", [this] { raftCommand(true); });
   addCmd(mSupport, gSupport, "support.raftOff", u8("Убрать подложку"), "", [this] { raftCommand(false); });
   addCmd(mSupport, gSupport, "support.clear", u8("Удалить поддержки выбранных (или всех) моделей"), "", [this] {
@@ -3196,7 +3307,11 @@ QWidget* MainWindow::buildSupportPage(QWidget* header) {
   for (const rs::AutoSupportPreset& p : supportCat_.presets)
     supPreset_->addItem(QString::fromStdString(p.name), QString::fromStdString(p.id));
   pr->addWidget(supPreset_, 1);
+  QToolButton* presetStar = nullptr;
+  QWidget* presetChips = favoriteChips(supPreset_, "preset", presetStar);
+  pr->addWidget(presetStar);
   f->addLayout(pr);
+  f->addWidget(presetChips);
 
   supIslands_ = new QCheckBox(u8("Острова"));
   supIslands_->setToolTip(u8("Участки слоя, под которыми ничего нет: они висят в воздухе"));
@@ -3214,12 +3329,10 @@ QWidget* MainWindow::buildSupportPage(QWidget* header) {
   lr->addWidget(supLift_);
   lr->addWidget(supLiftH_, 1);
   {  // the automatic supports in tabs, as Lychee has them: what is supported, and the numbers of the preset
-    auto* autoTab = new QComboBox;
-    autoTab->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
-    autoTab->setMinimumContentsLength(6);
+    QStringList autoTitles;
     auto* autoStack = new QStackedWidget;
     auto tab = [&](const char* title, const std::vector<QWidget*>& first, const std::vector<const char*>& keys) {
-      autoTab->addItem(u8(title));
+      autoTitles << u8(title);
       auto* w = new QWidget;
       auto* g = new QGridLayout(w);
       g->setContentsMargins(0, 2, 0, 0);
@@ -3260,7 +3373,7 @@ QWidget* MainWindow::buildSupportPage(QWidget* header) {
       autoStack->adjustSize();
     };
     show(0);
-    connect(autoTab, qOverload<int>(&QComboBox::currentIndexChanged), autoStack, show);
+    QWidget* autoTab = wrappingTabs(autoTitles, {}, 3, autoStack, show);
     auto* reset = new QToolButton;
     reset->setText(u8("↺"));
     reset->setToolTip(u8("Вернуть числа пресета как в каталоге"));
@@ -3277,10 +3390,8 @@ QWidget* MainWindow::buildSupportPage(QWidget* header) {
       st.remove(QString("supports/preset/%1").arg(QString::fromStdString(id)));
       supportPresetChanged();
     });
-    auto* tabRow = new QHBoxLayout;
-    tabRow->addWidget(autoTab, 1);
-    tabRow->addWidget(reset);
-    f->addLayout(tabRow);
+    pr->addWidget(reset);  // next to the preset whose numbers it brings back: the tabs get the whole width
+    f->addWidget(autoTab);
     f->addWidget(autoStack);
   }
 
@@ -3307,6 +3418,9 @@ QWidget* MainWindow::buildSupportPage(QWidget* header) {
     c->setMinimumContentsLength(6);
   }
   sr->addWidget(supSize_, 1);
+  QToolButton* sizeStar = nullptr;
+  QWidget* sizeChips = favoriteChips(supSize_, "size", sizeStar);
+  sr->addWidget(sizeStar);
   auto* sizeName = new QToolButton;
   sizeName->setText(QStringLiteral("✎"));
   sizeName->setToolTip(u8("Переименовать размер"));
@@ -3325,6 +3439,7 @@ QWidget* MainWindow::buildSupportPage(QWidget* header) {
   f->addSpacing(4);
   f->addWidget(manual);
   f->addLayout(sr);
+  f->addWidget(sizeChips);
   supMini_ = new QCheckBox(u8("Мини-поддержка"));
   supMini_->setToolTip(u8("Новые поддержки самого тонкого размера (то же, что Ctrl+Alt)"));
   f->addWidget(supMini_);
@@ -3364,14 +3479,14 @@ QWidget* MainWindow::buildSupportPage(QWidget* header) {
                                    {"Кончик", {"penetration", "contactD", "tipLength", "breakD"}},
                                    {"Колонна", {"columnD"}},
                                    {"Основание", {"baseD", "baseH", "coneH", "coneStart"}},
-                                   {"Ниж. кончик", {"baseTipContactD", "baseTipLength"}}};
-    auto* section = new QComboBox;  // the parts of the support in one line, not a block of buttons
-    section->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
-    section->setMinimumContentsLength(6);
+                                   {"Низ", {"baseTipContactD", "baseTipLength"}}};
+    // the support drawn with these numbers: what the field under the cursor changes is lit up and measured
+    auto* diagram = new SupportDiagram;
     auto* stack = new QStackedWidget;
+    QStringList titles;
     int index = 0;
     for (const Tab& tab : tabs) {
-      section->addItem(u8(tab.title));
+      titles << u8(tab.title);
       auto* pageW = new QWidget;
       auto* pg = new QGridLayout(pageW);
       pg->setContentsMargins(0, 2, 0, 0);
@@ -3394,14 +3509,25 @@ QWidget* MainWindow::buildSupportPage(QWidget* header) {
             sizePending_.push_back({k, v});
             sizeApply_->start();
           });
+          connect(b, &QDoubleSpinBox::valueChanged, diagram, [diagram, k = std::string(key)](double v) { diagram->setValue(k, v); });
+          auto* hover = new HoverCall(b, [diagram, k = std::string(key)] { diagram->setFocusKey(k); });
+          b->installEventFilter(hover);
+          lab->installEventFilter(hover);
+          if (QWidget* edit = b->findChild<QLineEdit*>()) edit->installEventFilter(hover);  // it takes the focus, not the box
         }
       pg->setRowStretch(row, 1);
       stack->addWidget(pageW);
       ++index;
     }
-    connect(section, qOverload<int>(&QComboBox::currentIndexChanged), stack, &QStackedWidget::setCurrentIndex);
-    pbl->addWidget(section);
+    auto pickPart = [stack, diagram, tabs](int i) {  // a part chosen: its first number is shown at once
+      stack->setCurrentIndex(i);
+      if (i >= 0 && i < static_cast<int>(tabs.size()) && !tabs[static_cast<size_t>(i)].keys.empty())
+        diagram->setFocusKey(tabs[static_cast<size_t>(i)].keys.front());
+    };
+    pbl->addWidget(wrappingTabs(titles, {{}, {}, {}, {}, u8("Нижний кончик: у поддержки, что стоит на модели")}, 3, stack, pickPart));
+    pbl->addWidget(diagram);
     pbl->addWidget(stack);
+    pickPart(0);
     auto* sizeReset = new QPushButton(u8("Как в каталоге"));
     sizeReset->setToolTip(u8("Вернуть размеру значения из файла каталога (выбранным поддержкам: перестроить с ними)"));
     pbl->addWidget(sizeReset);
@@ -3804,25 +3930,55 @@ void MainWindow::moveSupport(int i, int k, const QVector3D& point, const QVector
     statusBar()->showMessage(u8("Поддержку ставят на поверхность, обращённую вниз или вбок"), 4000);
     return;
   }
-  const rs::Support old = list[static_cast<size_t>(k)];
-  rs::Support s;
-  if (!makeSupport(i, {point.x(), point.y(), point.z()}, {normal.x(), normal.y(), normal.z()}, old.size, old.kind, s, false, k))
-    return;
-  list[static_cast<size_t>(k)] = s;
+  // only the tip goes: the foot stays where it stands (Alt+V puts it under the tip again, round the model)
+  list[static_cast<size_t>(k)] = rs::moveSupportTip(list[static_cast<size_t>(k)], {point.x(), point.y(), point.z()},
+                                                    {normal.x(), normal.y(), normal.z()});
   scene_.setSupportList(i, list);  // the same place in the list: the support stays picked
-  statusBar()->showMessage(u8("Поддержка перенесена"), 3000);
+  statusBar()->showMessage(u8("Кончик перенесён, основание на месте (Alt+V — поставить основание под кончик)"), 4000);
+}
+
+// Alt+V: the picked supports made straight, the column straight down under the tip (on the model, if it is there).
+void MainWindow::realignPickedSupports() {
+  const std::vector<std::pair<int, int>> picked = view_->selectedSupports();
+  if (picked.empty()) {
+    statusBar()->showMessage(u8("Выберите поддержки: Alt+V ставит их основания ровно под кончики"), 4000);
+    return;
+  }
+  int done = 0;
+  scene_.beginBatch();  // one undo step for all of them
+  for (size_t a = 0; a < picked.size();) {
+    const int model = picked[a].first;
+    std::vector<rs::Support> list = scene_.supportsWorld(model);
+    size_t end = a;
+    std::vector<char> moving(list.size(), 0);
+    for (; end < picked.size() && picked[end].first == model; ++end)
+      if (static_cast<size_t>(picked[end].second) < list.size()) moving[static_cast<size_t>(picked[end].second)] = 1;
+    // what a column can stand on: the model and the supports that stay (one lookup grid for all of them)
+    std::vector<rs::Support> staying;
+    for (size_t k = 0; k < list.size(); ++k)
+      if (!moving[k]) staying.push_back(list[k]);
+    const rs::SupportBuilder* target = supportTarget(model, rs::supportMesh(staying), true);
+    for (size_t k = 0; k < list.size(); ++k)
+      if (moving[k]) {
+        list[k] = target->straighten(list[k]);
+        ++done;
+      }
+    a = end;
+    scene_.setSupportList(model, list);
+  }
+  scene_.endBatch();
+  statusBar()->showMessage(u8("Основания под кончиками: поддержек %1").arg(done), 4000);
 }
 
 // While a picked support is dragged: the support that would stand at the cursor, or nothing where it cannot.
 void MainWindow::previewSupport(int i, int k, const QVector3D& point, const QVector3D& normal) {
   const std::vector<rs::Support> list = i >= 0 && i < scene_.count() ? scene_.supportsWorld(i) : std::vector<rs::Support>();
-  rs::Support s;
-  if (k < 0 || k >= static_cast<int>(list.size()) || normal.z() > 0.2f ||
-      !makeSupport(i, {point.x(), point.y(), point.z()}, {normal.x(), normal.y(), normal.z()},
-                   list[static_cast<size_t>(k)].size, list[static_cast<size_t>(k)].kind, s, true, k)) {
+  if (k < 0 || k >= static_cast<int>(list.size()) || normal.z() > 0.2f) {
     view_->setSupportPreview({});
     return;
   }
+  const rs::Support s = rs::moveSupportTip(list[static_cast<size_t>(k)], {point.x(), point.y(), point.z()},
+                                           {normal.x(), normal.y(), normal.z()});
   view_->setSupportPreview(rs::supportMesh({s}, rs::kSupportViewSegments));
 }
 
@@ -4075,7 +4231,17 @@ bool MainWindow::buildManualSupport(int i, const QVector3D& point, const QVector
       if (!size || z.columnD < size->columnD || (z.columnD == size->columnD && z.contactD < size->contactD)) size = &z;
   }
   if (!base || !size) return false;
-  return makeSupport(i, {point.x(), point.y(), point.z()}, {n.x(), n.y(), n.z()}, *size, rs::SupportKind::Manual, out, quiet);
+  const rs::Vec3 p{point.x(), point.y(), point.z()}, pn{n.x(), n.y(), n.z()};
+  if (makeSupport(i, p, pn, *size, rs::SupportKind::Manual, out, quiet || anySurface)) return true;
+  if (!anySurface) return false;
+  // Alt: any point takes a support. Where no column finds its way round the model, it goes straight down under
+  // the tip and stands on whatever is there (the model, another support or the plate).
+  rs::Support s;
+  s.kind = rs::SupportKind::Manual;
+  s.size = *size;
+  s.base = p;
+  out = supportTarget(i, rs::supportMesh(scene_.supportsWorld(i)), true)->straighten(rs::moveSupportTip(s, p, pn));
+  return true;
 }
 
 // The grey ghost of the support under the cursor (made at most every 40 ms: it works the support out afresh).
@@ -4777,6 +4943,9 @@ void MainWindow::closeEvent(QCloseEvent* e) {
     e->ignore();
     return;
   }
-  if (boolJob_) boolJob_->cancel = true;  // the job is waited for when the window goes, so stop it first
+  // the jobs are waited for when the window goes, so stop them first
+  if (boolJob_) boolJob_->cancel = true;
+  if (supportJob_) supportJob_->ctl.cancel = true;
+  if (meshJob_) meshJob_->ctl.cancel = true;
   QMainWindow::closeEvent(e);
 }

@@ -270,6 +270,14 @@ bool writeCtb5(const std::string& path, const CtbWriteInput& in, std::string& er
   const uint32_t resinOff = disclaimerOff + 320;
   const uint32_t tableOff = resinOff + static_cast<uint32_t>(kResinSize - 16 + stringBytes);
   const uint32_t layersOff = tableOff + 16 * LC;
+  {  // every place in the file is a 32-bit number: a larger file would point the printer at the wrong bytes
+    uint64_t end = layersOff;
+    for (const CtbLayer& L : in.layers) end += kLayerDefSize + L.rle.size();
+    if (end > UINT32_MAX) {
+      err = "the slice file would be larger than 4 GB, more than the CTB format can address";
+      return false;
+    }
+  }
 
   // Layer blocks.
   Out layers;

@@ -880,5 +880,9 @@
  "✖ %1: не нарезан": "✖ %1: not sliced",
  "✖ Быстрые действия: нет моделей, сначала откройте или добавьте модель": "✖ Quick actions: no models, open or add a model first",
  "✖ Ошибка: ": "✖ Error:",
- "✖ нет соединения с %1:%2 (%3)": "✖ no connection to %1:%2 (%3)"
+ "✖ нет соединения с %1:%2 (%3)": "✖ no connection to %1:%2 (%3)",
+ "Убрать из избранного": "Remove from favourites",
+ "В избранное: кнопкой под списком": "Add to favourites: a button under the list",
+ "Низ": "Lower tip",
+ "Нижний кончик: у поддержки, что стоит на модели": "The lower tip: of a support standing on the model"
 }

@@ -59,7 +59,6 @@ QJsonObject sizeJson(const rs::SupportSize& s) {
           {"baseTipD", s.baseTipD},
           {"baseTipLength", s.baseTipLength},
           {"breakD", s.breakD},
-          {"breakPos", s.breakPos},
           {"penetration", s.penetration}};
 }
 
@@ -79,7 +78,6 @@ rs::SupportSize sizeFrom(const QJsonObject& j) {
   s.baseTipD = num(j["baseTipD"], s.baseTipD, 0.001, 1000);
   s.baseTipLength = num(j["baseTipLength"], s.baseTipLength, 0.001, 1000);
   s.breakD = num(j["breakD"], s.breakD, 0, 100);
-  s.breakPos = num(j["breakPos"], s.breakPos, 0.01, 100);
   s.penetration = num(j["penetration"], s.penetration, 0, 10);
   return s;
 }

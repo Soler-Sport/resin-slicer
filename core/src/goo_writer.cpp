@@ -169,6 +169,14 @@ bool writeGooV51(const std::string& path, const GooWriteInput& in, std::string& 
   const uint32_t rdt = idt + 1 + 8 * LC * P;
   const uint32_t defsStart = rdt + 1 + 4 + 8;
   const uint32_t imagesStart = defsStart + static_cast<uint32_t>(kLayerDefSize) * LC;
+  // every place in the file is a 32-bit number: a larger file would point the printer at the wrong bytes
+  uint64_t imagesEnd = imagesStart;
+  for (const GooLayer& l : in.layers)
+    for (const auto& part : l.parts) imagesEnd += part.size();
+  if (imagesEnd + kResinDefSize > UINT32_MAX) {
+    err = "the slice file would be larger than 4 GB, more than the GOO format can address";
+    return false;
+  }
 
   HashedFile out;
   if (!out.open(path)) {

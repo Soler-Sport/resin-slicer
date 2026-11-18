@@ -58,7 +58,6 @@ void readSize(const Json& j, SupportSize& s) {
   s.coneH = j.num("coneH", s.coneH);
   s.coneStart = j.num("coneStart", s.coneStart);
   s.breakD = j.num("breakD", s.breakD);
-  s.breakPos = j.num("breakPos", s.breakPos);
   s.penetration = j.num("penetration", s.penetration);
 }
 
@@ -917,6 +916,17 @@ namespace {
 
 enum class Placed { None, Pillar, Tilted, OnModel };
 
+// The tip leaves the surface along its normal, turned down to at most kMaxTipAngle from the vertical.
+Vec3 tipDirection(const Vec3& n) {
+  Vec3 d = normalized(n);
+  if (std::acos(std::clamp(-d.z, -1.0, 1.0)) > kMaxTipAngle * kDeg) {
+    Vec3 hor{d.x, d.y, 0};
+    hor = length(hor) > 1e-9 ? normalized(hor) : Vec3{1, 0, 0};
+    d = hor * std::sin(kMaxTipAngle * kDeg) + Vec3{0, 0, -1} * std::cos(kMaxTipAngle * kDeg);
+  }
+  return d;
+}
+
 // Pass 1: a straight pillar; pass 2: a tilted column (at least 60 degrees with the floor) to a point from where the
 // floor is free; pass 3: standing on the model below.
 Placed placeSupport(const TriGrid& grid, const SupportPoint& pt, const AutoSupportPreset& preset, Support& s) {
@@ -946,13 +956,7 @@ Placed placeSupport(const TriGrid& grid, const SupportPoint& pt, const AutoSuppo
   s.size = pt.size;
   s.tip = pt.p;
   s.onModel = false;
-  // the tip leaves the surface along its normal, turned down to at most 60 degrees from the vertical
-  Vec3 d = normalized(pt.n);
-  if (std::acos(std::clamp(-d.z, -1.0, 1.0)) > kMaxTipAngle * kDeg) {
-    Vec3 hor{d.x, d.y, 0};
-    hor = length(hor) > 1e-9 ? normalized(hor) : Vec3{1, 0, 0};
-    d = hor * std::sin(kMaxTipAngle * kDeg) + Vec3{0, 0, -1} * std::cos(kMaxTipAngle * kDeg);
-  }
+  const Vec3 d = tipDirection(pt.n);
   s.tipJoin = pt.p + d * pt.size.tipLength;
   const double floorZ = pt.size.baseH + 0.3;
   if (s.tipJoin.z < floorZ)  // too close to the plate for a whole tip: a short straight one
@@ -1029,8 +1033,20 @@ std::vector<Support> buildSupports(const Mesh& model, const std::vector<SupportP
 }
 
 bool buildSupport(const Mesh& model, const SupportPoint& point, const AutoSupportPreset& preset, Support& out) {
-  const TriGrid grid(model, 2.0);
-  return placeSupport(grid, point, preset, out) != Placed::None;
+  return SupportBuilder(model).build(point, preset, out);
+}
+
+Support moveSupportTip(const Support& old, const Vec3& point, const Vec3& normal) {
+  if (old.brace) return old;
+  Support s = old;
+  s.tip = point;
+  s.tipJoin = point + tipDirection(normal) * s.size.tipLength;
+  // the knee straight above the foot: the slanted part rises at 45 degrees to the tip, never into the foot itself
+  const double run = std::hypot(s.tipJoin.x - s.base.x, s.tipJoin.y - s.base.y);
+  const double footTop = s.base.z + (s.onModel ? s.size.baseTipLength : s.size.baseH + s.size.coneH);
+  const double hi = std::max(footTop, s.tipJoin.z);
+  s.knee = {s.base.x, s.base.y, std::clamp(s.tipJoin.z - run, footTop, hi)};
+  return s;
 }
 
 struct SupportBuilder::Data {
@@ -1043,6 +1059,17 @@ SupportBuilder::SupportBuilder(Mesh model) : d_(std::make_shared<const Data>(std
 
 bool SupportBuilder::build(const SupportPoint& point, const AutoSupportPreset& preset, Support& out) const {
   return placeSupport(d_->grid, point, preset, out) != Placed::None;
+}
+
+Support SupportBuilder::straighten(const Support& old) const {
+  if (old.brace) return old;
+  Support s = old;
+  s.knee = s.tipJoin;
+  double hz = 0;
+  s.onModel = d_->grid.vertical(s.tipJoin.x, s.tipJoin.y, s.tipJoin.z, -1, hz) && hz > 0;
+  s.base = {s.tipJoin.x, s.tipJoin.y, s.onModel ? hz : 0.0};
+  s.footDir = {0, 0, 1};
+  return s;
 }
 
 namespace {

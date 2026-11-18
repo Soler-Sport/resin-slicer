@@ -214,6 +214,7 @@ class MainWindow : public QMainWindow {
   // automatic supports; false (with a message) when none fits.
   bool makeSupport(int i, const rs::Vec3& point, const rs::Vec3& normal, const rs::SupportSize& size,
                    rs::SupportKind kind, rs::Support& out, bool quiet = false, int skip = -1);
+  void realignPickedSupports();  // Alt+V
   void supportTick();
   void refreshSupportInfo();
 

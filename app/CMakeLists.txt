@@ -14,6 +14,7 @@ qt_add_executable(resin_slicer WIN32
   MainWindow.cpp
   ShortcutsDialog.cpp
   ViewCube.cpp
+  SupportDiagram.cpp
   QuickActions.cpp
   El3d5Client.cpp
   SendDialog.cpp

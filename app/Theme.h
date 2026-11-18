@@ -41,6 +41,14 @@ QToolButton#tbBtn { background: transparent; border: 0; border-radius: 4px; padd
 QToolButton#tbBtn:hover { background: #2a2a2a; }
 QToolButton#tbBtn:disabled { color: #5d6168; }
 QToolButton#tbBtn::menu-indicator { image: none; }
+QToolButton#segtab { background: transparent; border: 0; border-bottom: 2px solid #2a2a2a; border-radius: 0; padding: 4px 1px; color: #8a8f98; font-size: 11px; }
+QToolButton#segtab:hover { color: #d0d3d8; }
+QToolButton#segtab:checked { color: #f3f5f8; border-bottom: 2px solid #1a8cff; }
+QToolButton#chip { background: #262626; border: 1px solid #383838; border-radius: 10px; padding: 3px 4px; color: #b4b8be; }
+QToolButton#chip:hover { border-color: #4a4a4a; color: #ffffff; }
+QToolButton#chip:checked { background: #1d2a38; border-color: #1a8cff; color: #ffffff; }
+QToolButton#star { background: transparent; border: 0; padding: 2px 4px; color: #e8b84a; font-size: 15px; }
+QToolButton#star:hover { color: #ffd36b; }
 QToolButton#iconBtn { background: transparent; border: 0; border-radius: 4px; padding: 3px; }
 QToolButton#iconBtn:hover { background: #2c2c2c; }
 QToolButton#iconBtn:checked { background: #1a8cff; }

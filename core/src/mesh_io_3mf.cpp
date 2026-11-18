@@ -137,11 +137,15 @@ struct Xf {
   }
 };
 
+// An object is named by its model part and its id: in a 3MF of the production extension (Bambu Studio, Orca) the
+// meshes sit in parts of their own (3D/Objects/*.model) and the main part points at them with p:path.
+using ObjKey = std::pair<std::string, int>;
+
 struct Obj {
   std::vector<Vec3> verts;
   std::vector<std::array<uint32_t, 3>> tris;
   struct Comp {
-    int id;
+    ObjKey key;
     Xf xf;
   };
   std::vector<Comp> comps;
@@ -149,27 +153,81 @@ struct Obj {
 
 // Triangles an object brings with its components (as far as `emit` goes), counted without building them: objects
 // that use each other many times over could otherwise ask for billions of triangles from a few kilobytes.
-double triangleCount(const std::map<int, Obj>& objs, int id, int depth, std::map<std::pair<int, int>, double>& memo) {
-  auto it = objs.find(id);
+double triangleCount(const std::map<ObjKey, Obj>& objs, const ObjKey& key, int depth, std::map<std::pair<ObjKey, int>, double>& memo) {
+  auto it = objs.find(key);
   if (it == objs.end() || depth > 8) return 0;
-  const auto key = std::make_pair(id, depth);
-  if (const auto m = memo.find(key); m != memo.end()) return m->second;
+  const auto mk = std::make_pair(key, depth);
+  if (const auto m = memo.find(mk); m != memo.end()) return m->second;
   double n = static_cast<double>(it->second.tris.size());
-  for (const auto& c : it->second.comps) n += triangleCount(objs, c.id, depth + 1, memo);
-  memo[key] = n;
+  for (const auto& c : it->second.comps) n += triangleCount(objs, c.key, depth + 1, memo);
+  memo[mk] = n;
   return n;
 }
 constexpr double kMaxTriangles = 50e6;
 
-void emit(const std::map<int, Obj>& objs, int id, const Xf& xf, std::vector<Vec3>& soup, int depth) {
-  auto it = objs.find(id);
+void emit(const std::map<ObjKey, Obj>& objs, const ObjKey& key, const Xf& xf, std::vector<Vec3>& soup, int depth) {
+  auto it = objs.find(key);
   if (it == objs.end() || depth > 8) return;
   const Obj& o = it->second;
   for (const auto& t : o.tris) {
     if (t[0] >= o.verts.size() || t[1] >= o.verts.size() || t[2] >= o.verts.size()) continue;
     for (int k = 0; k < 3; ++k) soup.push_back(xf.apply(o.verts[t[k]]));
   }
-  for (const auto& c : o.comps) emit(objs, c.id, c.xf.then(xf), soup, depth + 1);
+  for (const auto& c : o.comps) emit(objs, c.key, c.xf.then(xf), soup, depth + 1);
+}
+
+// The objects of one model part (named "/<entry>"), and its build items.
+void parseModel(const std::string& xml, const std::string& part, std::map<ObjKey, Obj>& objs,
+                std::vector<std::pair<ObjKey, Xf>>& items) {
+  double unit = 1.0;
+  int cur = -1;
+  bool inBuild = false;
+  Tag t;
+  size_t pos = 0;
+  // a reference to an object: in this part, or in the one its path names
+  auto ref = [&](Tag& tag) {
+    std::string path = part;
+    for (const auto& [k, v] : tag.attr)
+      if (k == "path" || (k.size() > 5 && k.compare(k.size() - 5, 5, ":path") == 0)) path = v.empty() || v[0] == '/' ? v : "/" + v;
+    return ObjKey{path, std::atoi(tag.attr["objectid"].c_str())};
+  };
+  auto transform = [&](Tag& tag) {
+    Xf x;
+    if (tag.attr.count("transform")) x = Xf::parse(tag.attr["transform"]);
+    x.m[9] *= unit; x.m[10] *= unit; x.m[11] *= unit;
+    return x;
+  };
+  while (nextTag(xml, pos, t)) {
+    if (t.closing) {
+      if (t.name == "object") cur = -1;
+      if (t.name == "build") inBuild = false;
+      continue;
+    }
+    if (t.name == "model") {
+      std::string u = t.attr.count("unit") ? t.attr["unit"] : "millimeter";
+      if (u == "micron") unit = 0.001;
+      else if (u == "centimeter") unit = 10;
+      else if (u == "meter") unit = 1000;
+      else if (u == "inch") unit = 25.4;
+      else if (u == "foot") unit = 304.8;
+    } else if (t.name == "object") {
+      cur = std::atoi(t.attr["id"].c_str());
+      objs[{part, cur}];
+    } else if (t.name == "vertex" && cur >= 0) {
+      objs[{part, cur}].verts.push_back({std::atof(t.attr["x"].c_str()) * unit, std::atof(t.attr["y"].c_str()) * unit,
+                                         std::atof(t.attr["z"].c_str()) * unit});
+    } else if (t.name == "triangle" && cur >= 0) {
+      objs[{part, cur}].tris.push_back({static_cast<uint32_t>(std::atoi(t.attr["v1"].c_str())),
+                                        static_cast<uint32_t>(std::atoi(t.attr["v2"].c_str())),
+                                        static_cast<uint32_t>(std::atoi(t.attr["v3"].c_str()))});
+    } else if (t.name == "component" && cur >= 0) {
+      objs[{part, cur}].comps.push_back({ref(t), transform(t)});
+    } else if (t.name == "build") {
+      inBuild = true;
+    } else if (t.name == "item" && inBuild) {
+      items.push_back({ref(t), transform(t)});
+    }
+  }
 }
 
 }  // namespace
@@ -186,68 +244,26 @@ bool load3MF(const std::string& path, Mesh& out, std::string& err) {
     err = "not a valid 3MF (zip) archive";
     return false;
   }
-  std::string xml;
+  std::map<ObjKey, Obj> objs;
+  std::vector<std::pair<ObjKey, Xf>> items;  // the build: of the main part, the one that has one
+  bool any = false;
   for (const ZipEntry& e : entries) {
-    if (e.name.size() > 6 && e.name.compare(e.name.size() - 6, 6, ".model") == 0) {
-      if (!extract(d, e, xml)) {
-        err = "cannot decompress " + e.name;
-        return false;
-      }
-      break;
+    if (e.name.size() <= 6 || e.name.compare(e.name.size() - 6, 6, ".model") != 0) continue;
+    std::string xml;
+    if (!extract(d, e, xml)) {
+      err = "cannot decompress " + e.name;
+      return false;
     }
+    any = true;
+    parseModel(xml, "/" + e.name, objs, items);
   }
-  if (xml.empty()) {
+  if (!any) {
     err = "3MF contains no model part";
     return false;
   }
 
-  double unit = 1.0;
-  std::map<int, Obj> objs;
-  std::vector<std::pair<int, Xf>> items;
-  int cur = -1;
-  bool inBuild = false;
-  Tag t;
-  size_t pos = 0;
-  while (nextTag(xml, pos, t)) {
-    if (t.closing) {
-      if (t.name == "object") cur = -1;
-      if (t.name == "build") inBuild = false;
-      continue;
-    }
-    if (t.name == "model") {
-      std::string u = t.attr.count("unit") ? t.attr["unit"] : "millimeter";
-      if (u == "micron") unit = 0.001;
-      else if (u == "centimeter") unit = 10;
-      else if (u == "meter") unit = 1000;
-      else if (u == "inch") unit = 25.4;
-      else if (u == "foot") unit = 304.8;
-    } else if (t.name == "object") {
-      cur = std::atoi(t.attr["id"].c_str());
-      objs[cur];
-    } else if (t.name == "vertex" && cur >= 0) {
-      objs[cur].verts.push_back({std::atof(t.attr["x"].c_str()) * unit, std::atof(t.attr["y"].c_str()) * unit,
-                                 std::atof(t.attr["z"].c_str()) * unit});
-    } else if (t.name == "triangle" && cur >= 0) {
-      objs[cur].tris.push_back({static_cast<uint32_t>(std::atoi(t.attr["v1"].c_str())),
-                                static_cast<uint32_t>(std::atoi(t.attr["v2"].c_str())),
-                                static_cast<uint32_t>(std::atoi(t.attr["v3"].c_str()))});
-    } else if (t.name == "component" && cur >= 0) {
-      Xf x;
-      if (t.attr.count("transform")) x = Xf::parse(t.attr["transform"]);
-      x.m[9] *= unit; x.m[10] *= unit; x.m[11] *= unit;
-      objs[cur].comps.push_back({std::atoi(t.attr["objectid"].c_str()), x});
-    } else if (t.name == "build") {
-      inBuild = true;
-    } else if (t.name == "item" && inBuild) {
-      Xf x;
-      if (t.attr.count("transform")) x = Xf::parse(t.attr["transform"]);
-      x.m[9] *= unit; x.m[10] *= unit; x.m[11] *= unit;
-      items.push_back({std::atoi(t.attr["objectid"].c_str()), x});
-    }
-  }
-
   double total = 0;
-  std::map<std::pair<int, int>, double> memo;
+  std::map<std::pair<ObjKey, int>, double> memo;
   if (items.empty()) {
     for (const auto& kv : objs) total += triangleCount(objs, kv.first, 0, memo);
   } else {

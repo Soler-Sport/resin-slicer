@@ -26,7 +26,6 @@ struct SupportSize {
   double coneH = 1.5;       // height of the cone between the base disc and the column
   double coneStart = 0.3;   // its lower radius, as a share of baseD
   double breakD = 0.6;      // the break point: a ball on the tip this wide (0 or not wider than the contact: none)
-  double breakPos = 0.4;    // the centre of the ball this far from the contact along the tip
   double penetration = 0.05;  // how far the tips go into the model, mm (so that the contact fuses with it)
   double baseTipContactD = 0.3, baseTipD = 1.1, baseTipLength = 2;  // the lower tip of a support standing on the model
 };
@@ -121,11 +120,19 @@ std::vector<Support> buildSupports(const Mesh& model, const std::vector<SupportP
 // One support from one point (a support added by hand), by the same three passes; false when none fits.
 bool buildSupport(const Mesh& model, const SupportPoint& point, const AutoSupportPreset& preset, Support& out);
 
+// The support with its tip moved to `point` (surface normal `normal`) and its foot left where it stands: the column
+// bends at a knee above the foot. Nothing is checked against the model (buildSupport does that). A brace is
+// returned as it is.
+Support moveSupportTip(const Support& old, const Vec3& point, const Vec3& normal);
+
 // buildSupport again and again on the same mesh (the ghost under the cursor): the lookup grid is built once.
 class SupportBuilder {
  public:
   explicit SupportBuilder(Mesh model);
   bool build(const SupportPoint& point, const AutoSupportPreset& preset, Support& out) const;
+  // The support made straight: the column straight down from the end of its tip to the first surface below it
+  // (it then stands on the model) or to the plate. The tip stays as it is; a brace is returned as it is.
+  Support straighten(const Support& old) const;
 
  private:
   struct Data;

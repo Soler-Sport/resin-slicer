@@ -983,10 +983,14 @@ void Viewport::paintGL() {
       QVector4D sc = it.selected ? QVector4D(0.36f, 0.62f, 0.86f, 1.f) : QVector4D(0.42f, 0.46f, 0.48f, 1.f);
       if (xray_) sc.setW(0.35f);
       setModel(supportMatrix(it));
+      prog_.setUniformValue("layerH", 0.f);  // the layers are what the model is about, not the supports
       drawSolid(*sup, sc, false);
+      prog_.setUniformValue("layerH", layerH_);
     }
   }
   if (seeThrough) glDepthMask(GL_TRUE);
+  // past the models: the supports drawn over them (picked, under the cursor, the ghost) have no layers either
+  prog_.setUniformValue("layerH", 0.f);
 
   // What lies on the plate is green (pulled towards the eye so it wins over the model face under it).
   glEnable(GL_POLYGON_OFFSET_FILL);
@@ -1790,7 +1794,7 @@ bool Viewport::gizmoAnchor(QVector3D& a) const {
 
 // The gizmo keeps a constant size on screen, whatever the zoom or the size of the model.
 float Viewport::gizmoLen(const QVector3D& anchor) const {
-  constexpr float kGizmoPixels = 64.f;
+  constexpr float kGizmoPixels = 110.f;  // big enough to grab and to see on a picked (blue) model
   const float d = ortho_ ? dist_ : (eyePos() - anchor).length();
   const float worldPerPixel = 2.f * d * std::tan(kFov * 0.5f * kDeg) / static_cast<float>(std::max(1, height()));
   return std::max(0.5f, kGizmoPixels * worldPerPixel);
@@ -1819,7 +1823,7 @@ int Viewport::hitTest(const QPoint& p) const {
     }
   };
   if (tool == Tool::Move) {
-    for (int i = 0; i < 3; ++i) consider(i, segDist(m, a2, project(vp, A + axisVec(i) * L)), 9.0);
+    for (int i = 0; i < 3; ++i) consider(i, segDist(m, a2, project(vp, A + axisVec(i) * L)), 12.0);
     if (bestH < 0)
       for (int h : kPlaneHandles) {
         int a, b;
@@ -1872,8 +1876,8 @@ void Viewport::buildGizmo(std::vector<Part>& parts) const {
       Part pt;
       pt.color = axisColor(i, hot(i));
       const V3 e = axisVec(i);
-      addTube(pt.v, A, A + e * (0.82f * L), L * (hot(i) ? 0.016f : 0.008f), 6);
-      addCone(pt.v, A + e * (0.8f * L), A + e * L, L * (hot(i) ? 0.06f : 0.045f), 12);
+      addTube(pt.v, A, A + e * (0.82f * L), L * (hot(i) ? 0.024f : 0.016f), 10);
+      addCone(pt.v, A + e * (0.78f * L), A + e * L, L * (hot(i) ? 0.085f : 0.07f), 16);
       parts.push_back(std::move(pt));
     }
     for (int h : kPlaneHandles) {
@@ -1881,14 +1885,14 @@ void Viewport::buildGizmo(std::vector<Part>& parts) const {
       planeAxes(h, a, b);
       Part c;
       c.color = hot(h) ? QVector4D(1.f, 0.9f, 0.4f, 1.f) : QVector4D(0.92f, 0.94f, 0.97f, 1.f);
-      addCube(c.v, A + (axisVec(a) + axisVec(b)) * (0.32f * L), L * (hot(h) ? 0.055f : 0.045f));
+      addCube(c.v, A + (axisVec(a) + axisVec(b)) * (0.32f * L), L * (hot(h) ? 0.07f : 0.055f));
       parts.push_back(std::move(c));
     }
   } else if (tool == Tool::Rotate) {
     for (int i = 0; i < 3; ++i) {
       Part pt;
       pt.color = axisColor(i, hot(i));
-      addRing(pt.v, A, axisVec(i), 0.9f * L, L * (hot(i) ? 0.014f : 0.007f));
+      addRing(pt.v, A, axisVec(i), 0.9f * L, L * (hot(i) ? 0.022f : 0.014f));
       parts.push_back(std::move(pt));
     }
   } else if (tool == Tool::Scale) {
@@ -1896,13 +1900,13 @@ void Viewport::buildGizmo(std::vector<Part>& parts) const {
       Part pt;
       pt.color = axisColor(i, hot(i));
       const V3 e = axisVec(i);
-      addTube(pt.v, A, A + e * (0.9f * L), L * (hot(i) ? 0.016f : 0.008f), 6);
-      addCube(pt.v, A + e * (0.9f * L), L * (hot(i) ? 0.055f : 0.045f));
+      addTube(pt.v, A, A + e * (0.9f * L), L * (hot(i) ? 0.024f : 0.016f), 10);
+      addCube(pt.v, A + e * (0.9f * L), L * (hot(i) ? 0.07f : 0.055f));
       parts.push_back(std::move(pt));
     }
     Part c;
     c.color = hot(4) ? QVector4D(1.f, 1.f, 1.f, 1.f) : QVector4D(0.85f, 0.88f, 0.92f, 1.f);
-    addCube(c.v, A, L * 0.06f);
+    addCube(c.v, A, L * 0.075f);
     parts.push_back(std::move(c));
   }
 }
@@ -1912,10 +1916,17 @@ void Viewport::drawGizmo() {
   buildGizmo(parts);
   if (parts.empty()) return;
   glDisable(GL_DEPTH_TEST);
+  // A dark rim first under every part (the part pushed out along its normals), so the handles stand out on any
+  // model, the blue of a picked one too; then the parts themselves over the rims.
+  V3 A;
+  const float rim = (gizmoAnchor(A) ? gizmoLen(A) : 1.f) * 0.02f;
   for (const Part& p : parts) {
-    const Gpu g = upload(p.v);
-    draw(g, GL_TRIANGLES, p.color, true);
+    std::vector<float> out = p.v;
+    for (size_t k = 0; k + 5 < out.size(); k += 6)
+      for (int c = 0; c < 3; ++c) out[k + c] += out[k + 3 + c] * rim;
+    draw(upload(out), GL_TRIANGLES, QVector4D(0.04f, 0.05f, 0.06f, 0.85f * p.color.w()), true);
   }
+  for (const Part& p : parts) draw(upload(p.v), GL_TRIANGLES, p.color, true);
   glEnable(GL_DEPTH_TEST);
 }
 
