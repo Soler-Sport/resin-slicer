@@ -96,8 +96,12 @@ class Viewport : public QOpenGLWidget, protected QOpenGLFunctions {
   // Support editing: a click on model `index` at `point` (world) whose surface faces `normal`.
   // thin: with Ctrl, the thinnest support; anySurface: with Alt, on any surface, another support included.
   void supportAddRequested(int index, const QVector3D& point, const QVector3D& normal, bool thin, bool anySurface);
+  // Alt+click on the plate (or, `onSupport`, on a support): the foot of the support just put goes there
+  void supportFootRequested(const QVector3D& at, bool onSupport);
+  void supportFootGhostRequested(const QVector3D& at, bool onSupport);  // Alt over the plate or a support
   void supportRemoveRequested(int index, int support);
-  void supportBraceRequested(int index, int support);  // Alt+click on a support: two of them get a brace
+  // Alt+click on a support (at `at` on it): two of them get a brace, or the support just put stands on it
+  void supportBraceRequested(int index, int support, const QVector3D& at);
   // A picked support dragged so that its tip lands at `point` (world) on its model, whose surface faces `normal`.
   void supportMoveRequested(int index, int support, const QVector3D& point, const QVector3D& normal);
   // A picked support is being dragged and the cursor is over its model: where its tip would land now.

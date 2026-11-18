@@ -3654,6 +3654,8 @@ QWidget* MainWindow::buildSupportPage(QWidget* header) {
   connect(&scene_, &Scene::changed, this, &MainWindow::refreshSupportInfo);
   connect(&scene_, &Scene::selectionChanged, this, &MainWindow::refreshSupportInfo);
   connect(view_, &Viewport::supportAddRequested, this, &MainWindow::addManualSupport);
+  connect(view_, &Viewport::supportFootRequested, this, &MainWindow::placeFoot);
+  connect(view_, &Viewport::supportFootGhostRequested, this, &MainWindow::footGhost);
   connect(view_, &Viewport::supportBraceRequested, this, &MainWindow::braceBetween);
   connect(view_, &Viewport::supportGhostRequested, this, &MainWindow::ghostSupport);
   connect(view_, &Viewport::supportMoveRequested, this, &MainWindow::moveSupport);
@@ -3982,6 +3984,47 @@ static std::vector<std::pair<int, std::vector<size_t>>> pickedByModel(const std:
   return out;
 }
 
+// Alt+click on the plate right after an Alt+click on the model: the support that click put stands there. Its tip
+// stays; the column rises from the new foot and turns to the tip at a knee above it.
+// The support of the pending Alt click with its foot at `at` (on the plate, or on another support).
+bool MainWindow::footed(const QVector3D& at, bool onSupport, rs::Support& before, rs::Support& out) {
+  if (rowModel_ < 0 || rowModel_ >= scene_.count()) return false;
+  const std::vector<rs::Support> list = scene_.supportsWorld(rowModel_);
+  if (rowSupport_ < 0 || rowSupport_ >= static_cast<int>(list.size()) || list[static_cast<size_t>(rowSupport_)].brace) return false;
+  before = out = list[static_cast<size_t>(rowSupport_)];
+  out.base = {at.x(), at.y(), onSupport ? at.z() : 0.0};
+  out.onModel = onSupport;  // on a support it stands with a lower tip, as on the model
+  out.footDir = {0, 0, 1};
+  out = rs::moveSupportTip(out, out.tip, tipNormal(out));  // the tip as it was, the knee over the new foot
+  return true;
+}
+
+void MainWindow::footGhost(const QVector3D& at, bool onSupport) {
+  rs::Support before, s;
+  if (!footed(at, onSupport, before, s)) {
+    view_->setSupportPreview({});
+    return;
+  }
+  view_->setSupportPreview(rs::supportMesh({s}, rs::kSupportViewSegments), true);
+}
+
+void MainWindow::placeFoot(const QVector3D& at, bool onSupport) {
+  rs::Support before, s;
+  if (!footed(at, onSupport, before, s)) {
+    rowModel_ = -1;
+    statusBar()->showMessage(u8("Alt+клик по модели ставит поддержку, следующий Alt+клик по столу ставит туда её основание"), 5000);
+    return;
+  }
+  std::vector<rs::Support> list = scene_.supportsWorld(rowModel_);
+  list[static_cast<size_t>(rowSupport_)] = s;
+  view_->setSupportPreview({});
+  const int dropped = dropLooseBraces(list, {{static_cast<size_t>(rowSupport_), before}});
+  scene_.setSupportList(rowModel_, list);
+  if (dropped > 0) view_->clearSupportSelection();
+  rowModel_ = -1;  // the pair of clicks is used up
+  statusBar()->showMessage(u8("Основание поставлено"), 3000);
+}
+
 // Alt+V: the picked supports made straight, the column straight down under the tip (on the model, if it is there).
 void MainWindow::realignPickedSupports() {
   const std::vector<std::pair<int, int>> picked = view_->selectedSupports();
@@ -4187,8 +4230,11 @@ void MainWindow::bracesCommand(bool on) {
 }
 
 // Alt+click on a support, then on another of the same model: a brace between the two, whatever stands around.
-void MainWindow::braceBetween(int m, int k) {
-  rowModel_ = -1;
+void MainWindow::braceBetween(int m, int k, const QVector3D& at) {
+  if (rowModel_ >= 0) {  // right after an Alt+click on the model: that support stands on this one
+    placeFoot(at, true);
+    return;
+  }
   if (braceFrom_.first != m || braceFrom_.second == k) {
     braceFrom_ = {m, k};
     statusBar()->showMessage(u8("Alt: кликните вторую поддержку, и между ними встанет распорка"), 5000);
@@ -4381,7 +4427,8 @@ void MainWindow::addManualSupport(int i, const QVector3D& point, const QVector3D
     }
     rowModel_ = i;
     rowFrom_ = point;
-    statusBar()->showMessage(u8("Alt: кликните вторую точку, и между ними встанет ряд поддержек"), 5000);
+    rowSupport_ = static_cast<int>(scene_.supportsWorld(i).size()) - 1;
+    statusBar()->showMessage(u8("Alt: второй клик по модели ставит ряд поддержек, клик по столу ставит туда основание этой поддержки"), 6000);
     return;
   }
   rowModel_ = -1;

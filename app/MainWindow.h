@@ -208,7 +208,7 @@ class MainWindow : public QMainWindow {
   void resizePickedSupports();
   void deletePickedSupports();
   void bracesCommand(bool on);  // braces between the columns of the supports (or none)
-  void braceBetween(int m, int k);
+  void braceBetween(int m, int k, const QVector3D& at);
   void raftCommand(bool on);    // a raft under the supports (or none)
   // A support from `point` / `normal` on model i (world), of the given size and kind, by the three passes of the
   // automatic supports; false (with a message) when none fits.
@@ -288,6 +288,10 @@ class MainWindow : public QMainWindow {
   QDoubleSpinBox* supRowStep_ = nullptr;  // distance between the supports of an Alt row
   int rowModel_ = -1;  // the first click of an Alt row: its model and point (-1: none)
   QVector3D rowFrom_;
+  int rowSupport_ = -1;  // the support that click put (its place in the model's list): an Alt+click on the plate sets its foot
+  void placeFoot(const QVector3D& at, bool onSupport);
+  void footGhost(const QVector3D& at, bool onSupport);
+  bool footed(const QVector3D& at, bool onSupport, rs::Support& before, rs::Support& out);
   QPushButton* supRun_ = nullptr;
   QGroupBox* supParams_ = nullptr;
   std::vector<std::pair<std::string, QDoubleSpinBox*>> sizeBoxes_;  // catalog key -> its field

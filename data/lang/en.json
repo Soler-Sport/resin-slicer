@@ -898,5 +898,8 @@
  "Не объединено: ": "Not joined: ",
  "Объединено поддержек: %1": "Supports joined: %1",
  " · не все: ": " · not all: ",
- "Настройки": "Settings"
+ "Настройки": "Settings",
+ "Alt: второй клик по модели ставит ряд поддержек, клик по столу ставит туда основание этой поддержки": "Alt: a second click on the model puts a row of supports, a click on the plate puts the foot of this support there",
+ "Alt+клик по модели ставит поддержку, следующий Alt+клик по столу ставит туда её основание": "Alt+click on the model puts a support, the next Alt+click on the plate puts its foot there",
+ "Основание поставлено": "Foot placed"
 }

@@ -2205,7 +2205,9 @@ void Viewport::mousePressEvent(QMouseEvent* e) {
       return;
     }
     if (alt && !ctrl && !(e->modifiers() & Qt::ShiftModifier) && !supAdvanced_ && pickSupport(e->pos(), m, k)) {
-      emit supportBraceRequested(m, k);  // Alt on two supports: a brace between them (Ctrl+Alt still stands one on it)
+      QVector3D at;
+      pickHit(e->pos(), &at, nullptr, nullptr, true);
+      emit supportBraceRequested(m, k, at);  // Alt on two supports: a brace between them (Ctrl+Alt still stands one on it)
       return;
     }
     QVector3D hit, n;
@@ -2215,6 +2217,12 @@ void Viewport::mousePressEvent(QMouseEvent* e) {
       ghostModel_ = -1;
       setSupportPreview({});
       if (!supAdvanced_) emit supportAddRequested(i, hit, n, ctrl, alt);  // advanced editing adds none
+      return;
+    }
+    const Ray r = rayAt(e->pos());
+    V3 floor;
+    if (alt && !supAdvanced_ && planeHit(r.origin, r.dir, V3(0, 0, 0), V3(0, 0, 1), floor)) {
+      emit supportFootRequested(floor, false);  // after an Alt+click on the model: where that support stands
       return;
     }
     clearSupportSelection();
@@ -2436,7 +2444,23 @@ void Viewport::mouseMoveEvent(QMouseEvent* e) {
       const bool gAlt = e->modifiers() & Qt::AltModifier, gCtrl = e->modifiers() & Qt::ControlModifier;
       int gm = -1, gk = -1;
       QVector3D gh, gn;
-      const bool onSupport = !gAlt && pickSupport(e->pos(), gm, gk);
+      // Alt over a support or the plate: where the foot of the support just put would go (the window shows it,
+      // if there is such a support)
+      bool foot = false;
+      if (gAlt && !gCtrl) {
+        const Ray r = rayAt(e->pos());
+        V3 floor;
+        if (pickSupport(e->pos(), gm, gk) && pickHit(e->pos(), &gh, nullptr, nullptr, true) >= 0) {
+          foot = true;
+          emit supportFootGhostRequested(gh, true);
+        } else if (pickHit(e->pos(), nullptr, nullptr, nullptr, true) < 0 &&
+                   planeHit(r.origin, r.dir, V3(0, 0, 0), V3(0, 0, 1), floor)) {
+          foot = true;
+          emit supportFootGhostRequested(floor, false);
+        }
+        if (foot) ghostModel_ = -1;  // back over the model, its ghost comes again
+      }
+      const bool onSupport = foot || (!gAlt && pickSupport(e->pos(), gm, gk));
       const int gi = onSupport ? -1 : pickHit(e->pos(), &gh, &gn, nullptr, gAlt);
       if (gi >= 0) {
         if (gi != ghostModel_ || (gh - ghostHit_).length() > 0.4f) {
@@ -2444,7 +2468,7 @@ void Viewport::mouseMoveEvent(QMouseEvent* e) {
           ghostHit_ = gh;
           emit supportGhostRequested(gi, gh, gn, gCtrl, gAlt);
         }
-      } else if (ghostModel_ >= 0) {
+      } else if (ghostModel_ >= 0 && !foot) {
         ghostModel_ = -1;
         setSupportPreview({});
       }
