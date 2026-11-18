@@ -2,6 +2,7 @@
 #include "Lang.h"
 
 #include <QFile>
+#include <QSaveFile>
 #include <QFileDialog>
 #include <QHBoxLayout>
 #include <QHeaderView>
@@ -117,8 +118,8 @@ void ShortcutsDialog::exportJson() {
   QJsonObject root;
   root["version"] = 1;
   root["shortcuts"] = map;
-  QFile f(path);
-  if (!f.open(QIODevice::WriteOnly) || f.write(QJsonDocument(root).toJson()) < 0)
+  QSaveFile f(path);  // the old file stays until the new one is whole
+  if (!f.open(QIODevice::WriteOnly) || f.write(QJsonDocument(root).toJson()) < 0 || !f.commit())
     QMessageBox::warning(this, windowTitle(), lang::tr("Не удалось записать файл: %1").arg(path));
 }
 

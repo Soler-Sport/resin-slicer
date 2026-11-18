@@ -270,54 +270,21 @@ bool writeCtb5(const std::string& path, const CtbWriteInput& in, std::string& er
   const uint32_t resinOff = disclaimerOff + 320;
   const uint32_t tableOff = resinOff + static_cast<uint32_t>(kResinSize - 16 + stringBytes);
   const uint32_t layersOff = tableOff + 16 * LC;
-  {  // every place in the file is a 32-bit number: a larger file would point the printer at the wrong bytes
-    uint64_t end = layersOff;
-    for (const CtbLayer& L : in.layers) end += kLayerDefSize + L.rle.size();
-    if (end > UINT32_MAX) {
-      err = "the slice file would be larger than 4 GB, more than the CTB format can address";
-      return false;
-    }
-  }
-
-  // Layer blocks.
-  Out layers;
-  std::vector<uint32_t> defOffsets;
+  // Where each layer block goes (its fields, its encrypted data, then its area and a zero word): worked out first,
+  // so that the blocks can be written one by one later instead of all of them held in memory once more.
+  std::vector<uint32_t> defOffsets(LC);
   uint32_t maxData = 0;
+  uint64_t end = layersOff;
   for (uint32_t i = 0; i < LC; ++i) {
-    const CtbLayer& L = in.layers[i];
-    std::vector<uint8_t> enc = L.rle;
-    ctbCrypt(key, i, enc.data(), enc.size());
-    const uint32_t defOff = layersOff + static_cast<uint32_t>(layers.b.size());
-    defOffsets.push_back(defOff);
-    maxData = std::max<uint32_t>(maxData, static_cast<uint32_t>(enc.size()));
-    const LayerParams& lp = L.params;
-    layers.put<uint32_t>(static_cast<uint32_t>(kLayerDefSize));
-    layers.put<float>(static_cast<float>(L.z));
-    layers.put<float>(static_cast<float>(lp.exposure));
-    layers.put<float>(static_cast<float>(lp.lightOff));
-    layers.put<uint32_t>(defOff + static_cast<uint32_t>(kLayerDefSize));
-    layers.put<uint32_t>(0);
-    layers.put<uint32_t>(static_cast<uint32_t>(enc.size()));
-    layers.put<uint32_t>(0);
-    layers.put<uint32_t>(0);
-    layers.put<uint32_t>(0);
-    layers.put<float>(static_cast<float>(lp.liftHeight));
-    layers.put<float>(static_cast<float>(lp.liftSpeed));
-    layers.put<float>(static_cast<float>(lp.liftHeight2));
-    layers.put<float>(static_cast<float>(lp.liftSpeed2));
-    layers.put<float>(static_cast<float>(lp.retractSpeed));
-    layers.put<float>(static_cast<float>(lp.retractHeight2));
-    layers.put<float>(static_cast<float>(lp.retractSpeed2));
-    layers.put<float>(static_cast<float>(lp.waitAfterLift));
-    layers.put<float>(0.f);
-    layers.put<float>(static_cast<float>(cc.restAfterRetract));
-    layers.put<float>(static_cast<float>(lp.pwm));
-    layers.put<uint32_t>(0);
-    layers.raw(enc.data(), enc.size());
-    layers.put<float>(L.areaMm2);
-    layers.put<uint32_t>(0);
+    defOffsets[i] = static_cast<uint32_t>(std::min<uint64_t>(end, UINT32_MAX));
+    maxData = std::max<uint32_t>(maxData, static_cast<uint32_t>(in.layers[i].rle.size()));
+    end += kLayerDefSize + in.layers[i].rle.size() + 8;
   }
-  const uint32_t sigOff = layersOff + static_cast<uint32_t>(layers.b.size());
+  if (end + 32 + 4 > UINT32_MAX) {  // every place in the file is a 32-bit number: the printer would read wrong bytes
+    err = "the slice file would be larger than 4 GB, more than the CTB format can address";
+    return false;
+  }
+  const uint32_t sigOff = static_cast<uint32_t>(end);
 
   const LayerParams bottom = layerParams(pp, 0);
   CtbSettings s;
@@ -435,22 +402,63 @@ bool writeCtb5(const std::string& path, const CtbWriteInput& in, std::string& er
     f.put<uint32_t>(static_cast<uint32_t>(kLayerDefSize));
     f.put<uint32_t>(0);
   }
-  f.raw(layers.b.data(), layers.b.size());
-
-  // Signature: AES-CBC of SHA-256 over the 8-byte checksum value (zero in this format revision).
-  const uint8_t zero8[8] = {};
-  const auto digest = sha256(zero8, 8);
-  uint8_t sig[32];
-  aesCbcEncrypt(kKey, kIv, digest.data(), 32, sig);
-  f.raw(sig, 32);
-  f.put<uint32_t>(crc32(f.b.data(), f.b.size()));
 
   std::ofstream out(rs::fsPath(path), std::ios::binary | std::ios::trunc);
   if (!out) {
     err = "cannot create file: " + path;
     return false;
   }
-  out.write(reinterpret_cast<const char*>(f.b.data()), static_cast<std::streamsize>(f.b.size()));
+  // the file ends with the CRC-32 of everything before it: counted on as each piece goes out
+  uint32_t crc = 0;
+  auto write = [&](const std::vector<uint8_t>& b) {
+    out.write(reinterpret_cast<const char*>(b.data()), static_cast<std::streamsize>(b.size()));
+    crc = crc32(b.data(), b.size(), crc);
+  };
+  write(f.b);
+  Out block;
+  for (uint32_t i = 0; i < LC && out; ++i) {
+    const CtbLayer& L = in.layers[i];
+    const LayerParams& lp = L.params;
+    std::vector<uint8_t> enc = L.rle;
+    ctbCrypt(key, i, enc.data(), enc.size());
+    block.b.clear();
+    block.put<uint32_t>(static_cast<uint32_t>(kLayerDefSize));
+    block.put<float>(static_cast<float>(L.z));
+    block.put<float>(static_cast<float>(lp.exposure));
+    block.put<float>(static_cast<float>(lp.lightOff));
+    block.put<uint32_t>(defOffsets[i] + static_cast<uint32_t>(kLayerDefSize));
+    block.put<uint32_t>(0);
+    block.put<uint32_t>(static_cast<uint32_t>(enc.size()));
+    block.put<uint32_t>(0);
+    block.put<uint32_t>(0);
+    block.put<uint32_t>(0);
+    block.put<float>(static_cast<float>(lp.liftHeight));
+    block.put<float>(static_cast<float>(lp.liftSpeed));
+    block.put<float>(static_cast<float>(lp.liftHeight2));
+    block.put<float>(static_cast<float>(lp.liftSpeed2));
+    block.put<float>(static_cast<float>(lp.retractSpeed));
+    block.put<float>(static_cast<float>(lp.retractHeight2));
+    block.put<float>(static_cast<float>(lp.retractSpeed2));
+    block.put<float>(static_cast<float>(lp.waitAfterLift));
+    block.put<float>(0.f);
+    block.put<float>(static_cast<float>(cc.restAfterRetract));
+    block.put<float>(static_cast<float>(lp.pwm));
+    block.put<uint32_t>(0);
+    block.raw(enc.data(), enc.size());
+    block.put<float>(L.areaMm2);
+    block.put<uint32_t>(0);
+    write(block.b);
+  }
+
+  // Signature: AES-CBC of SHA-256 over the 8-byte checksum value (zero in this format revision).
+  const uint8_t zero8[8] = {};
+  const auto digest = sha256(zero8, 8);
+  std::vector<uint8_t> sig(32);
+  aesCbcEncrypt(kKey, kIv, digest.data(), 32, sig.data());
+  write(sig);
+  Out tail;
+  tail.put<uint32_t>(crc);
+  write(tail.b);
   if (!out) {
     err = "write failed: " + path;
     return false;

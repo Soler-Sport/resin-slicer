@@ -177,11 +177,13 @@ class TriGrid {
 
   const Vec3& normal(int tri) const { return normal_[static_cast<size_t>(tri)]; }
 
-  // The nearest surface crossed by the vertical line through (x, y) below z (dir -1) or above it (dir +1).
-  bool vertical(double x, double y, double z, int dir, double& hitZ, int* tri = nullptr) const {
+  // The nearest surface crossed by the vertical line through (x, y) below z (dir -1) or above it (dir +1), among
+  // the first `limit` triangles (the model, when the supports were appended after it).
+  bool vertical(double x, double y, double z, int dir, double& hitZ, int* tri = nullptr, size_t limit = SIZE_MAX) const {
     if (x < box_.mn.x || x > box_.mx.x || y < box_.mn.y || y > box_.mx.y) return false;
     bool found = false;
     for (uint32_t i : cellAt(cx(x), cy(y))) {
+      if (i >= limit) continue;
       const Tri& t = m_.t[i];
       const Vec3 &a = m_.v[t.a], &b = m_.v[t.b], &c = m_.v[t.c];
       const double d = (b.x - a.x) * (c.y - a.y) - (c.x - a.x) * (b.y - a.y);
@@ -1051,11 +1053,13 @@ Support moveSupportTip(const Support& old, const Vec3& point, const Vec3& normal
 
 struct SupportBuilder::Data {
   Mesh mesh;
+  size_t modelTris;
   TriGrid grid;  // over `mesh` above: built after it, and it keeps a reference to it
-  explicit Data(Mesh m) : mesh(std::move(m)), grid(mesh, 2.0) {}
+  Data(Mesh m, size_t model) : mesh(std::move(m)), modelTris(std::min(model, mesh.t.size())), grid(mesh, 2.0) {}
 };
 
-SupportBuilder::SupportBuilder(Mesh model) : d_(std::make_shared<const Data>(std::move(model))) {}
+SupportBuilder::SupportBuilder(Mesh model, size_t modelTriangles)
+    : d_(std::make_shared<const Data>(std::move(model), modelTriangles)) {}
 
 bool SupportBuilder::build(const SupportPoint& point, const AutoSupportPreset& preset, Support& out) const {
   return placeSupport(d_->grid, point, preset, out) != Placed::None;
@@ -1066,7 +1070,8 @@ Support SupportBuilder::straighten(const Support& old) const {
   Support s = old;
   s.knee = s.tipJoin;
   double hz = 0;
-  s.onModel = d_->grid.vertical(s.tipJoin.x, s.tipJoin.y, s.tipJoin.z, -1, hz) && hz > 0;
+  // only the model itself carries a column: the feet of the supports around are not something to stand on
+  s.onModel = d_->grid.vertical(s.tipJoin.x, s.tipJoin.y, s.tipJoin.z, -1, hz, nullptr, d_->modelTris) && hz > 0;
   s.base = {s.tipJoin.x, s.tipJoin.y, s.onModel ? hz : 0.0};
   s.footDir = {0, 0, 1};
   return s;

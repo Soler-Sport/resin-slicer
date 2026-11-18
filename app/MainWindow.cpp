@@ -3900,8 +3900,9 @@ const rs::SupportBuilder* MainWindow::supportTarget(int i, rs::Mesh others, bool
     // the model placed as Scene::recompute places it (the same numbers as its `world`), with the other supports
     auto make = [base = it.base, pl = it.pl, extra = others] {
       rs::Mesh m = base->placed(pl);
+      const size_t modelTris = m.t.size();
       m.append(extra);
-      return std::make_shared<const rs::SupportBuilder>(std::move(m));
+      return std::make_shared<const rs::SupportBuilder>(std::move(m), modelTris);
     };
     supTarget_ = {i, it.base, it.pl, std::move(others), std::async(std::launch::async, std::move(make)).share()};
   }
@@ -3944,7 +3945,7 @@ void MainWindow::realignPickedSupports() {
     statusBar()->showMessage(u8("Выберите поддержки: Alt+V ставит их основания ровно под кончики"), 4000);
     return;
   }
-  int done = 0;
+  int done = 0, bracesDropped = 0;
   scene_.beginBatch();  // one undo step for all of them
   for (size_t a = 0; a < picked.size();) {
     const int model = picked[a].first;
@@ -3958,16 +3959,43 @@ void MainWindow::realignPickedSupports() {
     for (size_t k = 0; k < list.size(); ++k)
       if (!moving[k]) staying.push_back(list[k]);
     const rs::SupportBuilder* target = supportTarget(model, rs::supportMesh(staying), true);
-    for (size_t k = 0; k < list.size(); ++k)
-      if (moving[k]) {
-        list[k] = target->straighten(list[k]);
-        ++done;
+    // a brace has no tie to its columns, only its two ends: one that sat on a column that moved hangs in the air
+    auto distToSegment = [](const rs::Vec3& p, const rs::Vec3& a, const rs::Vec3& b) {
+      const rs::Vec3 ab = b - a;
+      const double l2 = rs::dot(ab, ab);
+      const double t = l2 > 0 ? std::clamp(rs::dot(p - a, ab) / l2, 0.0, 1.0) : 0.0;
+      return rs::length(p - (a + ab * t));
+    };
+    auto onColumn = [&](const rs::Vec3& p, const rs::Support& s) {
+      const double r = s.size.columnD / 2 + 0.2;
+      return distToSegment(p, s.tipJoin, s.knee) < r || distToSegment(p, s.knee, s.base) < r;
+    };
+    std::vector<char> loose(list.size(), 0);
+    for (size_t k = 0; k < list.size(); ++k) {
+      if (!moving[k] || list[k].brace) continue;
+      const rs::Support before = list[k];
+      list[k] = target->straighten(before);
+      ++done;
+      for (size_t b = 0; b < list.size(); ++b)
+        if (list[b].brace)
+          for (const rs::Vec3& end : {list[b].tip, list[b].base})
+            if (onColumn(end, before) && !onColumn(end, list[k])) loose[b] = 1;
+    }
+    int dropped = 0;
+    for (size_t k = list.size(); k-- > 0;)
+      if (loose[k]) {
+        list.erase(list.begin() + static_cast<std::ptrdiff_t>(k));
+        ++dropped;
       }
+    bracesDropped += dropped;
     a = end;
     scene_.setSupportList(model, list);
   }
   scene_.endBatch();
-  statusBar()->showMessage(u8("Основания под кончиками: поддержек %1").arg(done), 4000);
+  if (bracesDropped > 0) view_->clearSupportSelection();  // the places in the lists moved up: the picks would be others
+  QString msg = u8("Основания под кончиками: поддержек %1").arg(done);
+  if (bracesDropped > 0) msg += u8(", убрано повисших распорок %1").arg(bracesDropped);
+  statusBar()->showMessage(msg, 5000);
 }
 
 // While a picked support is dragged: the support that would stand at the cursor, or nothing where it cannot.

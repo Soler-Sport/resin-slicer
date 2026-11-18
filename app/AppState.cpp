@@ -6,6 +6,7 @@
 #include <QDirIterator>
 #include <QDir>
 #include <QFile>
+#include <QSaveFile>
 #include <QFileInfo>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -58,11 +59,23 @@ QJsonObject readObject(const QString& path, QString* err = nullptr) {
   return doc.object();
 }
 
+// Written to a temporary file that replaces the old one only when it is whole: a crash or a full disk in the
+// middle leaves the old file as it was.
 bool writeObject(const QString& path, const QJsonObject& o) {
   QDir().mkpath(QFileInfo(path).absolutePath());
-  QFile f(path);
-  if (!f.open(QIODevice::WriteOnly | QIODevice::Truncate)) return false;
-  return f.write(QJsonDocument(o).toJson()) >= 0;
+  QSaveFile f(path);
+  if (!f.open(QIODevice::WriteOnly)) return false;
+  return f.write(QJsonDocument(o).toJson()) >= 0 && f.commit();
+}
+
+// The file a change is written into: false when it is there but cannot be read, so that the change is not
+// written over it (that would keep the change and lose everything else the file held).
+bool readForUpdate(const QString& path, QJsonObject& root) {
+  QString err;
+  root = readObject(path, &err);
+  if (err.isEmpty()) return true;
+  qWarning("%s: not changed, it cannot be read (%s)", qPrintable(path), qPrintable(err));
+  return false;
 }
 
 QJsonArray pair(double a, double b) { return QJsonArray{a, b}; }
@@ -175,7 +188,8 @@ QJsonObject entryToJson(const rs::CatalogEntry& e) {
 
 // Inserts or replaces a printer in the user's printers.json.
 void writeUserPrinter(const rs::CatalogEntry& e) {
-  QJsonObject root = readObject(printersPath());
+  QJsonObject root;
+  if (!readForUpdate(printersPath(), root)) return;
   QJsonArray arr = root.value("printers").toArray();
   const QString id = QString::fromStdString(e.printer.id);
   bool replaced = false;
@@ -196,7 +210,8 @@ void repairSavedFlips(const rs::Catalog& shipped) {
   QSettings s = makeSettings();
   if (s.value("printers/flipsRepaired").toBool()) return;
   s.setValue("printers/flipsRepaired", true);
-  QJsonObject root = readObject(printersPath());
+  QJsonObject root;
+  if (!readForUpdate(printersPath(), root)) return;
   QJsonArray arr = root.value("printers").toArray();
   bool changed = false;
   for (int i = 0; i < arr.size(); ++i) {
@@ -224,7 +239,8 @@ void repairSavedFlipAxis(const rs::Catalog& shipped) {
   QSettings s = makeSettings();
   if (s.value("printers/flipAxisRepaired").toBool()) return;
   s.setValue("printers/flipAxisRepaired", true);
-  QJsonObject root = readObject(printersPath());
+  QJsonObject root;
+  if (!readForUpdate(printersPath(), root)) return;
   QJsonArray arr = root.value("printers").toArray();
   bool changed = false;
   for (int i = 0; i < arr.size(); ++i) {
@@ -253,7 +269,8 @@ bool sameType(const std::string& a, const std::string& b) {
 }
 
 void eraseUserPrinter(const std::string& id) {
-  QJsonObject root = readObject(printersPath());
+  QJsonObject root;
+  if (!readForUpdate(printersPath(), root)) return;
   QJsonArray kept;
   for (const QJsonValue& v : root.value("printers").toArray())
     if (v.toObject().value("id").toString() != QString::fromStdString(id)) kept.append(v);
@@ -334,7 +351,8 @@ bool AppState::isBuiltIn(const std::string& id) const { return shipped.find(id) 
 
 void AppState::saveProfiles() const {
   if (profiles.empty()) return;
-  QJsonObject root = readObject(profilesPath());
+  QJsonObject root;
+  if (!readForUpdate(profilesPath(), root)) return;
   QJsonObject all = root.value("printers").toObject();
   QJsonArray items;
   for (const NamedProfile& p : profiles) items.append(profileToJson(p));
@@ -525,11 +543,13 @@ bool AppState::removePrinter(const std::string& id) {
   if (isCustomPrinter(id)) {
     catalog.remove(id);
     eraseUserPrinter(id);
-    QJsonObject root = readObject(profilesPath());
-    QJsonObject all = root.value("printers").toObject();
-    all.remove(q);
-    root["printers"] = all;
-    writeObject(profilesPath(), root);
+    QJsonObject root;
+    if (readForUpdate(profilesPath(), root)) {
+      QJsonObject all = root.value("printers").toObject();
+      all.remove(q);
+      root["printers"] = all;
+      writeObject(profilesPath(), root);
+    }
   }
   return true;
 }

@@ -3,6 +3,7 @@
 
 #include <QDir>
 #include <QFile>
+#include <QSaveFile>
 #include <QFileDialog>
 #include <QFileInfo>
 #include <QGroupBox>
@@ -175,8 +176,8 @@ bool QuickSettings::save(QString* err) const {
   QJsonArray arr;
   for (const QuickProfile& p : profiles) arr.append(toJson(p));
   QJsonObject root{{"version", 2}, {"current", current}, {"profiles", arr}};
-  QFile f(filePath());
-  if (!f.open(QIODevice::WriteOnly | QIODevice::Truncate) || f.write(QJsonDocument(root).toJson()) < 0) {
+  QSaveFile f(filePath());  // the old file stays until the new one is whole
+  if (!f.open(QIODevice::WriteOnly) || f.write(QJsonDocument(root).toJson()) < 0 || !f.commit()) {
     if (err) *err = lang::tr("Не удалось записать %1").arg(f.fileName());
     return false;
   }

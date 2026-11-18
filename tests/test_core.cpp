@@ -2370,6 +2370,14 @@ TEST(moving_the_tip_leaves_the_foot_where_it_stands_and_straighten_puts_it_under
   const Support down = b.straighten(moveSupportTip(s, {20, 0, 10}, {0, 0, -1}));
   CHECK(!down.onModel && std::fabs(down.base.x - 20) < 1e-9 && down.base.z == 0);         // free: on the plate
 
+  Mesh withFoot = shelf;  // the foot of another support at x = 20, appended after the model
+  withFoot.v.push_back({15, -5, 0.5});
+  withFoot.v.push_back({25, -5, 0.5});
+  withFoot.v.push_back({15, 5, 0.5});
+  withFoot.t.push_back({3, 4, 5});
+  const Support past = SupportBuilder(withFoot, shelf.t.size()).straighten(moveSupportTip(s, {20, 0, 10}, {0, 0, -1}));
+  CHECK(!past.onModel && past.base.z == 0);  // not on the other support's foot: through to the plate
+
   s.brace = true;
   CHECK(moveSupportTip(s, {3, 0, 10}, {0, 0, -1}).tip.x == 0);  // a brace is not a support with a tip
 }

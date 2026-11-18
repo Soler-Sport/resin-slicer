@@ -5,6 +5,7 @@
 
 #include <array>
 #include <atomic>
+#include <cstdint>
 #include <functional>
 #include <memory>
 #include <string>
@@ -128,10 +129,12 @@ Support moveSupportTip(const Support& old, const Vec3& point, const Vec3& normal
 // buildSupport again and again on the same mesh (the ghost under the cursor): the lookup grid is built once.
 class SupportBuilder {
  public:
-  explicit SupportBuilder(Mesh model);
+  // `modelTriangles`: how many of the first triangles are the model (the supports appended after them are in the
+  // way of a new column, but straighten stands only on the model).
+  explicit SupportBuilder(Mesh model, size_t modelTriangles = SIZE_MAX);
   bool build(const SupportPoint& point, const AutoSupportPreset& preset, Support& out) const;
-  // The support made straight: the column straight down from the end of its tip to the first surface below it
-  // (it then stands on the model) or to the plate. The tip stays as it is; a brace is returned as it is.
+  // The support made straight: the column straight down from the end of its tip to the first surface of the model
+  // below it (it then stands on the model) or to the plate. The tip stays as it is; a brace is returned as it is.
   Support straighten(const Support& old) const;
 
  private:

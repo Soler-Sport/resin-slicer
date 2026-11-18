@@ -884,5 +884,10 @@
  "Убрать из избранного": "Remove from favourites",
  "В избранное: кнопкой под списком": "Add to favourites: a button under the list",
  "Низ": "Lower tip",
- "Нижний кончик: у поддержки, что стоит на модели": "The lower tip: of a support standing on the model"
+ "Нижний кончик: у поддержки, что стоит на модели": "The lower tip: of a support standing on the model",
+ ", убрано повисших распорок %1": ", braces left hanging removed: %1",
+ "Основания под кончиками: поддержек %1": "Feet under the tips: supports %1",
+ "Выберите поддержки: Alt+V ставит их основания ровно под кончики": "Pick supports: Alt+V puts their feet straight under the tips",
+ "Поставить основания выбранных поддержек под кончики": "Put the feet of the picked supports under their tips",
+ "Кончик перенесён, основание на месте (Alt+V — поставить основание под кончик)": "Tip moved, the foot stays (Alt+V puts the foot under the tip)"
 }
