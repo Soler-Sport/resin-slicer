@@ -33,6 +33,9 @@ struct SupportSet {
   double raftThickness = 1, raftMargin = 3;
   int raftShape = 0;  // rs::RaftShape
   std::vector<rs::Vec2> footprint;
+  // The set as it was before the model went up or down: each new height is counted from it, so that going back gives
+  // it back. Null after any other change.
+  std::shared_ptr<const SupportSet> unlifted;
   // The same supports rounder, for the screen (what is sliced and exported stays the low-poly `mesh`). Built when
   // first asked for and again when `mesh` has been replaced: copies of a set may carry a stale one.
   std::shared_ptr<rs::Mesh> viewMesh() const;
@@ -158,10 +161,8 @@ class Scene : public QObject {
   int clearSupports(const std::vector<int>& rows);
   // Where the supports of model i are now: their mesh shifted by this (zero when there are none).
   static rs::Vec3 supportShift(const ModelItem& m);
-  // Supports placed by hand, in world coordinates of now (one undo step each). removeSupport takes the index in
-  // the model's support list.
+  // Supports placed by hand, in world coordinates of now (one undo step each).
   void addSupport(int i, const rs::Support& s);
-  void removeSupport(int i, int k);
   rs::Mesh supportWorld(int i) const;
   // The supports of model i in world coordinates of now, and their replacement by another list (one undo step;
   // an empty list removes them). Used to move, resize and delete supports picked by hand.

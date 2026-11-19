@@ -166,6 +166,7 @@ class MainWindow : public QMainWindow {
   void addPrinterToList();
   void editShortcuts();
   void showAbout();
+  void sendFeedback();
   void refreshTooltips();
   void updatePrepareActions();
   void printerChanged();
@@ -208,7 +209,7 @@ class MainWindow : public QMainWindow {
   void resizePickedSupports();
   void deletePickedSupports();
   void bracesCommand(bool on);  // braces between the columns of the supports (or none)
-  void braceBetween(int m, int k, const QVector3D& at);
+  void altOnSupport(int m, int k, const QVector3D& at, const QVector3D& normal);
   void raftCommand(bool on);    // a raft under the supports (or none)
   // A support from `point` / `normal` on model i (world), of the given size and kind, by the three passes of the
   // automatic supports; false (with a message) when none fits.
@@ -288,17 +289,25 @@ class MainWindow : public QMainWindow {
   QDoubleSpinBox* supRowStep_ = nullptr;  // distance between the supports of an Alt row
   int rowModel_ = -1;  // the first click of an Alt row: its model and point (-1: none)
   QVector3D rowFrom_;
-  int rowSupport_ = -1;  // the support that click put (its place in the model's list): an Alt+click on the plate sets its foot
+  // The support of the first Alt click, not put yet: the second click says where it goes (row, foot, joined)
+  rs::Support rowPending_[2];  // the support waiting for its second click: [1] the thin one (Ctrl)
+  bool rowThin_ = false;
+  bool rowOnSupport_ = false;  // that first click was on a support
   void placeFoot(const QVector3D& at, bool onSupport);
   void footGhost(const QVector3D& at, bool onSupport);
-  bool footed(const QVector3D& at, bool onSupport, rs::Support& before, rs::Support& out);
+  void endRow();
+  void moveSupportBase(int i, int k, const QVector3D& from, const QVector3D& at, bool onSupport, bool commit);
+  bool columnAxis(const rs::Vec3& p, double slack, std::pair<int, int> skip, double fillet, rs::Vec3& at,
+                  rs::Vec3* dir) const;
+  void cancelRow();
+  bool footed(const QVector3D& at, bool onSupport, rs::Support& out) const;
   QPushButton* supRun_ = nullptr;
   QGroupBox* supParams_ = nullptr;
   std::vector<std::pair<std::string, QDoubleSpinBox*>> sizeBoxes_;  // catalog key -> its field
   std::vector<std::pair<std::string, QDoubleSpinBox*>> presetBoxes_;  // the same for the numbers of the preset
-  std::pair<int, int> braceFrom_{-1, -1};  // the first support of an Alt brace: its model and index
   std::vector<std::pair<std::string, double>> sizePending_;  // the fields edited since the last apply
   std::chrono::steady_clock::time_point ghostLast_{};
+  bool ghostThin_ = false, ghostAny_ = false;  // the flags of the last ghost: another one is made at once
   // What a support made by hand goes round (the model and its other supports), with its lookup grid: kept while
   // neither changes, or the ghost under the cursor would copy the model and build the grid on every move. It is
   // made on another thread from the model's own mesh and placement (as Scene places it), started ahead of time.

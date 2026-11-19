@@ -29,6 +29,8 @@ rs::Vec3 eulerFromMatrix(const rs::Mat3& r) {
   return {rx * k, ry * k, rz * k};
 }
 
+void countSupport(rs::SupportReport& r, const rs::Support& s, int sign);
+
 // Builds the world mesh and bounds of a model from its placement; the lowest point stays at `lift`.
 void placeItem(ModelItem& it) {
   rs::Placement p = it.pl;
@@ -38,13 +40,36 @@ void placeItem(ModelItem& it) {
   m.translate({it.pl.position.x, it.pl.position.y, it.pl.position.z});
   it.world = std::move(m);
   it.box = it.world.bounds();
-  // supports made for another orientation, size or height no longer fit
+  // supports made for another orientation or size no longer fit; at another height they follow the model
   if (const SupportSet* s = it.supports.get()) {
     auto same = [](const rs::Vec3& a, const rs::Vec3& b) {
       return std::fabs(a.x - b.x) < 1e-9 && std::fabs(a.y - b.y) < 1e-9 && std::fabs(a.z - b.z) < 1e-9;
     };
-    if (!same(s->rotationDeg, it.pl.rotationDeg) || !same(s->scale, it.pl.scale) || std::fabs(s->lift - it.lift) > 1e-9)
+    if (!same(s->rotationDeg, it.pl.rotationDeg) || !same(s->scale, it.pl.scale)) {
       it.supports.reset();
+    } else if (std::fabs(s->lift - it.lift) > 1e-9) {
+      const std::shared_ptr<const SupportSet> from = s->unlifted ? s->unlifted : it.supports;
+      if (std::fabs(from->lift - it.lift) <= 1e-9) {
+        it.supports = from;  // back at the height it was made for (a move sideways is the shift of the set)
+        return;
+      }
+      auto set = std::make_shared<SupportSet>(*from);
+      set->unlifted = from;
+      const rs::Vec3 sh{it.pl.position.x - from->x, it.pl.position.y - from->y, 0};  // into the coordinates of now
+      std::vector<rs::Support> world = from->supports;
+      for (rs::Support& w : world)
+        for (rs::Vec3* v : {&w.tip, &w.tipJoin, &w.knee, &w.base}) *v = *v + sh;
+      for (const rs::Support& w : from->supports) countSupport(set->report, w, -1);
+      set->supports = rs::liftSupports(it.world, world, it.lift - from->lift);
+      for (const rs::Support& w : set->supports) countSupport(set->report, w, +1);
+      for (rs::Vec2& f : set->footprint) f = {f.x + sh.x, f.y + sh.y};
+      set->x = it.pl.position.x;
+      set->y = it.pl.position.y;
+      set->lift = it.lift;
+      if (set->raft && it.lift < set->raftThickness - 1e-9) set->raft = false;  // the model would sink into it
+      set->mesh = supportSetMesh(*set);
+      it.supports = std::move(set);
+    }
   }
 }
 
@@ -894,6 +919,7 @@ void Scene::addSupport(int i, const rs::Support& s) {
   pushUndo();
   ModelItem& m = items_[static_cast<size_t>(i)];
   auto set = m.supports ? std::make_shared<SupportSet>(*m.supports) : std::make_shared<SupportSet>();
+  set->unlifted.reset();
   if (!m.supports) {
     set->rotationDeg = m.pl.rotationDeg;
     set->scale = m.pl.scale;
@@ -909,23 +935,6 @@ void Scene::addSupport(int i, const rs::Support& s) {
   countSupport(set->report, local, +1);
   set->mesh = supportSetMesh(*set);
   m.supports = std::move(set);
-  notify(true, false);
-}
-
-void Scene::removeSupport(int i, int k) {
-  if (i < 0 || i >= count()) return;
-  ModelItem& m = items_[static_cast<size_t>(i)];
-  if (!m.supports || k < 0 || k >= static_cast<int>(m.supports->supports.size())) return;
-  pushUndo();
-  auto set = std::make_shared<SupportSet>(*m.supports);
-  countSupport(set->report, set->supports[static_cast<size_t>(k)], -1);
-  set->supports.erase(set->supports.begin() + k);
-  if (set->supports.empty() && !set->raft) {
-    m.supports.reset();
-  } else {
-    set->mesh = supportSetMesh(*set);
-    m.supports = std::move(set);
-  }
   notify(true, false);
 }
 
@@ -1055,6 +1064,7 @@ bool Scene::setRaft(int i, bool on, double thickness, double margin, QString* wh
     }
   }
   auto set = std::make_shared<SupportSet>(*m.supports);
+  set->unlifted.reset();
   set->raft = on;
   set->footprint.clear();
   if (on) {
@@ -1090,6 +1100,7 @@ void Scene::setSupportList(int i, const std::vector<rs::Support>& world) {
     return;
   }
   auto set = m.supports ? std::make_shared<SupportSet>(*m.supports) : std::make_shared<SupportSet>();
+  set->unlifted.reset();
   if (!m.supports) {
     set->rotationDeg = m.pl.rotationDeg;
     set->scale = m.pl.scale;

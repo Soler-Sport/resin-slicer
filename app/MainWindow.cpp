@@ -49,6 +49,12 @@
 #include <QStatusBar>
 #include <QThread>
 #include <QVBoxLayout>
+#include <QDesktopServices>
+#include <QJsonDocument>
+#include <QPlainTextEdit>
+#include <QSysInfo>
+#include <QUrl>
+#include <QUrlQuery>
 #include <algorithm>
 #include <chrono>
 #include <cmath>
@@ -1231,6 +1237,7 @@ void MainWindow::buildUi() {
 
   printerChanged();
   buildCommands();
+  qApp->installEventFilter(this);  // the mouse buttons bound to commands, wherever in the window they are pressed
 
   // wiring
   connect(modes_, &QTabBar::currentChanged, this, [this](int i) {
@@ -1491,6 +1498,14 @@ QString MainWindow::windowSelfCheck() {
 #endif
 
 bool MainWindow::eventFilter(QObject* o, QEvent* e) {
+  // a side button of the mouse anywhere in this window: the command it is bound to (see mouseKey)
+  if (e->type() == QEvent::MouseButtonPress && o->isWidgetType() && static_cast<QWidget*>(o)->window() == this)
+    if (const QKeySequence s = mouseShortcut(static_cast<QMouseEvent*>(e)); !s.isEmpty())
+      for (const Cmd& c : cmds_)
+        if (c.act->isEnabled() && c.act->shortcut() == s) {
+          c.act->trigger();
+          return true;
+        }
   if (o == topBar_ && e->type() == QEvent::MouseButtonDblClick && !topBar_->childAt(static_cast<QMouseEvent*>(e)->position().toPoint())) {
     toggleMaximize();
     return true;
@@ -1621,7 +1636,10 @@ void MainWindow::buildCommands() {
     }
     if (need()) scene_.removeSelected();
   });
-  addCmd(mEdit, gEdit, "edit.selectAll", u8("Выбрать всё"), "Ctrl+A", [this] { scene_.selectAll(); });
+  addCmd(mEdit, gEdit, "edit.selectAll", u8("Выбрать всё"), "Ctrl+A", [this] {
+    if (view_->supportEdit()) view_->selectAllSupports();  // editing supports: all of them
+    else scene_.selectAll();
+  });
   mEdit->addSeparator();
   addCmd(mEdit, gEdit, "plate.add", u8("Добавить стол"), "", [this] { scene_.addPlate(); });
   addCmd(mEdit, gEdit, "plate.next", u8("Следующий стол"), "Ctrl+PgDown",
@@ -1890,6 +1908,7 @@ void MainWindow::buildCommands() {
     });
   }
   mHelp->addSeparator();
+  addCmd(mHelp, gHelp, "help.feedback", u8("Обратная связь…"), "", [this] { sendFeedback(); }, false);
   addCmd(mHelp, gHelp, "help.about", u8("О программе…"), "", [this] { showAbout(); }, false);
 
   // Buttons run the command they are named after.
@@ -1944,6 +1963,49 @@ void MainWindow::showAbout() {
                QString::fromLatin1(state_.printer.format == rs::FileFormat::Ctb5 ? "CTB v5" : "Goo v5.1"))
           .arg(state_.catalog.entries().size());
   QMessageBox::about(this, u8("О программе"), text);
+}
+
+// A letter to the author, written here and sent from the user's own mail program (nothing leaves without them
+// pressing Send there). The address and the tag that starts its subject come from feedback/feedback.json.
+void MainWindow::sendFeedback() {
+  QFile f(QDir(QCoreApplication::applicationDirPath()).filePath("feedback/feedback.json"));
+  const QJsonObject cfg = f.open(QIODevice::ReadOnly) ? QJsonDocument::fromJson(f.readAll()).object() : QJsonObject();
+  const QString email = cfg["email"].toString().trimmed(), tag = cfg["subjectTag"].toString().trimmed();
+  if (!email.contains('@')) {
+    QMessageBox::warning(this, u8("Обратная связь"), u8("Адрес для отзывов не задан: %1").arg(f.fileName()));
+    return;
+  }
+  QDialog d(this);
+  d.setWindowTitle(u8("Обратная связь"));
+  auto* v = new QVBoxLayout(&d);
+  auto* subject = new QLineEdit(&d);
+  subject->setPlaceholderText(u8("Тема"));
+  auto* body = new QPlainTextEdit(&d);
+  body->setPlaceholderText(u8("Что случилось, что хотелось бы видеть…"));
+  auto* info = new QCheckBox(u8("Приложить версию программы и системы"), &d);
+  info->setChecked(true);
+  auto* buttons = new QDialogButtonBox(QDialogButtonBox::Cancel, &d);
+  buttons->addButton(u8("Написать письмо"), QDialogButtonBox::AcceptRole);
+  connect(buttons, &QDialogButtonBox::accepted, &d, &QDialog::accept);
+  connect(buttons, &QDialogButtonBox::rejected, &d, &QDialog::reject);
+  v->addWidget(new QLabel(u8("Письмо откроется в вашей почтовой программе, отправите его вы сами."), &d));
+  v->addWidget(subject);
+  v->addWidget(body, 1);
+  v->addWidget(info);
+  v->addWidget(buttons);
+  d.resize(520, 360);
+  if (d.exec() != QDialog::Accepted) return;
+  QString text = body->toPlainText();
+  if (info->isChecked())
+    text += QString("\n\n--\nResin Slicer %1 (%2) · Qt %3 · %4")
+                .arg(QString(RS_VERSION), QString(RS_GIT_REV), QString::fromLatin1(qVersion()), QSysInfo::prettyProductName());
+  QUrlQuery q;
+  q.addQueryItem("subject", (tag.isEmpty() ? QString() : tag + ' ') + subject->text().trimmed());
+  q.addQueryItem("body", text);
+  QUrl url("mailto:" + email);
+  url.setQuery(q.query(QUrl::FullyEncoded), QUrl::StrictMode);
+  if (!QDesktopServices::openUrl(url))
+    QMessageBox::information(this, u8("Обратная связь"), u8("Почтовая программа не открылась. Напишите на %1, тема начинается с %2").arg(email, tag));
 }
 
 // The whole selection moves as one group: the middle of its bounds goes to the middle of the plate.
@@ -3402,13 +3464,15 @@ QWidget* MainWindow::buildSupportPage(QWidget* header) {
   // supports by hand
   auto* manual = new QLabel(u8("Клик по модели ставит поддержку, клик по поддержке выделяет её"));
   manual->setToolTip(u8("Shift+клик добавляет поддержку к выделенным или снимает её. Перетаскивание выделенной "
-                        "переносит точку касания по модели. Delete удаляет выделенные, Ctrl+клик удаляет поддержку "
-                        "сразу, Esc снимает выделение. Пробел включает продвинутое редактирование: у выбранной поддержки "
+                        "переносит точку касания по модели. Delete удаляет выделенные (с их распорками и слитыми с ними), "
+                        "Ctrl+A выделяет все, Esc снимает выделение. Пробел включает продвинутое редактирование: у выбранной поддержки "
                         "появляются точки и гизмо, чтобы двигать их по осям. Alt+перетаскивание точки двигает её сразу, "
                         "без выделения. Рамка по пустому месту выбирает поддержки внутри неё (Shift добавляет). "
-                        "Кнопки распорок действуют только на выбранные поддержки, если они выбраны. Alt+клик ставит "
-                        "поддержку на любую поверхность, Ctrl+клик по модели ставит тонкую, Ctrl+Alt+клик ставит тонкую "
-                        "и на другую поддержку. Alt+клик по двум поддержкам ставит между ними распорку. Alt+B ставит распорки, "
+                        "Кнопки распорок действуют только на выбранные поддержки, если они выбраны. Ctrl делает "
+                        "поддержку тонкой. Alt+клик ставит кончик на любую поверхность, второй Alt+клик — основание: по "
+                        "столу — там, по поддержке — сливает с ней (с поддержки на поддержку — распорка); ПКМ, Esc или "
+                        "отпущенный Alt отменяют. Alt+перетаскивание поддержки переносит её основание, распорки — её "
+                        "конец по колонне. Alt+B ставит распорки, "
                         "Alt+V ставит основания выбранных ровно под кончики, Alt+N сводит выбранные на одно основание."));
   manual->setObjectName("muted");
   manual->setWordWrap(true);
@@ -3656,7 +3720,9 @@ QWidget* MainWindow::buildSupportPage(QWidget* header) {
   connect(view_, &Viewport::supportAddRequested, this, &MainWindow::addManualSupport);
   connect(view_, &Viewport::supportFootRequested, this, &MainWindow::placeFoot);
   connect(view_, &Viewport::supportFootGhostRequested, this, &MainWindow::footGhost);
-  connect(view_, &Viewport::supportBraceRequested, this, &MainWindow::braceBetween);
+  connect(view_, &Viewport::supportPendingCancelled, this, &MainWindow::cancelRow);
+  connect(view_, &Viewport::supportBaseRequested, this, &MainWindow::moveSupportBase);
+  connect(view_, &Viewport::supportAltClicked, this, &MainWindow::altOnSupport);
   connect(view_, &Viewport::supportGhostRequested, this, &MainWindow::ghostSupport);
   connect(view_, &Viewport::supportMoveRequested, this, &MainWindow::moveSupport);
   connect(view_, &Viewport::supportPreviewRequested, this, &MainWindow::previewSupport);
@@ -3678,10 +3744,6 @@ QWidget* MainWindow::buildSupportPage(QWidget* header) {
   connect(supSize_, qOverload<int>(&QComboBox::currentIndexChanged), this, &MainWindow::refreshSizeEditor);
   connect(view_, &Viewport::supportSelectionChanged, this, &MainWindow::refreshSizeEditor);
   refreshSizeEditor();
-  connect(view_, &Viewport::supportRemoveRequested, this, [this](int i, int k) {
-    scene_.removeSupport(i, k);
-    statusBar()->showMessage(u8("Поддержка удалена"), 3000);
-  });
   const int saved = supPreset_->findData(appSettings().value("supports/preset").toString());
   {
     const QSignalBlocker block(supPreset_);
@@ -3949,16 +4011,7 @@ void MainWindow::moveSupport(int i, int k, const QVector3D& point, const QVector
 // moved (`moved`: its place in `list` and how it was) and is not on that column now would hang in the air. Such braces
 // go from `list`; how many.
 static int dropLooseBraces(std::vector<rs::Support>& list, const std::vector<std::pair<size_t, rs::Support>>& moved) {
-  auto distToSegment = [](const rs::Vec3& p, const rs::Vec3& a, const rs::Vec3& b) {
-    const rs::Vec3 ab = b - a;
-    const double l2 = rs::dot(ab, ab);
-    const double t = l2 > 0 ? std::clamp(rs::dot(p - a, ab) / l2, 0.0, 1.0) : 0.0;
-    return rs::length(p - (a + ab * t));
-  };
-  auto onColumn = [&](const rs::Vec3& p, const rs::Support& s) {
-    const double r = s.size.columnD / 2 + 0.2;
-    return distToSegment(p, s.tipJoin, s.knee) < r || distToSegment(p, s.knee, s.base) < r;
-  };
+  using rs::onColumn;
   std::vector<char> loose(list.size(), 0);
   for (const auto& [k, before] : moved)
     for (size_t b = 0; b < list.size(); ++b)
@@ -3986,22 +4039,88 @@ static std::vector<std::pair<int, std::vector<size_t>>> pickedByModel(const std:
 
 // Alt+click on the plate right after an Alt+click on the model: the support that click put stands there. Its tip
 // stays; the column rises from the new foot and turns to the tip at a knee above it.
-// The support of the pending Alt click with its foot at `at` (on the plate, or on another support).
-bool MainWindow::footed(const QVector3D& at, bool onSupport, rs::Support& before, rs::Support& out) {
+// The support of the first Alt click with the second click at `at`: its foot there on the plate, or (`onSupport`)
+// a slanted part from the end of its tip into the column of the support clicked, with no foot of its own.
+// The point on the axis of a column (of any support but `skip`) nearest to `p`, no further out than its radius plus
+// `slack`, and in `dir` the way that column runs up there, `fillet` long or as far as it goes down (past the end of a
+// leaning part a fillet along it would stick out). False when none is that near.
+bool MainWindow::columnAxis(const rs::Vec3& p, double slack, std::pair<int, int> skip, double fillet, rs::Vec3& at,
+                            rs::Vec3* dir) const {
+  double best = 1e300;
+  for (int mi = 0; mi < scene_.count(); ++mi) {
+    const std::vector<rs::Support> list = scene_.supportsWorld(mi);
+    for (size_t k = 0; k < list.size(); ++k) {
+      const rs::Support& o = list[k];
+      if (o.brace || std::make_pair(mi, static_cast<int>(k)) == skip) continue;
+      for (const auto& [a, b] : {std::make_pair(o.tipJoin, o.knee), std::make_pair(o.knee, o.base)}) {
+        const rs::Vec3 ab = b - a, q = rs::nearestOnSegment(p, a, b);
+        const double l2 = rs::dot(ab, ab), d = rs::length(p - q);
+        if (d < best && d < o.size.columnD / 2 + slack) {
+          best = d;
+          at = q;
+          if (dir && l2 > 0) {
+            const rs::Vec3 up = ab.z >= 0 ? ab * (1.0 / std::sqrt(l2)) : ab * (-1.0 / std::sqrt(l2));
+            const rs::Vec3 lower = a.z <= b.z ? a : b;
+            *dir = up * std::min(fillet, rs::length(q - lower));
+          }
+        }
+      }
+    }
+  }
+  return best < 1e300;
+}
+
+bool MainWindow::footed(const QVector3D& at, bool onSupport, rs::Support& out) const {
   if (rowModel_ < 0 || rowModel_ >= scene_.count()) return false;
-  const std::vector<rs::Support> list = scene_.supportsWorld(rowModel_);
-  if (rowSupport_ < 0 || rowSupport_ >= static_cast<int>(list.size()) || list[static_cast<size_t>(rowSupport_)].brace) return false;
-  before = out = list[static_cast<size_t>(rowSupport_)];
-  out.base = {at.x(), at.y(), onSupport ? at.z() : 0.0};
-  out.onModel = onSupport;  // on a support it stands with a lower tip, as on the model
+  const bool thin = QGuiApplication::queryKeyboardModifiers() & Qt::ControlModifier;  // as held now
+  out = rowPending_[thin];
+  out.onModel = false;
   out.footDir = {0, 0, 1};
+  // a click is on the surface of a column: the point on its axis
+  auto axis = [&](const QVector3D& c, rs::Vec3* dir) {
+    rs::Vec3 got{c.x(), c.y(), c.z()};
+    columnAxis(got, 0.5, {-1, -1}, 2.5 * out.size.columnD / 2, got, dir);
+    return got;
+  };
+  if (onSupport && rowOnSupport_) {  // from a support to a support: a brace between their axes, as Alt+B makes
+    out = {};
+    out.kind = rs::SupportKind::Reinforcement;
+    out.size = rowPending_[thin].size;
+    // thin (Ctrl): as thick as the column of a mini support
+    out.size.columnD = thin ? rowPending_[1].size.columnD : rs::BraceOptions{}.diameter;
+    out.brace = out.onModel = true;
+    out.tip = out.tipJoin = out.knee = axis(rowFrom_, nullptr);
+    out.base = axis(at, nullptr);
+    return rs::length(out.base - out.tip) > out.size.columnD;
+  }
+  if (onSupport) {
+    out.joined = true;
+    out.knee = out.tipJoin;
+    out.base = axis(at, &out.footDir);
+    return true;
+  }
+  out.joined = false;
+  out.base = {at.x(), at.y(), 0};
   out = rs::moveSupportTip(out, out.tip, tipNormal(out));  // the tip as it was, the knee over the new foot
   return true;
 }
 
+void MainWindow::endRow() {
+  rowModel_ = -1;
+  view_->setSupportPending(false);
+}
+
+// Right click, Esc or Alt let go between the two clicks: the support waiting is not put.
+void MainWindow::cancelRow() {
+  if (rowModel_ < 0) return;
+  endRow();
+  view_->setSupportPreview({});
+  statusBar()->showMessage(u8("Установка поддержки отменена"), 3000);
+}
+
 void MainWindow::footGhost(const QVector3D& at, bool onSupport) {
-  rs::Support before, s;
-  if (!footed(at, onSupport, before, s)) {
+  rs::Support s;
+  if (!footed(at, onSupport, s)) {
     view_->setSupportPreview({});
     return;
   }
@@ -4009,20 +4128,18 @@ void MainWindow::footGhost(const QVector3D& at, bool onSupport) {
 }
 
 void MainWindow::placeFoot(const QVector3D& at, bool onSupport) {
-  rs::Support before, s;
-  if (!footed(at, onSupport, before, s)) {
-    rowModel_ = -1;
-    statusBar()->showMessage(u8("Alt+клик по модели ставит поддержку, следующий Alt+клик по столу ставит туда её основание"), 5000);
+  rs::Support s;
+  if (!footed(at, onSupport, s)) {
+    endRow();
+    statusBar()->showMessage(u8("Alt+клик по модели ставит кончик, второй Alt+клик — основание на столе или слияние с поддержкой"), 5000);
     return;
   }
-  std::vector<rs::Support> list = scene_.supportsWorld(rowModel_);
-  list[static_cast<size_t>(rowSupport_)] = s;
+  scene_.addSupport(rowModel_, s);
+  endRow();  // the pair of clicks is used up
   view_->setSupportPreview({});
-  const int dropped = dropLooseBraces(list, {{static_cast<size_t>(rowSupport_), before}});
-  scene_.setSupportList(rowModel_, list);
-  if (dropped > 0) view_->clearSupportSelection();
-  rowModel_ = -1;  // the pair of clicks is used up
-  statusBar()->showMessage(u8("Основание поставлено"), 3000);
+  statusBar()->showMessage(s.brace ? u8("Распорка поставлена") : onSupport ? u8("Поддержка слита с другой")
+                                                                      : u8("Поддержка поставлена с основанием в точке клика"),
+                           3000);
 }
 
 // Alt+V: the picked supports made straight, the column straight down under the tip (on the model, if it is there).
@@ -4134,11 +4251,16 @@ void MainWindow::moveSupportTip(int i, int k, int point, const QVector3D& pos, i
     rs::Support s = list[static_cast<size_t>(k)];
     rs::Vec3 p{pos.x(), pos.y(), pos.z()};
     if (!s.onModel && point != 3) p.z = std::max(p.z, s.size.baseH + 0.3);  // not into the plate
-    if (point == 1) s.tipJoin = p;
-    else if (point == 2) s.knee = p;
-    else if (s.onModel) s.base = p;
-    else s.knee = {p.x, p.y, s.knee.z};  // the foot of a column on the plate is under the knee: they go together
-    if (!s.onModel) s.base = {s.knee.x, s.knee.y, 0};  // the foot of a column on the plate is under the knee
+    if (s.joined) {  // one slanted part from the end of the tip into another column: the joint slides along columns
+      if (point == 1) s.tipJoin = s.knee = p;
+      else if (!columnAxis(p, 1e9, {i, k}, 2.5 * s.size.columnD / 2, s.base, &s.footDir)) return;
+    } else {
+      if (point == 1) s.tipJoin = p;
+      else if (point == 2) s.knee = p;
+      else if (s.onModel) s.base = p;
+      else s.knee = {p.x, p.y, s.knee.z};  // the foot of a column on the plate is under the knee: they go together
+      if (!s.onModel) s.base = {s.knee.x, s.knee.y, 0};  // the foot of a column on the plate is under the knee
+    }
     if (rs::length(s.tipJoin - s.tip) < 0.3) {
       view_->setSupportPreview({});
       return;
@@ -4162,6 +4284,61 @@ void MainWindow::moveSupportTip(int i, int k, int point, const QVector3D& pos, i
   const QVector3D nn(static_cast<float>(n.x), static_cast<float>(n.y), static_cast<float>(n.z));
   if (commit) moveSupport(i, k, h, nn);
   else previewSupport(i, k, h, nn);
+}
+
+// Alt+drag of a support: the tip stays, the foot goes to the plate at `at` (the knee over it), or the support joins
+// the one under the cursor. Braces left without their column go.
+void MainWindow::moveSupportBase(int i, int k, const QVector3D& from, const QVector3D& at, bool onSupport, bool commit) {
+  std::vector<rs::Support> list = i >= 0 && i < scene_.count() ? scene_.supportsWorld(i) : std::vector<rs::Support>();
+  if (k < 0 || k >= static_cast<int>(list.size())) return;
+  const rs::Support old = list[static_cast<size_t>(k)];
+  rs::Support s = old;
+  if (s.brace) {  // the end grabbed slides along a column (its own or another), the other one stays
+    rs::Vec3 p;
+    if (!onSupport || !columnAxis({at.x(), at.y(), at.z()}, 0.5, {i, k}, 0, p, nullptr)) {
+      view_->setSupportPreview({});
+      return;
+    }
+    p.z = std::max(p.z, s.size.baseH + s.size.coneH);  // not into the base cone
+    const rs::Vec3 f{from.x(), from.y(), from.z()};
+    if (rs::length(f - s.tip) <= rs::length(f - s.base)) s.tip = s.tipJoin = s.knee = p;
+    else s.base = p;
+    if (rs::length(s.base - s.tip) < s.size.columnD) {
+      view_->setSupportPreview({});
+      return;
+    }
+    view_->setSupportPreview(commit ? rs::Mesh() : rs::supportMesh({s}, rs::kSupportViewSegments));
+    if (!commit) return;
+    list[static_cast<size_t>(k)] = s;
+    scene_.setSupportList(i, list);
+    statusBar()->showMessage(u8("Распорка перенесена"), 3000);
+    return;
+  }
+  s.onModel = false;
+  s.footDir = {0, 0, 1};
+  if (onSupport) {
+    s.joined = true;
+    s.knee = s.tipJoin;
+    if (!columnAxis({at.x(), at.y(), at.z()}, 0.5, {i, k}, 2.5 * s.size.columnD / 2, s.base, &s.footDir)) {
+      view_->setSupportPreview({});
+      return;
+    }
+  } else {
+    s.joined = false;
+    s.base = {at.x(), at.y(), 0};
+    s = rs::moveSupportTip(s, s.tip, tipNormal(s));  // the tip as it was, the knee over the new foot
+  }
+  if (!commit) {
+    view_->setSupportPreview(rs::supportMesh({s}, rs::kSupportViewSegments));
+    return;
+  }
+  view_->setSupportPreview({});
+  list[static_cast<size_t>(k)] = s;
+  const int dropped = dropLooseBraces(list, {{static_cast<size_t>(k), old}});
+  scene_.setSupportList(i, list);
+  QString line = onSupport ? u8("Поддержка слита с другой") : u8("Основание перенесено, кончик на месте");
+  if (dropped) line += u8(", убрано повисших распорок %1").arg(dropped);
+  statusBar()->showMessage(line, 4000);
 }
 
 void MainWindow::resizePickedSupports() {
@@ -4229,26 +4406,15 @@ void MainWindow::bracesCommand(bool on) {
   statusBar()->showMessage(line, 5000);
 }
 
-// Alt+click on a support, then on another of the same model: a brace between the two, whatever stands around.
-void MainWindow::braceBetween(int m, int k, const QVector3D& at) {
-  if (rowModel_ >= 0) {  // right after an Alt+click on the model: that support stands on this one
+// Alt+click on a support: the second click of a pair, the support waiting stands on this one; else the first, a tip
+// on it (braces: Alt+B).
+void MainWindow::altOnSupport(int m, int, const QVector3D& at, const QVector3D& normal) {
+  if (rowModel_ >= 0) {
     placeFoot(at, true);
-    return;
+  } else {
+    addManualSupport(m, at, normal, QGuiApplication::keyboardModifiers() & Qt::ControlModifier, true);
+    rowOnSupport_ = rowModel_ >= 0;  // the second click on a support then makes a brace
   }
-  if (braceFrom_.first != m || braceFrom_.second == k) {
-    braceFrom_ = {m, k};
-    statusBar()->showMessage(u8("Alt: кликните вторую поддержку, и между ними встанет распорка"), 5000);
-    return;
-  }
-  rs::BraceOptions o;
-  o.stepZ = supBraceStep_->value();
-  o.cross = supBraceCross_->isChecked();
-  o.maxDistance = 1e9;  // the two were named: however far apart they stand
-  const int n = scene_.addBraces({m}, o, {braceFrom_, {m, k}});
-  braceFrom_ = {-1, -1};
-  statusBar()->showMessage(n ? u8("Распорок: %1").arg(n)
-                             : u8("Между выбранными поддержками распорки не поставить: нужны две колонны на столе рядом, но не вплотную, и не за моделью"),
-                           5000);
 }
 
 void MainWindow::raftCommand(bool on) {
@@ -4277,19 +4443,25 @@ void MainWindow::deletePickedSupports() {
   if (picked.empty()) return;
   view_->clearSupportSelection();
   scene_.beginBatch();
+  int supports = 0, braces = 0;
   for (size_t a = 0; a < picked.size();) {
     const int model = picked[a].first;
     std::vector<rs::Support> list = scene_.supportsWorld(model);
     std::vector<char> drop(list.size(), 0);
     for (; a < picked.size() && picked[a].first == model; ++a)
       if (picked[a].second < static_cast<int>(list.size())) drop[static_cast<size_t>(picked[a].second)] = 1;
+    rs::dropDependents(list, drop);  // with them: their braces and the supports joined into them
     std::vector<rs::Support> kept;
-    for (size_t k = 0; k < list.size(); ++k)
+    for (size_t k = 0; k < list.size(); ++k) {
       if (!drop[k]) kept.push_back(list[k]);
+      else ++(list[k].brace ? braces : supports);
+    }
     scene_.setSupportList(model, kept);
   }
   scene_.endBatch();
-  statusBar()->showMessage(u8("Удалено поддержек: %1").arg(picked.size()), 3000);
+  QString line = u8("Удалено поддержек: %1").arg(supports);
+  if (braces > 0) line += u8(", убрано повисших распорок %1").arg(braces);
+  statusBar()->showMessage(line, 3000);
 }
 
 // The size the fields show: that of the first picked support (true), or the chosen one of the catalog.
@@ -4391,7 +4563,9 @@ bool MainWindow::buildManualSupport(int i, const QVector3D& point, const QVector
 // The grey ghost of the support under the cursor (made at most every 40 ms: it works the support out afresh).
 void MainWindow::ghostSupport(int i, const QVector3D& point, const QVector3D& normal, bool thin, bool anySurface) {
   const auto now = std::chrono::steady_clock::now();
-  if (now - ghostLast_ < std::chrono::milliseconds(40)) return;
+  if (now - ghostLast_ < std::chrono::milliseconds(40) && thin == ghostThin_ && anySurface == ghostAny_) return;
+  ghostThin_ = thin;
+  ghostAny_ = anySurface;
   rs::Support s;
   if (!buildManualSupport(i, point, normal, thin, anySurface, s, true)) {
     view_->setSupportPreview({});
@@ -4402,36 +4576,57 @@ void MainWindow::ghostSupport(int i, const QVector3D& point, const QVector3D& no
 }
 
 void MainWindow::addManualSupport(int i, const QVector3D& point, const QVector3D& normal, bool thin, bool anySurface) {
-  rs::Support s;
-  if (!buildManualSupport(i, point, normal, thin, anySurface, s, false)) return;
-  scene_.addSupport(i, s);
-  if (anySurface && !(QGuiApplication::keyboardModifiers() & Qt::ShiftModifier)) {  // Alt: two clicks make a row
-    if (rowModel_ == i) {
-      const QVector3D d = point - rowFrom_;
+  // Alt (Ctrl+Alt: a thin one): two clicks, the tip and then where it stands
+  const bool pair = anySurface && !(QGuiApplication::keyboardModifiers() & Qt::ShiftModifier);
+  if (pair && rowModel_ != i) {  // the first one: the tip, the support waits for the second click
+    rs::Support s;
+    if (!buildManualSupport(i, point, normal, thin, true, s, false)) return;
+    rowModel_ = i;
+    view_->setSupportPending(true);
+    rowOnSupport_ = false;
+    rowFrom_ = point;
+    rowPending_[thin] = s;
+    if (!buildManualSupport(i, point, normal, !thin, true, rowPending_[!thin], true)) rowPending_[!thin] = s;
+    rowThin_ = thin;
+    view_->setSupportPreview(rs::supportMesh({s}, rs::kSupportViewSegments), true);
+    statusBar()->showMessage(u8("Alt: второй клик по столу ставит основание, по поддержке сливает с ней, по модели "
+                                "ставит ряд (в ту же точку — одну поддержку)"),
+                             8000);
+    return;
+  }
+  if (pair) {  // the second one on the same model: a row from the first to here (the same point: that one support)
+    const QVector3D d = point - rowFrom_;
+    rowThin_ = thin;  // Ctrl as held at the second click
+    scene_.beginBatch();
+    scene_.addSupport(i, rowPending_[thin]);
+    int put = 1;
+    if (d.length() >= 0.5f) {
       const int n = std::max(1, static_cast<int>(std::lround(d.length() / supRowStep_->value())));
-      int put = 0;
-      scene_.beginBatch();
       for (int k = 1; k < n; ++k) {
         const QVector3D p = rowFrom_ + d * (static_cast<float>(k) / n);
         rs::Vec3 hit, hn;
         rs::Support r;
         if (!rs::nearestSurface(scene_.at(i).world, {p.x(), p.y(), p.z()}, 8.0, 1.0, hit, hn)) continue;
-        if (!buildManualSupport(i, QVector3D(hit.x, hit.y, hit.z), QVector3D(hn.x, hn.y, hn.z), thin, true, r, true)) continue;
+        if (!buildManualSupport(i, QVector3D(hit.x, hit.y, hit.z), QVector3D(hn.x, hn.y, hn.z), rowThin_, true, r, true)) continue;
         scene_.addSupport(i, r);
         ++put;
       }
-      scene_.endBatch();
-      rowModel_ = -1;
-      statusBar()->showMessage(u8("Ряд: поставлено поддержек %1").arg(put + 2), 4000);
-      return;
+      rs::Support last;
+      if (buildManualSupport(i, point, normal, rowThin_, true, last, true)) {
+        scene_.addSupport(i, last);
+        ++put;
+      }
     }
-    rowModel_ = i;
-    rowFrom_ = point;
-    rowSupport_ = static_cast<int>(scene_.supportsWorld(i).size()) - 1;
-    statusBar()->showMessage(u8("Alt: второй клик по модели ставит ряд поддержек, клик по столу ставит туда основание этой поддержки"), 6000);
+    scene_.endBatch();
+    endRow();
+    view_->setSupportPreview({});
+    statusBar()->showMessage(put > 1 ? u8("Ряд: поставлено поддержек %1").arg(put) : u8("Поддержка поставлена"), 4000);
     return;
   }
-  rowModel_ = -1;
+  rs::Support s;
+  if (!buildManualSupport(i, point, normal, thin, anySurface, s, false)) return;
+  scene_.addSupport(i, s);
+  endRow();
   statusBar()->showMessage(s.onModel ? u8("Поддержка поставлена на модель")
                                      : thin ? u8("Тонкая поддержка поставлена (%1 мм)").arg(s.tip.z, 0, 'f', 1)
                                             : u8("Поддержка поставлена (%1 мм)").arg(s.tip.z, 0, 'f', 1),

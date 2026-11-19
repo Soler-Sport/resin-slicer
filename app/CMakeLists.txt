@@ -31,7 +31,8 @@ add_custom_target(resin_slicer_data ALL
   COMMAND ${CMAKE_COMMAND} -E copy_directory "${CMAKE_SOURCE_DIR}/data/printers" "$<TARGET_FILE_DIR:resin_slicer>/printers"
   COMMAND ${CMAKE_COMMAND} -E copy_directory "${CMAKE_SOURCE_DIR}/data/supports" "$<TARGET_FILE_DIR:resin_slicer>/supports"
   COMMAND ${CMAKE_COMMAND} -E copy_directory "${CMAKE_SOURCE_DIR}/data/lang" "$<TARGET_FILE_DIR:resin_slicer>/lang"
-  COMMENT "Copying printer, support and language files")
+  COMMAND ${CMAKE_COMMAND} -E copy_directory "${CMAKE_SOURCE_DIR}/data/feedback" "$<TARGET_FILE_DIR:resin_slicer>/feedback"
+  COMMENT "Copying printer, support, language and feedback files")
 add_dependencies(resin_slicer_data resin_slicer)
 
 # Version shown in "About": the project version plus the short commit the build was made from (if git is available).

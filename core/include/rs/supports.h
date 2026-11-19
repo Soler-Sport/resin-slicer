@@ -93,6 +93,9 @@ struct Support {
   Vec3 footDir{0, 0, 1};
   // A bar between two supports, from `tip` to `base`, without tips or a base of its own.
   bool brace = false;
+  // Ends on the column of another support, at `base` on its axis: a slanted part from the end of the tip, no foot of
+  // its own (`footDir` is then the way that column runs up there).
+  bool joined = false;
 };
 
 struct SupportReport {
@@ -125,6 +128,23 @@ bool buildSupport(const Mesh& model, const SupportPoint& point, const AutoSuppor
 // bends at a knee above the foot. Nothing is checked against the model (buildSupport does that). A brace is
 // returned as it is.
 Support moveSupportTip(const Support& old, const Vec3& point, const Vec3& normal);
+
+// The point of the segment a-b nearest to p.
+Vec3 nearestOnSegment(const Vec3& p, const Vec3& a, const Vec3& b);
+// Whether p is on the column of `s` (its parts below the tip), within its radius and 0.2 mm.
+bool onColumn(const Vec3& p, const Support& s);
+
+// What goes with the supports marked in `drop` (as many as `supports`): the braces with an end on the column of one of
+// them and the supports joined into one, and so on (a support joined into one joined into a dropped one goes too).
+void dropDependents(const std::vector<Support>& supports, std::vector<char>& drop);
+
+// The supports of a model raised by `dz` mm (lowered when negative). The tips go with it; a column on the plate keeps
+// its foot and gets longer or shorter, its knee never lower than the top of the base cone (nor than the end of its
+// tip). Supports standing on the model, and joined ones, go with it whole, except a joined one ending on the straight
+// part of a column on the plate. Braces whose end is left above a lowered knee are made anew between the same two
+// columns, as they were made (diagonal or not, the same step and thickness); `model` is the moved one, in the
+// coordinates of the supports.
+std::vector<Support> liftSupports(const Mesh& model, const std::vector<Support>& supports, double dz);
 
 // buildSupport again and again on the same mesh (the ghost under the cursor): the lookup grid is built once.
 class SupportBuilder {

@@ -501,11 +501,19 @@ TEST(supports_by_hand) {
   const double right = s.supportWorld(i).bounds().mx.x - 7;  // base disc of 5.5 mm (a 10-gon) around x = 7
   CHECK(right > 2.6 && right < 2.76);
 
-  s.removeSupport(i, 0);
+  // at another height they follow the model (the foot stays on the plate), and back at the old one they are as they were
+  const std::shared_ptr<const SupportSet> before = s.at(i).supports;
+  const double tipZ = s.supportsWorld(i)[0].tip.z;
+  s.translateSelected({0, 0, -2});
+  CHECK(s.at(i).supports && s.at(i).supports != before);
+  CHECK(std::fabs(s.supportsWorld(i)[0].tip.z - (tipZ - 2)) < 1e-9 && s.supportsWorld(i)[0].base.z == 0);
+  s.translateSelected({0, 0, 2});
+  CHECK(s.at(i).supports == before);
+
+  s.setSupportList(i, {s.supportsWorld(i)[1]});
   CHECK(s.at(i).supports->supports.size() == 1 && s.at(i).supports->report.pillars == 1);
   CHECK(s.undo() && s.at(i).supports->supports.size() == 2);
-  s.removeSupport(i, 1);
-  s.removeSupport(i, 0);
+  s.setSupportList(i, {});
   CHECK(!s.at(i).supports);
 
   // a point on the plate side of nothing: no floor and nothing below to stand on

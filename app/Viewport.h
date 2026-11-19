@@ -45,8 +45,10 @@ class Viewport : public QOpenGLWidget, protected QOpenGLFunctions {
   // Supports picked while editing them: (model, index in its list), sorted.
   const std::vector<std::pair<int, int>>& selectedSupports() const { return supSel_; }
   void clearSupportSelection();
+  void selectAllSupports();  // all the supports of the visible models, braces left out
   // The support the drag would leave, shown while the button is down (an empty mesh takes it away).
-  void setSupportPreview(const rs::Mesh& m, bool ghost = false);  // ghost: grey, the support a click would put
+  void setSupportPreview(const rs::Mesh& m, bool ghost = false);
+  void setSupportPending(bool on) { supPending_ = on; }  // a support waits for the second Alt+click  // ghost: grey, the support a click would put
   // Drain holes: a left click on a model asks for a hole there, Ctrl+click on a hole asks to remove it.
   void setHoleEdit(bool on);
   // The ruler: two clicks on models or on the plate measure a distance, which stays on the view (and follows its models
@@ -98,10 +100,16 @@ class Viewport : public QOpenGLWidget, protected QOpenGLFunctions {
   void supportAddRequested(int index, const QVector3D& point, const QVector3D& normal, bool thin, bool anySurface);
   // Alt+click on the plate (or, `onSupport`, on a support): the foot of the support just put goes there
   void supportFootRequested(const QVector3D& at, bool onSupport);
-  void supportFootGhostRequested(const QVector3D& at, bool onSupport);  // Alt over the plate or a support
-  void supportRemoveRequested(int index, int support);
-  // Alt+click on a support (at `at` on it): two of them get a brace, or the support just put stands on it
-  void supportBraceRequested(int index, int support, const QVector3D& at);
+  void supportFootGhostRequested(const QVector3D& at, bool onSupport);
+  void supportPendingCancelled();
+  // Alt+drag of a support: its foot to `at` on the plate or (`onSupport`) into another support; the tip stays.
+  // `commit` false while the button is down.
+  // `from`: where it was grabbed (a brace: the end nearer to it goes).
+  void supportBaseRequested(int index, int support, const QVector3D& from, const QVector3D& at, bool onSupport,
+                            bool commit);  // right click, Esc or Alt let go while a support waits  // Alt over the plate or a support
+  // Alt+click on a support (at `at` on it, surface facing `normal`): the tip of a new support, or the foot of the one
+  // waiting for its second click
+  void supportAltClicked(int index, int support, const QVector3D& at, const QVector3D& normal);
   // A picked support dragged so that its tip lands at `point` (world) on its model, whose surface faces `normal`.
   void supportMoveRequested(int index, int support, const QVector3D& point, const QVector3D& normal);
   // A picked support is being dragged and the cursor is over its model: where its tip would land now.
@@ -129,6 +137,9 @@ class Viewport : public QOpenGLWidget, protected QOpenGLFunctions {
   void mouseReleaseEvent(QMouseEvent* e) override;
   void wheelEvent(QWheelEvent* e) override;
   void keyPressEvent(QKeyEvent* e) override;
+  void keyReleaseEvent(QKeyEvent* e) override;
+  void refreshHover();
+  bool baseTarget(const QPoint& p, QVector3D& at, bool& onSupport) const;
   void leaveEvent(QEvent* e) override;
 
  private:
@@ -209,6 +220,7 @@ class Viewport : public QOpenGLWidget, protected QOpenGLFunctions {
   bool supPrevGhost_ = false;
   int ghostModel_ = -1;
   QVector3D ghostHit_;
+  bool supPending_ = false;
   bool supAdvanced_ = false;                  // Space: the points of a picked support and their gizmo
   int supPoint_ = 0;                          // the point of the picked support the gizmo sits on
   Tool gizmoTool() const { QVector3D a; return supportGizmoAnchor(a) ? Tool::Move : tool_; }
@@ -248,7 +260,7 @@ class Viewport : public QOpenGLWidget, protected QOpenGLFunctions {
   mutable std::vector<PickChunks> pickChunks_;
   const std::vector<rs::Box>& pickChunksOf(const ModelItem& it) const;
   // The support of the current plate drawn nearest under the cursor: model and index in its list; false if none.
-  bool pickSupport(const QPoint& p, int& model, int& index) const;
+  bool pickSupport(const QPoint& p, int& model, int& index, std::pair<int, int> skip = {-1, -1}) const;
   // The hole of the current plate whose centre is nearest the cursor on screen; false if none is close.
   bool pickHole(const QPoint& p, int& model, int& index) const;
   bool holeEdit_ = false;
@@ -261,8 +273,7 @@ class Viewport : public QOpenGLWidget, protected QOpenGLFunctions {
   // What the cursor is over for the ruler: a point of a model (snapped to a corner of the triangle under it when one
   // is within a few pixels) or of the plate floor.
   bool measureTarget(const QPoint& pos, MeasureEnd& end, rs::Vec3& world) const;
-  int hoverSupModel_ = -1, hoverSup_ = -1;  // highlighted while editing supports
-  Gpu hoverSupGpu_, supPrevGpu_;
+  Gpu supPrevGpu_;
   Gpu uploadMesh(const rs::Mesh& m);  // flat-shaded triangles of a mesh
   std::vector<std::pair<int, int>> supSel_;        // picked supports
   std::vector<std::pair<int, Gpu>> supSelGpu_;     // their geometry per model, rebuilt when it changed
@@ -270,6 +281,9 @@ class Viewport : public QOpenGLWidget, protected QOpenGLFunctions {
   struct SupDrag {
     bool pending = false;
     int model = -1, index = -1;
+    bool base = false;  // Alt or Ctrl on it: a click puts a support on it; with Alt a drag moves its foot
+    bool drag = false;
+    QVector3D at, normal;
   } supDrag_;
   void setSupportSelection(std::vector<std::pair<int, int>> sel);
   Shading shading_ = Shading::Standard;

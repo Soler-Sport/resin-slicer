@@ -18,7 +18,8 @@ ShortcutsDialog::ShortcutsDialog(std::vector<ShortcutRow> rows, QWidget* parent)
   auto* v = new QVBoxLayout(this);
 
   auto* hint = new QLabel(QString::fromUtf8(
-      "Нажмите на поле и введите новое сочетание. Одинаковые сочетания у разных действий не принимаются."));
+      "Нажмите на поле и введите новое сочетание или нажмите на нём боковую кнопку мыши (можно с Ctrl/Alt/Shift). "
+      "Одинаковые сочетания у разных действий не принимаются."));
   hint->setObjectName("muted");
   hint->setWordWrap(true);
   v->addWidget(hint);
@@ -52,6 +53,8 @@ ShortcutsDialog::ShortcutsDialog(std::vector<ShortcutRow> rows, QWidget* parent)
     h->addWidget(clear);
     table_->setCellWidget(i, 2, cell);
     edits_.push_back(edit);
+    edit->installEventFilter(this);
+    for (QWidget* w : edit->findChildren<QWidget*>()) w->installEventFilter(this);
     connect(edit, &QKeySequenceEdit::keySequenceChanged, this, [this, i](const QKeySequence& s) {
       rows_[static_cast<size_t>(i)].cur = s;
       recheck();
@@ -85,6 +88,17 @@ ShortcutsDialog::ShortcutsDialog(std::vector<ShortcutRow> rows, QWidget* parent)
   connect(ok_, &QPushButton::clicked, this, &QDialog::accept);
   connect(cancel, &QPushButton::clicked, this, &QDialog::reject);
   recheck();
+}
+
+bool ShortcutsDialog::eventFilter(QObject* o, QEvent* e) {
+  if (e->type() == QEvent::MouseButtonPress)
+    for (QKeySequenceEdit* edit : edits_)
+      if (o == edit || edit->isAncestorOf(qobject_cast<QWidget*>(o)))
+        if (const QKeySequence s = mouseShortcut(static_cast<QMouseEvent*>(e)); !s.isEmpty()) {
+          edit->setKeySequence(s);
+          return true;
+        }
+  return QDialog::eventFilter(o, e);
 }
 
 void ShortcutsDialog::recheck() {

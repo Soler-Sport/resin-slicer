@@ -2382,6 +2382,93 @@ TEST(moving_the_tip_leaves_the_foot_where_it_stands_and_straighten_puts_it_under
   CHECK(moveSupportTip(s, {3, 0, 10}, {0, 0, -1}).tip.x == 0);  // a brace is not a support with a tip
 }
 
+TEST(a_joined_support_ends_on_the_other_column_without_a_foot) {
+  Support s;
+  s.size = defaultSupportCatalog().sizes.front();
+  s.tip = {0, 0, 12};
+  s.tipJoin = s.knee = {0, 0, 12 - s.size.tipLength};
+  s.base = {4, 0, 5};  // a point on another support's column
+  s.joined = true;
+  const Mesh m = supportMesh({s});
+  // nothing reaches down to the plate (no foot of its own): only the short cone that blends into the column
+  CHECK(!m.empty() && m.bounds().mn.z > 5 - 3 * s.size.columnD / 2 - 1e-6 && m.bounds().mn.z > 1);
+  CHECK(m.bounds().mx.x > 4);                // it does reach the other column
+  const Support moved = moveSupportTip(s, {1, 0, 12}, {0, 0, -1});
+  CHECK(moved.knee.x == moved.tipJoin.x && moved.knee.z == moved.tipJoin.z && moved.base.x == 4);  // one straight part
+}
+
+TEST(supports_follow_a_model_raised_or_lowered) {
+  auto pillar = [](double x, double z) {
+    Support s;
+    s.size = defaultSupportCatalog().sizes.front();
+    s.tip = {x, 0, z + s.size.tipLength};
+    s.tipJoin = s.knee = {x, 0, z};
+    s.base = {x, 0, 0};
+    return s;
+  };
+  Support leaning = pillar(20, 8);
+  leaning.knee = {18, 0, 6};
+  leaning.base = {18, 0, 0};
+  std::vector<Support> all = {pillar(0, 20), pillar(5, 20), leaning};
+  BraceOptions bo;
+  bo.cross = false;
+  bo.stepZ = 4;
+  bo.only = {0, 1};
+  const std::vector<Support> bars = makeBraces({}, all, bo);
+  CHECK(bars.size() > 2);
+  all.insert(all.end(), bars.begin(), bars.end());
+
+  const std::vector<Support> up = liftSupports({}, all, 5);
+  CHECK(up.size() == all.size());
+  CHECK(up[0].tip.z == all[0].tip.z + 5 && up[0].base.z == 0 && up[0].knee.z == 25);  // the foot stays, the column grows
+  for (size_t k = 3; k < up.size(); ++k) CHECK(up[k].tip.z == all[k].tip.z);           // the braces stay as they were
+
+  const std::vector<Support> down = liftSupports({}, all, -5);
+  const double lowest = leaning.size.baseH + leaning.size.coneH;
+  CHECK(down[2].base.z == 0 && std::fabs(down[2].knee.z - lowest) < 1e-9 && down[2].knee.x == 18);  // kept, not under the cone
+  CHECK(down[2].tipJoin.z == leaning.tipJoin.z - 5);
+  size_t nbars = 0;
+  for (const Support& b : down) {
+    if (!b.brace) continue;
+    ++nbars;
+    CHECK(b.tip.z <= down[0].knee.z - 0.5 + 1e-6 && b.tip.z == b.base.z);  // none above the knee, still level ones
+  }
+  CHECK(nbars > 0 && nbars < bars.size());
+}
+
+TEST(deleting_a_support_takes_its_braces_and_the_ones_joined_into_it) {
+  auto pillar = [](double x) {
+    Support s;
+    s.size = defaultSupportCatalog().sizes.front();
+    s.tip = {x, 0, 22};
+    s.tipJoin = s.knee = {x, 0, 20};
+    s.base = {x, 0, 0};
+    return s;
+  };
+  Support joined = pillar(10);
+  joined.joined = true;
+  joined.knee = joined.tipJoin;
+  joined.base = {0, 0, 12};  // into the first one
+  Support second = pillar(12);  // stands on its own
+  second.joined = true;
+  second.knee = second.tipJoin;
+  second.base = {10, 0, 19.5};  // into the joined one: goes with it
+  Support brace;
+  brace.brace = brace.onModel = true;
+  brace.size = pillar(0).size;
+  brace.tip = brace.tipJoin = brace.knee = {0, 0, 8};
+  brace.base = {5, 0, 8};
+  Support other = brace;  // between the two kept ones
+  other.tip = other.tipJoin = other.knee = {5, 0, 6};
+  other.base = {20, 0, 6};
+  const std::vector<Support> all = {pillar(0), pillar(5), joined, second, brace, other, pillar(20)};
+  std::vector<char> drop(all.size(), 0);
+  drop[0] = 1;
+  dropDependents(all, drop);
+  CHECK(drop[2] && drop[3] && drop[4]);              // the joined ones, one after the other, and its brace
+  CHECK(!drop[1] && !drop[5] && !drop[6]);           // the rest stays
+}
+
 TEST(merging_supports_joins_them_over_one_foot) {
   auto pillar = [](double x, double z) {
     Support s;

@@ -1043,6 +1043,10 @@ Support moveSupportTip(const Support& old, const Vec3& point, const Vec3& normal
   Support s = old;
   s.tip = point;
   s.tipJoin = point + tipDirection(normal) * s.size.tipLength;
+  if (s.joined) {  // one straight part from the tip to where it meets the other column
+    s.knee = s.tipJoin;
+    return s;
+  }
   // the knee straight above the foot: the slanted part rises at 45 degrees to the tip, never into the foot itself
   const double run = std::hypot(s.tipJoin.x - s.base.x, s.tipJoin.y - s.base.y);
   const double footTop = s.base.z + (s.onModel ? s.size.baseTipLength : s.size.baseH + s.size.coneH);
@@ -1069,6 +1073,7 @@ Support SupportBuilder::straighten(const Support& old) const {
   if (old.brace) return old;
   Support s = old;
   s.knee = s.tipJoin;
+  s.joined = false;
   double hz = 0;
   // only the model itself carries a column: the feet of the supports around are not something to stand on
   s.onModel = d_->grid.vertical(s.tipJoin.x, s.tipJoin.y, s.tipJoin.z, -1, hz, nullptr, d_->modelTris) && hz > 0;
@@ -1124,6 +1129,7 @@ bool SupportBuilder::merge(std::vector<Support>& supports, std::string& why) con
     s.knee = j;
     s.base = {j.x, j.y, 0};
     s.onModel = false;
+    s.joined = false;
     s.footDir = {0, 0, 1};
   }
   return true;
@@ -1253,6 +1259,119 @@ std::vector<Support> makeBraces(const Mesh& model, const std::vector<Support>& s
       for (double z : levels) bar(z, z);
     }
   }
+  return out;
+}
+
+Vec3 nearestOnSegment(const Vec3& p, const Vec3& a, const Vec3& b) {
+  const Vec3 ab = b - a;
+  const double l2 = dot(ab, ab);
+  return a + ab * (l2 > 0 ? std::clamp(dot(p - a, ab) / l2, 0.0, 1.0) : 0.0);
+}
+
+bool onColumn(const Vec3& p, const Support& s) {
+  const double r = s.size.columnD / 2 + 0.2;
+  return length(p - nearestOnSegment(p, s.tipJoin, s.knee)) < r || length(p - nearestOnSegment(p, s.knee, s.base)) < r;
+}
+
+void dropDependents(const std::vector<Support>& supports, std::vector<char>& drop) {
+  for (bool more = true; more;) {
+    more = false;
+    for (size_t k = 0; k < supports.size(); ++k) {
+      const Support& s = supports[k];
+      if (drop[k] || (!s.brace && !s.joined)) continue;
+      for (size_t d = 0; d < supports.size(); ++d) {
+        if (!drop[d] || supports[d].brace) continue;
+        if (onColumn(s.base, supports[d]) || (s.brace && onColumn(s.tip, supports[d]))) {
+          drop[k] = 1;
+          more = true;
+          break;
+        }
+      }
+    }
+  }
+}
+
+std::vector<Support> liftSupports(const Mesh& model, const std::vector<Support>& supports, double dz) {
+  const Vec3 up{0, 0, dz};
+  // the straight part of a column on the plate: from its foot up to its knee (it stays where it is)
+  auto onStraight = [&](const Vec3& p) {
+    for (const Support& o : supports) {
+      if (o.brace || o.onModel || o.joined) continue;
+      const double r = std::hypot(p.x - o.knee.x, p.y - o.knee.y);
+      if (r < o.size.columnD / 2 + 0.5 && p.z <= o.knee.z + 1e-6 && p.z >= o.base.z - 1e-6) return true;
+    }
+    return false;
+  };
+  std::vector<Support> out;
+  std::vector<Support> braces;
+  for (Support s : supports) {
+    if (s.brace) {
+      braces.push_back(s);
+      continue;
+    }
+    const bool whole = s.onModel || (s.joined && !onStraight(s.base));
+    s.tip = s.tip + up;
+    s.tipJoin = s.tipJoin + up;
+    s.knee = s.knee + up;
+    if (whole) {
+      s.base = s.base + up;
+    } else if (!s.joined) {
+      const double lowest = std::min(s.base.z + s.size.baseH + s.size.coneH, s.tipJoin.z);
+      if (s.knee.z < lowest) s.knee.z = lowest;
+    }
+    out.push_back(s);
+  }
+  // the columns a brace end sits on (by where they stand), and the braces made anew for the pairs left too high
+  auto column = [&](const Vec3& p) {
+    for (size_t k = 0; k < out.size(); ++k)
+      if (!out[k].onModel && !out[k].joined && std::hypot(p.x - out[k].knee.x, p.y - out[k].knee.y) < 1e-3) return k;
+    return SIZE_MAX;
+  };
+  std::vector<std::pair<size_t, size_t>> stale;
+  for (const Support& b : braces) {
+    const size_t a = column(b.tip), c = column(b.base);
+    if (a == SIZE_MAX || c == SIZE_MAX) continue;  // not between two columns on the plate: nothing to go by
+    if (b.tip.z > out[a].knee.z - 0.5 + 1e-6 || b.base.z > out[c].knee.z - 0.5 + 1e-6)
+      stale.push_back({std::min(a, c), std::max(a, c)});
+  }
+  std::sort(stale.begin(), stale.end());
+  stale.erase(std::unique(stale.begin(), stale.end()), stale.end());
+  std::vector<Support> kept, made;
+  for (const Support& b : braces) {
+    const size_t a = column(b.tip), c = column(b.base);
+    if (a == SIZE_MAX || c == SIZE_MAX ||
+        !std::binary_search(stale.begin(), stale.end(), std::make_pair(std::min(a, c), std::max(a, c))))
+      kept.push_back(b);
+  }
+  for (const auto& [a, c] : stale) {
+    BraceOptions o;
+    o.cross = false;  // unless a diagonal shows they were crossed
+    std::vector<double> levels;
+    for (const Support& b : braces) {
+      const size_t x = column(b.tip), y = column(b.base);
+      if (std::min(x, y) != a || std::max(x, y) != c) continue;
+      o.diameter = b.size.columnD;
+      if (std::fabs(b.tip.z - b.base.z) > 1e-6) {
+        o.cross = true;
+        o.stepZ = std::fabs(b.tip.z - b.base.z);
+      }
+      levels.push_back(b.tip.z);
+    }
+    if (!o.cross) {
+      std::sort(levels.begin(), levels.end());
+      double step = 0;
+      for (size_t k = 1; k < levels.size(); ++k)
+        if (levels[k] - levels[k - 1] > 1e-6 && (step == 0 || levels[k] - levels[k - 1] < step)) step = levels[k] - levels[k - 1];
+      if (step > 0) o.stepZ = step;
+    }
+    o.maxDistance = 1e9;
+    o.neighbours = 1;
+    o.only = {a, c};
+    const std::vector<Support> bars = makeBraces(model, out, o);
+    made.insert(made.end(), bars.begin(), bars.end());
+  }
+  out.insert(out.end(), kept.begin(), kept.end());
+  out.insert(out.end(), made.begin(), made.end());
   return out;
 }
 
@@ -1399,6 +1518,21 @@ Mesh supportMesh(const std::vector<Support>& supports, int segments) {
     if (length(s.knee - s.tipJoin) > 1e-6) {
       addFrustum(m, s.tipJoin, s.knee, rc, rc);
       addSphere(m, s.knee, rc);
+    }
+    if (s.joined) {  // the rest runs into the column of another support
+      if (length(s.base - s.knee) > 1e-6) addFrustum(m, s.knee, s.base, rc, rc);
+      // no ball at the joint: a fillet under the part, from a little before the joint down to the other column's
+      // axis below it, so the two blend without a bulge (`base` is on that axis)
+      // `footDir`: which way the other column runs up there, as long as the fillet runs down along it. Round ends,
+      // each a bit thinner than the part it sits in, so that no flat end shows out of either.
+      const Vec3 along = length(s.base - s.knee) > 1e-6 ? normalized(s.base - s.knee) : Vec3{0, 0, -1};
+      const Vec3 down = length(s.footDir) > 1e-9 ? s.footDir : Vec3{0, 0, 2.5 * rc};
+      const Vec3 a = s.base - along * (2 * rc), b = s.base - down;
+      const double ra = rc * 0.9, rb = rc * 0.6;
+      if (length(b - a) > 1e-6) addFrustum(m, a, b, ra, rb);
+      addSphere(m, a, ra);
+      addSphere(m, b, rb);
+      continue;
     }
     if (s.onModel) {
       const Vec3 up = length(s.footDir) > 1e-9 ? normalized(s.footDir) : Vec3{0, 0, 1};

@@ -1,6 +1,7 @@
 #include "Viewport.h"
 
 #include <QApplication>
+#include <QCursor>
 #include <QLabel>
 #include <QPointer>
 #include "Lang.h"
@@ -287,8 +288,6 @@ Viewport::Viewport(Scene* scene, QWidget* parent) : QOpenGLWidget(parent), scene
   labels_ = new LabelLayer(this);
   connect(scene_, &Scene::changed, this, [this] {
     dirty_ = true;
-    hoverSupModel_ = hoverSup_ = -1;  // the supports may have changed under the highlight
-    hoverSupGpu_ = Gpu();
     // picked supports that are gone (undo, another plate) leave the selection
     std::vector<std::pair<int, int>> keep;
     for (const auto& [m, k] : supSel_)
@@ -1033,25 +1032,6 @@ void Viewport::paintGL() {
       draw(selBox_, GL_LINES, QVector4D(0.93f, 0.94f, 0.96f, 1.f), true);
     }
   }
-  // the support Ctrl+click would remove, drawn red over everything
-  if (supportEdit_ && hoverSupModel_ >= 0 && hoverSupModel_ < scene_->count()) {
-    const ModelItem& it = scene_->at(hoverSupModel_);
-    if (it.supports && hoverSup_ < static_cast<int>(it.supports->supports.size())) {
-      if (!hoverSupGpu_.vbo) {
-        hoverSupGpu_ = uploadMesh(rs::supportMesh({it.supports->supports[static_cast<size_t>(hoverSup_)]}, rs::kSupportViewSegments));
-      }
-      glDepthFunc(GL_LEQUAL);
-      glEnable(GL_POLYGON_OFFSET_FILL);
-      glPolygonOffset(-1.f, -2.f);
-      glCullFace(GL_BACK);
-      glEnable(GL_CULL_FACE);
-      setModel(supportMatrix(it));
-      draw(hoverSupGpu_, GL_TRIANGLES, QVector4D(0.92f, 0.30f, 0.30f, 1.f), false);
-      glDisable(GL_CULL_FACE);
-      glDisable(GL_POLYGON_OFFSET_FILL);
-      glDepthFunc(GL_LESS);
-    }
-  }
   // the picked supports, amber over everything
   if (supportEdit_ && !supSel_.empty()) {
     if (supSelDirty_) {
@@ -1404,8 +1384,6 @@ void Viewport::setSupportEdit(bool on) {
   setSupportPreview({});
   setAdvanced(false);
   if (!on) clearSupportSelection();
-  hoverSupModel_ = hoverSup_ = -1;
-  hoverSupGpu_ = Gpu();
   setCursor(Qt::ArrowCursor);
   update();
 }
@@ -1510,7 +1488,7 @@ static double raySegment(const QVector3D& o, const QVector3D& d, const QVector3D
 
 // The support the ray from the cursor meets first, by its true thickness (plus a few pixels of slack): one behind
 // another is not picked through it.
-bool Viewport::pickSupport(const QPoint& p, int& model, int& index) const {
+bool Viewport::pickSupport(const QPoint& p, int& model, int& index, std::pair<int, int> skip) const {
   const Ray r = rayAt(p);
   const V3 d = r.dir.normalized();
   double best = 1e30;
@@ -1521,6 +1499,7 @@ bool Viewport::pickSupport(const QPoint& p, int& model, int& index) const {
     if (!it.visible || !it.supports) continue;
     const rs::Vec3 sh = Scene::supportShift(it);
     for (size_t k = 0; k < it.supports->supports.size(); ++k) {
+      if (std::make_pair(i, static_cast<int>(k)) == skip) continue;
       const rs::Support& s = it.supports->supports[k];
       const rs::Vec3 pts[4] = {s.tip + sh, s.tipJoin + sh, s.knee + sh, s.base + sh};
       for (int seg = 0; seg < 3; ++seg) {
@@ -1661,7 +1640,7 @@ std::vector<std::pair<int, QVector3D>> Viewport::supportPointsOf(int m, int k) c
   add(0, s.tip);
   add(1, s.tipJoin);
   if (rs::length(s.knee - s.tipJoin) > 1e-6) add(2, s.knee);
-  add(3, s.onModel ? s.base : rs::Vec3{s.knee.x, s.knee.y, 0});  // the foot: under the knee on the plate
+  add(3, s.onModel || s.joined ? s.base : rs::Vec3{s.knee.x, s.knee.y, 0});  // the foot: under the knee on the plate
   return r;
 }
 
@@ -2179,15 +2158,9 @@ void Viewport::mousePressEvent(QMouseEvent* e) {
       }
     }
     const bool alt = e->modifiers() & Qt::AltModifier, ctrl = e->modifiers() & Qt::ControlModifier;
-    // Ctrl+click on a support removes it (Alt would rather put a new one on it); Ctrl on the model: a thin support
-    if (ctrl && !alt && pickSupport(e->pos(), m, k)) {
-      clearSupportSelection();
-      emit supportRemoveRequested(m, k);
-      return;
-    }
     // a support under the cursor is picked (Shift: added to the picked ones or taken out), and dragging it moves
     // its tip over the model
-    if (!alt && !ctrl && pickSupport(e->pos(), m, k)) {
+    if (!alt && pickSupport(e->pos(), m, k)) {
       std::vector<std::pair<int, int>> sel = supSel_;
       const auto at = std::find(sel.begin(), sel.end(), std::make_pair(m, k));
       if (e->modifiers() & Qt::ShiftModifier) {
@@ -2197,17 +2170,22 @@ void Viewport::mousePressEvent(QMouseEvent* e) {
         sel = {{m, k}};
       }
       setSupportSelection(sel);
-      if (!(e->modifiers() & Qt::ShiftModifier) && !supAdvanced_) {  // (advanced: the gizmo moves it)
+      if (!(e->modifiers() & Qt::ShiftModifier) && !ctrl && !supAdvanced_) {  // (advanced: the gizmo moves it)
         supDrag_.pending = true;
         supDrag_.model = m;
         supDrag_.index = k;
       }
       return;
     }
-    if (alt && !ctrl && !(e->modifiers() & Qt::ShiftModifier) && !supAdvanced_ && pickSupport(e->pos(), m, k)) {
-      QVector3D at;
-      pickHit(e->pos(), &at, nullptr, nullptr, true);
-      emit supportBraceRequested(m, k, at);  // Alt on two supports: a brace between them (Ctrl+Alt still stands one on it)
+    // Alt (Ctrl+Alt: a thin one) on a support: a click puts a support on it (or the foot of the one waiting), a drag
+    // moves its foot, or the end of a brace
+    if (alt && !(e->modifiers() & Qt::ShiftModifier) && !supAdvanced_ && pickSupport(e->pos(), m, k)) {
+      supDrag_ = SupDrag();
+      supDrag_.pending = supDrag_.base = true;
+      supDrag_.drag = true;
+      supDrag_.model = m;
+      supDrag_.index = k;
+      pickHit(e->pos(), &supDrag_.at, &supDrag_.normal, nullptr, true);
       return;
     }
     QVector3D hit, n;
@@ -2350,6 +2328,17 @@ void Viewport::mouseMoveEvent(QMouseEvent* e) {
     if ((e->pos() - pressPos_).manhattanLength() > 2) updateDrag(e->pos(), e->modifiers());
     return;
   }
+  if ((e->buttons() & Qt::LeftButton) && supDrag_.pending && supDrag_.base) {
+    if (moved_ && supDrag_.drag) {
+      QVector3D at;
+      bool onSupport = false;
+      if (baseTarget(e->pos(), at, onSupport))
+        emit supportBaseRequested(supDrag_.model, supDrag_.index, supDrag_.at, at, onSupport, false);
+      else setSupportPreview({});
+      emit gizmoInfo(lang::tr("Перенос основания: отпустите над столом или над другой поддержкой (Esc — отмена)"));
+    }
+    return;
+  }
   if ((e->buttons() & Qt::LeftButton) && supDrag_.pending) {
     if (moved_) {
       QVector3D hit, n;
@@ -2404,7 +2393,6 @@ void Viewport::mouseMoveEvent(QMouseEvent* e) {
     if (e->modifiers() & Qt::ControlModifier) setCursor(pickHole(e->pos(), m, k) ? Qt::PointingHandCursor : Qt::ArrowCursor);
     else setCursor(pick(e->pos()) >= 0 ? Qt::CrossCursor : Qt::ArrowCursor);
   } else if (!e->buttons() && supportEdit_) {
-    int m = -1, k = -1;
     int pm = -1, pk = -1, pi = -1;
     if (supAdvanced_) {  // with Alt held the points of the support under the cursor show up: Alt+drag takes one
       if (!(e->modifiers() & Qt::AltModifier)) pm = pk = -1;
@@ -2447,7 +2435,7 @@ void Viewport::mouseMoveEvent(QMouseEvent* e) {
       // Alt over a support or the plate: where the foot of the support just put would go (the window shows it,
       // if there is such a support)
       bool foot = false;
-      if (gAlt && !gCtrl) {
+      if (gAlt) {
         const Ray r = rayAt(e->pos());
         V3 floor;
         if (pickSupport(e->pos(), gm, gk) && pickHit(e->pos(), &gh, nullptr, nullptr, true) >= 0) {
@@ -2473,16 +2461,7 @@ void Viewport::mouseMoveEvent(QMouseEvent* e) {
         setSupportPreview({});
       }
     }
-    const bool remove = e->modifiers() & Qt::ControlModifier;
-    if (!remove || !pickSupport(e->pos(), m, k)) m = k = -1;
-    if (m != hoverSupModel_ || k != hoverSup_) {
-      hoverSupModel_ = m;
-      hoverSup_ = k;
-      hoverSupGpu_ = Gpu();
-      update();
-    }
-    setCursor(remove ? (m >= 0 ? Qt::PointingHandCursor : Qt::ArrowCursor)
-                     : (pick(e->pos()) >= 0 ? Qt::CrossCursor : Qt::ArrowCursor));
+    setCursor(pick(e->pos()) >= 0 ? Qt::CrossCursor : Qt::ArrowCursor);
   } else if (!e->buttons()) {
     const int h = hitTest(e->pos());
     if (h != hover_) {
@@ -2494,6 +2473,10 @@ void Viewport::mouseMoveEvent(QMouseEvent* e) {
 }
 
 void Viewport::mouseReleaseEvent(QMouseEvent* e) {
+  if (e->button() == Qt::RightButton && !moved_ && supPending_) {  // it cancels the support waiting for its foot
+    emit supportPendingCancelled();
+    return;
+  }
   if (e->button() == Qt::RightButton && !moved_) {  // a right click that did not turn the camera
     emit plateMenuRequested(plateAt(e->pos()), e->globalPosition().toPoint());
     return;
@@ -2509,7 +2492,13 @@ void Viewport::mouseReleaseEvent(QMouseEvent* e) {
     setSupportPreview({});
     emit gizmoInfo(QString());
     setCursor(Qt::ArrowCursor);
-    if (moved_) {
+    if (d.base && (!moved_ || !d.drag)) {
+      emit supportAltClicked(d.model, d.index, d.at, d.normal);
+    } else if (d.base) {
+      QVector3D at;
+      bool onSupport = false;
+      if (baseTarget(e->pos(), at, onSupport)) emit supportBaseRequested(d.model, d.index, d.at, at, onSupport, true);
+    } else if (moved_) {
       QVector3D hit, n;
       if (pickHit(e->pos(), &hit, &n) == d.model) emit supportMoveRequested(d.model, d.index, hit, n);
     }
@@ -2539,7 +2528,60 @@ void Viewport::wheelEvent(QWheelEvent* e) {
   update();
 }
 
+void Viewport::selectAllSupports() {
+  std::vector<std::pair<int, int>> sel;
+  for (int i = 0; i < scene_->count(); ++i) {
+    const ModelItem& it = scene_->at(i);
+    if (!it.visible || !it.supports) continue;
+    for (size_t k = 0; k < it.supports->supports.size(); ++k)
+      if (!it.supports->supports[k].brace) sel.push_back({i, static_cast<int>(k)});
+  }
+  setSupportSelection(sel);
+}
+
+// Where the foot of the support dragged with Alt would go: another support under the cursor, else the plate (the end
+// of a brace: only a column).
+bool Viewport::baseTarget(const QPoint& p, QVector3D& at, bool& onSupport) const {
+  int m = -1, k = -1;
+  onSupport = pickSupport(p, m, k, {supDrag_.model, supDrag_.index}) && pickHit(p, &at, nullptr, nullptr, true) >= 0;
+  if (onSupport) return true;
+  const ModelItem& it = scene_->at(supDrag_.model);
+  if (it.supports && supDrag_.index < static_cast<int>(it.supports->supports.size()) &&
+      it.supports->supports[static_cast<size_t>(supDrag_.index)].brace)
+    return false;
+  const Ray r = rayAt(p);
+  V3 floor;
+  if (!planeHit(r.origin, r.dir, V3(0, 0, 0), V3(0, 0, 1), floor)) return false;
+  at = floor;
+  return true;
+}
+
+// The ghost and the highlight under the cursor made again for the modifiers held now (they change what a click does).
+void Viewport::refreshHover() {
+  const QPoint p = mapFromGlobal(QCursor::pos());
+  if (!supportEdit_ || !rect().contains(p)) return;
+  ghostModel_ = -1;
+  QMouseEvent ev(QEvent::MouseMove, QPointF(p), QPointF(QCursor::pos()), Qt::NoButton, QGuiApplication::mouseButtons(),
+                 QGuiApplication::queryKeyboardModifiers());
+  mouseMoveEvent(&ev);
+}
+
+static bool isModifierKey(int key) {
+  return key == Qt::Key_Control || key == Qt::Key_Alt || key == Qt::Key_Shift;
+}
+
+void Viewport::keyReleaseEvent(QKeyEvent* e) {
+  if (isModifierKey(e->key()) && !e->isAutoRepeat()) refreshHover();
+  if (supPending_ && e->key() == Qt::Key_Alt && !e->isAutoRepeat()) emit supportPendingCancelled();
+  QOpenGLWidget::keyReleaseEvent(e);
+}
+
 void Viewport::keyPressEvent(QKeyEvent* e) {
+  if (isModifierKey(e->key()) && !e->isAutoRepeat()) refreshHover();
+  if (supPending_ && e->key() == Qt::Key_Escape) {
+    emit supportPendingCancelled();
+    return;
+  }
   if (supportEdit_ && e->key() == Qt::Key_Space && !e->isAutoRepeat()) {  // advanced editing of supports on and off
     setAdvanced(!supAdvanced_);
     return;
