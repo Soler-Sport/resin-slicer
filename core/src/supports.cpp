@@ -1176,7 +1176,7 @@ std::vector<Support> makeBraces(const Mesh& model, const std::vector<Support>& s
   std::vector<Column> cols;
   for (size_t i = 0; i < supports.size(); ++i) {
     const Support& s = supports[i];
-    if (s.brace || s.onModel) continue;
+    if (s.brace || s.onModel || s.joined) continue;  // a joined one has no column of its own on the plate
     // the vertical part: from over the base cone up to the knee (the tip cone and a leaning stretch are left alone)
     const double lo = s.size.baseH + 1.5 + o.diameter / 2, hi = s.knee.z - 0.5;
     if (hi - lo >= 0.5) cols.push_back({i, s.knee.x, s.knee.y, lo, hi, s.size.columnD / 2});
@@ -1291,6 +1291,36 @@ void dropDependents(const std::vector<Support>& supports, std::vector<char>& dro
   }
 }
 
+std::vector<Support> carrySupports(const Mesh& model, const std::vector<Support>& supports,
+                                   const std::function<Vec3(const Vec3&)>& move) {
+  const SupportBuilder builder(model);
+  std::vector<Support> out;
+  for (Support s : supports) {
+    if (s.brace) continue;
+    if (s.onModel) {  // both ends on the model: it goes along whole
+      const Vec3 base = move(s.base);
+      if (length(s.footDir) > 1e-9) s.footDir = normalized(move(s.base + s.footDir) - base) * length(s.footDir);
+      s.tip = move(s.tip);
+      s.tipJoin = move(s.tipJoin);
+      s.knee = move(s.knee);
+      s.base = base;
+      out.push_back(s);
+      continue;
+    }
+    const double len = length(s.tipJoin - s.tip);
+    const Vec3 tip = move(s.tip);
+    s.tip = tip;
+    s.tipJoin = tip + normalized(move(s.tipJoin) - tip) * len;
+    if (s.tipJoin.z < s.size.baseH + s.size.coneH) continue;  // at the plate now: the plate carries it
+    s.knee = s.tipJoin;
+    s.base = {s.tipJoin.x, s.tipJoin.y, 0};
+    s.joined = false;
+    s.footDir = {0, 0, 1};
+    out.push_back(builder.straighten(s));
+  }
+  return out;
+}
+
 std::vector<Support> liftSupports(const Mesh& model, const std::vector<Support>& supports, double dz) {
   const Vec3 up{0, 0, dz};
   // the straight part of a column on the plate: from its foot up to its knee (it stays where it is)
@@ -1390,7 +1420,7 @@ Mesh makeRaft(const std::vector<Support>& supports, const std::vector<Vec2>& foo
     Mesh out;
     double x0 = 1e300, x1 = -1e300, y0 = 1e300, y1 = -1e300;
     for (const Support& s : supports) {
-      if (s.brace || s.onModel) continue;
+      if (s.brace || s.onModel || s.joined) continue;
       const double r = s.size.baseD / 2;
       x0 = std::min(x0, s.knee.x - r);
       x1 = std::max(x1, s.knee.x + r);
@@ -1422,7 +1452,7 @@ Mesh makeRaft(const std::vector<Support>& supports, const std::vector<Vec2>& foo
   };
   bool any = false;
   for (const Support& s : supports)
-    if (!s.brace && !s.onModel) {
+    if (!s.brace && !s.onModel && !s.joined) {  // the base discs on the plate (a joined one has none)
       around(s.knee.x, s.knee.y, s.size.baseD / 2 + o.margin);
       any = true;
     }

@@ -146,6 +146,14 @@ void dropDependents(const std::vector<Support>& supports, std::vector<char>& dro
 // coordinates of the supports.
 std::vector<Support> liftSupports(const Mesh& model, const std::vector<Support>& supports, double dz);
 
+// The supports of a model placed anew (turned, scaled): `move` takes a point of the old placement to where it is now.
+// The tips go with the model (the tip cone keeps its length); a column on the plate goes straight down again from the
+// end of its tip to the model below or the plate, as SupportBuilder::straighten does; a support standing on the model
+// goes with it whole. Braces go (their columns are elsewhere now), as do supports whose tip is left at the plate.
+// `model` is the model as it is now.
+std::vector<Support> carrySupports(const Mesh& model, const std::vector<Support>& supports,
+                                   const std::function<Vec3(const Vec3&)>& move);
+
 // buildSupport again and again on the same mesh (the ghost under the cursor): the lookup grid is built once.
 class SupportBuilder {
  public:

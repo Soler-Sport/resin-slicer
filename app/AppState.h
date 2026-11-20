@@ -17,6 +17,9 @@ struct NamedProfile {
   rs::ResinProfile resin;
 };
 
+// The application data folder (profiles, the user's printers, imported support profiles); RS_USER_DIR moves it.
+QString userDataDir();
+
 struct AppState {
   rs::Catalog catalog;  // shipped printers plus the user's own, read from files
   rs::Catalog shipped;  // only what ships in <exe folder>/printers (used to reset a printer to its stock values)

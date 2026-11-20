@@ -63,6 +63,18 @@ struct LycheeProject {
 bool loadLycheeProject(const std::string& path, LycheeProject& out, std::string& err);
 bool parseLycheeProject(const std::vector<uint8_t>& data, LycheeProject& out, std::string& err);
 
+// Lychee's settings backup (*.lyx): its support sizes and auto-support presets, as ours. Light, Medium and Heavy keep
+// the ids they have in Lychee and here (spl0..spl2), as do the auto-support presets (asp0 is Default); the user's own
+// sizes become "lyx-<their id>". `favorites`: the user's favourite sizes in order; `notRound`: the names of sizes whose
+// tip, column or base is not a cone or a cylinder in Lychee (ours are, so these come in round).
+struct LycheeSupportSettings {
+  std::vector<SupportSize> sizes;
+  std::vector<AutoSupportPreset> presets;
+  std::vector<std::string> favorites, notRound;
+};
+bool loadLycheeSettings(const std::string& path, LycheeSupportSettings& out, std::string& err);
+bool parseLycheeSettings(const std::vector<uint8_t>& data, LycheeSupportSettings& out, std::string& err);
+
 // The supports of an object in plate coordinates, for a model placed as the object says. A point p of the object's
 // mesh stands at R * (scale * p) + shift, R being the object's rotation; `shift` is what the caller's placement of
 // the mesh works out to.

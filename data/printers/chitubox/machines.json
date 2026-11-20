@@ -26,8 +26,8 @@
             },
             "estimateIgnoresMotion": false,
             "flip": [
-                true,
-                false
+                false,
+                true
             ],
             "format": "ctb5",
             "id": "ctbx-x1-mini",
@@ -119,8 +119,8 @@
             },
             "estimateIgnoresMotion": false,
             "flip": [
-                true,
-                false
+                false,
+                true
             ],
             "format": "ctb5",
             "id": "ctbx-x1",
@@ -212,8 +212,8 @@
             },
             "estimateIgnoresMotion": false,
             "flip": [
-                true,
-                false
+                false,
+                true
             ],
             "format": "ctb5",
             "id": "ctbx-creality-ld-002h",
@@ -305,8 +305,8 @@
             },
             "estimateIgnoresMotion": false,
             "flip": [
-                true,
-                false
+                false,
+                true
             ],
             "format": "ctb5",
             "id": "ctbx-creality-ld-002r",
@@ -398,8 +398,8 @@
             },
             "estimateIgnoresMotion": false,
             "flip": [
-                true,
-                false
+                false,
+                true
             ],
             "format": "ctb5",
             "id": "ctbx-creality-ld-006",
@@ -491,8 +491,8 @@
             },
             "estimateIgnoresMotion": false,
             "flip": [
-                true,
-                false
+                false,
+                true
             ],
             "format": "ctb5",
             "id": "ctbx-halot-mage",
@@ -584,8 +584,8 @@
             },
             "estimateIgnoresMotion": false,
             "flip": [
-                true,
-                false
+                false,
+                true
             ],
             "format": "ctb5",
             "id": "ctbx-megalabs-1",
@@ -677,8 +677,8 @@
             },
             "estimateIgnoresMotion": false,
             "flip": [
-                true,
-                false
+                false,
+                true
             ],
             "format": "ctb5",
             "id": "ctbx-stellar-1",
@@ -770,8 +770,8 @@
             },
             "estimateIgnoresMotion": false,
             "flip": [
-                true,
-                false
+                false,
+                true
             ],
             "format": "ctb5",
             "id": "ctbx-elegoo-jupiter-se",
@@ -863,8 +863,8 @@
             },
             "estimateIgnoresMotion": false,
             "flip": [
-                true,
-                false
+                false,
+                true
             ],
             "format": "ctb5",
             "id": "ctbx-elegoo-jupiter",
@@ -956,8 +956,8 @@
             },
             "estimateIgnoresMotion": false,
             "flip": [
-                true,
-                false
+                false,
+                true
             ],
             "format": "ctb5",
             "id": "ctbx-elegoo-mars-2-pro",
@@ -1049,8 +1049,8 @@
             },
             "estimateIgnoresMotion": false,
             "flip": [
-                true,
-                false
+                false,
+                true
             ],
             "format": "ctb5",
             "id": "ctbx-elegoo-mars-2",
@@ -1142,8 +1142,8 @@
             },
             "estimateIgnoresMotion": false,
             "flip": [
-                true,
-                false
+                false,
+                true
             ],
             "format": "ctb5",
             "id": "ctbx-elegoo-mars-3-pro",
@@ -1235,8 +1235,8 @@
             },
             "estimateIgnoresMotion": false,
             "flip": [
-                true,
-                false
+                false,
+                true
             ],
             "format": "ctb5",
             "id": "ctbx-elegoo-mars-3",
@@ -1607,8 +1607,8 @@
             },
             "estimateIgnoresMotion": false,
             "flip": [
-                true,
-                false
+                false,
+                true
             ],
             "format": "ctb5",
             "id": "ctbx-elegoo-mars-c",
@@ -1700,8 +1700,8 @@
             },
             "estimateIgnoresMotion": false,
             "flip": [
-                true,
-                false
+                false,
+                true
             ],
             "format": "ctb5",
             "id": "ctbx-elegoo-mars-pro",
@@ -1793,8 +1793,8 @@
             },
             "estimateIgnoresMotion": false,
             "flip": [
-                true,
-                false
+                false,
+                true
             ],
             "format": "ctb5",
             "id": "ctbx-elegoo-mars",
@@ -1886,8 +1886,8 @@
             },
             "estimateIgnoresMotion": false,
             "flip": [
-                true,
-                false
+                false,
+                true
             ],
             "format": "ctb5",
             "id": "ctbx-elegoo-mars-4-ultra",
@@ -1979,8 +1979,8 @@
             },
             "estimateIgnoresMotion": false,
             "flip": [
-                true,
-                false
+                false,
+                true
             ],
             "format": "ctb5",
             "id": "ctbx-elegoo-mars-5-ultra",
@@ -2165,8 +2165,8 @@
             },
             "estimateIgnoresMotion": false,
             "flip": [
-                true,
-                false
+                false,
+                true
             ],
             "format": "ctb5",
             "id": "ctbx-elegoo-saturn-2",
@@ -2258,8 +2258,8 @@
             },
             "estimateIgnoresMotion": false,
             "flip": [
-                true,
-                false
+                false,
+                true
             ],
             "format": "ctb5",
             "id": "ctbx-elegoo-saturn-3",
@@ -2351,8 +2351,8 @@
             },
             "estimateIgnoresMotion": false,
             "flip": [
-                true,
-                false
+                false,
+                true
             ],
             "format": "ctb5",
             "id": "ctbx-elegoo-saturn-8k",
@@ -2444,8 +2444,8 @@
             },
             "estimateIgnoresMotion": false,
             "flip": [
-                true,
-                false
+                false,
+                true
             ],
             "format": "ctb5",
             "id": "ctbx-elegoo-saturn-s",
@@ -2537,8 +2537,8 @@
             },
             "estimateIgnoresMotion": false,
             "flip": [
-                true,
-                false
+                false,
+                true
             ],
             "format": "ctb5",
             "id": "ctbx-elegoo-saturn",
@@ -2630,8 +2630,8 @@
             },
             "estimateIgnoresMotion": false,
             "flip": [
-                true,
-                false
+                false,
+                true
             ],
             "format": "ctb5",
             "id": "ctbx-elegoo-saturn-3-ultra",
@@ -2816,8 +2816,8 @@
             },
             "estimateIgnoresMotion": false,
             "flip": [
-                true,
-                false
+                false,
+                true
             ],
             "format": "ctb5",
             "id": "ctbx-epax-dx1-pro",
@@ -2909,8 +2909,8 @@
             },
             "estimateIgnoresMotion": false,
             "flip": [
-                true,
-                false
+                false,
+                true
             ],
             "format": "ctb5",
             "id": "ctbx-epax-dx10-pro-5k",
@@ -3002,8 +3002,8 @@
             },
             "estimateIgnoresMotion": false,
             "flip": [
-                true,
-                false
+                false,
+                true
             ],
             "format": "ctb5",
             "id": "ctbx-epax-dx10-pro-8k-8kw",
@@ -3095,8 +3095,8 @@
             },
             "estimateIgnoresMotion": false,
             "flip": [
-                true,
-                false
+                false,
+                true
             ],
             "format": "ctb5",
             "id": "ctbx-epax-e10-14k",
@@ -3188,8 +3188,8 @@
             },
             "estimateIgnoresMotion": false,
             "flip": [
-                true,
-                false
+                false,
+                true
             ],
             "format": "ctb5",
             "id": "ctbx-epax-e10-14kw",
@@ -3281,8 +3281,8 @@
             },
             "estimateIgnoresMotion": false,
             "flip": [
-                true,
-                false
+                false,
+                true
             ],
             "format": "ctb5",
             "id": "ctbx-epax-e10-4k",
@@ -3374,8 +3374,8 @@
             },
             "estimateIgnoresMotion": false,
             "flip": [
-                true,
-                false
+                false,
+                true
             ],
             "format": "ctb5",
             "id": "ctbx-epax-e10-5k",
@@ -3467,8 +3467,8 @@
             },
             "estimateIgnoresMotion": false,
             "flip": [
-                true,
-                false
+                false,
+                true
             ],
             "format": "ctb5",
             "id": "ctbx-epax-e10-8k",
@@ -3560,8 +3560,8 @@
             },
             "estimateIgnoresMotion": false,
             "flip": [
-                true,
-                false
+                false,
+                true
             ],
             "format": "ctb5",
             "id": "ctbx-epax-e6",
@@ -3653,8 +3653,8 @@
             },
             "estimateIgnoresMotion": false,
             "flip": [
-                true,
-                false
+                false,
+                true
             ],
             "format": "ctb5",
             "id": "ctbx-epax-x1-4k",
@@ -3746,8 +3746,8 @@
             },
             "estimateIgnoresMotion": false,
             "flip": [
-                true,
-                false
+                false,
+                true
             ],
             "format": "ctb5",
             "id": "ctbx-epax-x1-4ks",
@@ -3839,8 +3839,8 @@
             },
             "estimateIgnoresMotion": false,
             "flip": [
-                true,
-                false
+                false,
+                true
             ],
             "format": "ctb5",
             "id": "ctbx-epax-x1",
@@ -3932,8 +3932,8 @@
             },
             "estimateIgnoresMotion": false,
             "flip": [
-                true,
-                false
+                false,
+                true
             ],
             "format": "ctb5",
             "id": "ctbx-epax-x10-14kw",
@@ -4025,8 +4025,8 @@
             },
             "estimateIgnoresMotion": false,
             "flip": [
-                true,
-                false
+                false,
+                true
             ],
             "format": "ctb5",
             "id": "ctbx-epax-x10-2k-color",
@@ -4118,8 +4118,8 @@
             },
             "estimateIgnoresMotion": false,
             "flip": [
-                true,
-                false
+                false,
+                true
             ],
             "format": "ctb5",
             "id": "ctbx-epax-x10-4k",
@@ -4211,8 +4211,8 @@
             },
             "estimateIgnoresMotion": false,
             "flip": [
-                true,
-                false
+                false,
+                true
             ],
             "format": "ctb5",
             "id": "ctbx-epax-x10-5k",
@@ -4304,8 +4304,8 @@
             },
             "estimateIgnoresMotion": false,
             "flip": [
-                true,
-                false
+                false,
+                true
             ],
             "format": "ctb5",
             "id": "ctbx-epax-x10-8k-8kw",
@@ -4397,8 +4397,8 @@
             },
             "estimateIgnoresMotion": false,
             "flip": [
-                true,
-                false
+                false,
+                true
             ],
             "format": "ctb5",
             "id": "ctbx-epax-x133-4k",
@@ -4490,8 +4490,8 @@
             },
             "estimateIgnoresMotion": false,
             "flip": [
-                true,
-                false
+                false,
+                true
             ],
             "format": "ctb5",
             "id": "ctbx-epax-x133-6k",
@@ -4583,8 +4583,8 @@
             },
             "estimateIgnoresMotion": false,
             "flip": [
-                true,
-                false
+                false,
+                true
             ],
             "format": "ctb5",
             "id": "ctbx-epax-x133-7k",
@@ -4676,8 +4676,8 @@
             },
             "estimateIgnoresMotion": false,
             "flip": [
-                true,
-                false
+                false,
+                true
             ],
             "format": "ctb5",
             "id": "ctbx-epax-x156-4k-color",
@@ -4769,8 +4769,8 @@
             },
             "estimateIgnoresMotion": false,
             "flip": [
-                true,
-                false
+                false,
+                true
             ],
             "format": "ctb5",
             "id": "ctbx-epax-x160-8k",
@@ -4862,8 +4862,8 @@
             },
             "estimateIgnoresMotion": false,
             "flip": [
-                true,
-                false
+                false,
+                true
             ],
             "format": "ctb5",
             "id": "ctbx-epax-x1k",
@@ -4955,8 +4955,8 @@
             },
             "estimateIgnoresMotion": false,
             "flip": [
-                true,
-                false
+                false,
+                true
             ],
             "format": "ctb5",
             "id": "ctbx-hf-l1-9k",
@@ -5048,8 +5048,8 @@
             },
             "estimateIgnoresMotion": false,
             "flip": [
-                true,
-                false
+                false,
+                true
             ],
             "format": "ctb5",
             "id": "ctbx-hf-l3-14k-pro",
@@ -5141,8 +5141,8 @@
             },
             "estimateIgnoresMotion": false,
             "flip": [
-                true,
-                false
+                false,
+                true
             ],
             "format": "ctb5",
             "id": "ctbx-hf-l3-14k",
@@ -5234,8 +5234,8 @@
             },
             "estimateIgnoresMotion": false,
             "flip": [
-                true,
-                false
+                false,
+                true
             ],
             "format": "ctb5",
             "id": "ctbx-hf-l5-7k",
@@ -5327,8 +5327,8 @@
             },
             "estimateIgnoresMotion": false,
             "flip": [
-                true,
-                false
+                false,
+                true
             ],
             "format": "ctb5",
             "id": "ctbx-hf-l6-8k",
@@ -5420,8 +5420,8 @@
             },
             "estimateIgnoresMotion": false,
             "flip": [
-                true,
-                false
+                false,
+                true
             ],
             "format": "ctb5",
             "id": "ctbx-hitry-rocket-1-pro",
@@ -5513,8 +5513,8 @@
             },
             "estimateIgnoresMotion": false,
             "flip": [
-                true,
-                false
+                false,
+                true
             ],
             "format": "ctb5",
             "id": "ctbx-hitry-rocket-1",
@@ -5699,8 +5699,8 @@
             },
             "estimateIgnoresMotion": false,
             "flip": [
-                true,
-                false
+                false,
+                true
             ],
             "format": "ctb5",
             "id": "ctbx-magforms-p13",
@@ -5792,8 +5792,8 @@
             },
             "estimateIgnoresMotion": false,
             "flip": [
-                true,
-                false
+                false,
+                true
             ],
             "format": "ctb5",
             "id": "ctbx-kylin-two",
@@ -5885,8 +5885,8 @@
             },
             "estimateIgnoresMotion": false,
             "flip": [
-                true,
-                false
+                false,
+                true
             ],
             "format": "ctb5",
             "id": "ctbx-phoenix-one",
@@ -5978,8 +5978,8 @@
             },
             "estimateIgnoresMotion": false,
             "flip": [
-                true,
-                false
+                false,
+                true
             ],
             "format": "ctb5",
             "id": "ctbx-nova3d-whale2-pro",
@@ -6071,8 +6071,8 @@
             },
             "estimateIgnoresMotion": false,
             "flip": [
-                true,
-                false
+                false,
+                true
             ],
             "format": "ctb5",
             "id": "ctbx-nova3d-whale3-se",
@@ -6164,8 +6164,8 @@
             },
             "estimateIgnoresMotion": false,
             "flip": [
-                true,
-                false
+                false,
+                true
             ],
             "format": "ctb5",
             "id": "ctbx-nova3d-whale3-super-14k",
@@ -6257,8 +6257,8 @@
             },
             "estimateIgnoresMotion": false,
             "flip": [
-                true,
-                false
+                false,
+                true
             ],
             "format": "ctb5",
             "id": "ctbx-nova3d-whale3-ultar-14k",
@@ -6350,8 +6350,8 @@
             },
             "estimateIgnoresMotion": false,
             "flip": [
-                true,
-                false
+                false,
+                true
             ],
             "format": "ctb5",
             "id": "ctbx-nova3d-whale3-ultra-14k",
@@ -6443,8 +6443,8 @@
             },
             "estimateIgnoresMotion": false,
             "flip": [
-                true,
-                false
+                false,
+                true
             ],
             "format": "ctb5",
             "id": "ctbx-nova3d-whale4",
@@ -6536,8 +6536,8 @@
             },
             "estimateIgnoresMotion": false,
             "flip": [
-                true,
-                false
+                false,
+                true
             ],
             "format": "ctb5",
             "id": "ctbx-nova3d-whale3-pro",
@@ -6629,8 +6629,8 @@
             },
             "estimateIgnoresMotion": false,
             "flip": [
-                true,
-                false
+                false,
+                true
             ],
             "format": "ctb5",
             "id": "ctbx-peopoly-phenom-l",
@@ -6722,8 +6722,8 @@
             },
             "estimateIgnoresMotion": false,
             "flip": [
-                true,
-                false
+                false,
+                true
             ],
             "format": "ctb5",
             "id": "ctbx-peopoly-phenom-noir",
@@ -6815,8 +6815,8 @@
             },
             "estimateIgnoresMotion": false,
             "flip": [
-                true,
-                false
+                false,
+                true
             ],
             "format": "ctb5",
             "id": "ctbx-peopoly-phenom-prime",
@@ -6908,8 +6908,8 @@
             },
             "estimateIgnoresMotion": false,
             "flip": [
-                true,
-                false
+                false,
+                true
             ],
             "format": "ctb5",
             "id": "ctbx-peopoly-phenom-xxl",
@@ -7001,8 +7001,8 @@
             },
             "estimateIgnoresMotion": false,
             "flip": [
-                true,
-                false
+                false,
+                true
             ],
             "format": "ctb5",
             "id": "ctbx-peopoly-phenom",
@@ -7094,8 +7094,8 @@
             },
             "estimateIgnoresMotion": false,
             "flip": [
-                true,
-                false
+                false,
+                true
             ],
             "format": "ctb5",
             "id": "ctbx-phrozen-sonic-4k",
@@ -7466,8 +7466,8 @@
             },
             "estimateIgnoresMotion": false,
             "flip": [
-                true,
-                false
+                false,
+                true
             ],
             "format": "ctb5",
             "id": "ctbx-phrozen-sonic-mighty-12k",
@@ -7559,8 +7559,8 @@
             },
             "estimateIgnoresMotion": false,
             "flip": [
-                true,
-                false
+                false,
+                true
             ],
             "format": "ctb5",
             "id": "ctbx-phrozen-sonic-mighty-4k",
@@ -7652,8 +7652,8 @@
             },
             "estimateIgnoresMotion": false,
             "flip": [
-                true,
-                false
+                false,
+                true
             ],
             "format": "ctb5",
             "id": "ctbx-phrozen-sonic-mighty-8k",
@@ -7745,8 +7745,8 @@
             },
             "estimateIgnoresMotion": false,
             "flip": [
-                true,
-                false
+                false,
+                true
             ],
             "format": "ctb5",
             "id": "ctbx-phrozen-sonic-mighty-revo",
@@ -7838,8 +7838,8 @@
             },
             "estimateIgnoresMotion": false,
             "flip": [
-                true,
-                false
+                false,
+                true
             ],
             "format": "ctb5",
             "id": "ctbx-phrozen-sonic-mini-4k",
@@ -7931,8 +7931,8 @@
             },
             "estimateIgnoresMotion": false,
             "flip": [
-                true,
-                false
+                false,
+                true
             ],
             "format": "ctb5",
             "id": "ctbx-phrozen-sonic-mini-8k",
@@ -8024,8 +8024,8 @@
             },
             "estimateIgnoresMotion": false,
             "flip": [
-                true,
-                false
+                false,
+                true
             ],
             "format": "ctb5",
             "id": "ctbx-qidi-6-08-mono",
@@ -8117,8 +8117,8 @@
             },
             "estimateIgnoresMotion": false,
             "flip": [
-                true,
-                false
+                false,
+                true
             ],
             "format": "ctb5",
             "id": "ctbx-qidi-s-box",
@@ -8210,8 +8210,8 @@
             },
             "estimateIgnoresMotion": false,
             "flip": [
-                true,
-                false
+                false,
+                true
             ],
             "format": "ctb5",
             "id": "ctbx-qidi-shadow5-5s",
@@ -8303,8 +8303,8 @@
             },
             "estimateIgnoresMotion": false,
             "flip": [
-                true,
-                false
+                false,
+                true
             ],
             "format": "ctb5",
             "id": "ctbx-qidi-shadow6-0-pro",
@@ -8396,8 +8396,8 @@
             },
             "estimateIgnoresMotion": false,
             "flip": [
-                true,
-                false
+                false,
+                true
             ],
             "format": "ctb5",
             "id": "ctbx-qidi-i-box-mono",
@@ -8489,8 +8489,8 @@
             },
             "estimateIgnoresMotion": false,
             "flip": [
-                true,
-                false
+                false,
+                true
             ],
             "format": "ctb5",
             "id": "ctbx-uniformation-gk3-pro",
@@ -8582,8 +8582,8 @@
             },
             "estimateIgnoresMotion": false,
             "flip": [
-                true,
-                false
+                false,
+                true
             ],
             "format": "ctb5",
             "id": "ctbx-uniformation-gk3-ultra",
@@ -8675,8 +8675,8 @@
             },
             "estimateIgnoresMotion": false,
             "flip": [
-                true,
-                false
+                false,
+                true
             ],
             "format": "ctb5",
             "id": "ctbx-uniformation-gk3",
@@ -8768,8 +8768,8 @@
             },
             "estimateIgnoresMotion": false,
             "flip": [
-                true,
-                false
+                false,
+                true
             ],
             "format": "ctb5",
             "id": "ctbx-uniformation-gktwo",
@@ -8861,8 +8861,8 @@
             },
             "estimateIgnoresMotion": false,
             "flip": [
-                true,
-                false
+                false,
+                true
             ],
             "format": "ctb5",
             "id": "ctbx-wanhao-cgr-mini-mono",
@@ -8954,8 +8954,8 @@
             },
             "estimateIgnoresMotion": false,
             "flip": [
-                true,
-                false
+                false,
+                true
             ],
             "format": "ctb5",
             "id": "ctbx-wanhao-cgr-mono",
@@ -9047,8 +9047,8 @@
             },
             "estimateIgnoresMotion": false,
             "flip": [
-                true,
-                false
+                false,
+                true
             ],
             "format": "ctb5",
             "id": "ctbx-jamg-he-sonic-mighty-revo-16k",
@@ -9140,8 +9140,8 @@
             },
             "estimateIgnoresMotion": false,
             "flip": [
-                true,
-                false
+                false,
+                true
             ],
             "format": "ctb5",
             "id": "ctbx-phrozen-sonic-mighty-revo-16k",

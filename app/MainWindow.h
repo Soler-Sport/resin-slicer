@@ -165,6 +165,7 @@ class MainWindow : public QMainWindow {
   void rebuildPrinterTabs();
   void addPrinterToList();
   void editShortcuts();
+  void importLycheeSupports();
   void showAbout();
   void sendFeedback();
   void refreshTooltips();

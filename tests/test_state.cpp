@@ -137,50 +137,50 @@ TEST(saved_printers_get_the_corrected_image_flip_once) {
   AppState s;
   s.load();
   const rs::PrinterProfile& s16 = s.catalog.find("elegoo-saturn-4-ultra-16k")->printer;
-  CHECK(s16.flipImageX && !s16.flipImageY);
+  CHECK(!s16.flipImageX && s16.flipImageY);
   const rs::PrinterProfile& hand = s.catalog.find("elegoo-saturn-4-ultra")->printer;
   CHECK(hand.flipImageX && hand.flipImageY);
   CHECK(!s.catalog.find("elegoo-jupiter-2")->printer.flipImageX);
 
   // only once: turning it off afterwards stays off
   s.selectPrinter("elegoo-saturn-4-ultra-16k");
-  s.printer.flipImageX = false;
+  s.printer.flipImageY = false;
   s.saveCurrentPrinter();
   AppState again;
   again.load();
-  CHECK(!again.catalog.find("elegoo-saturn-4-ultra-16k")->printer.flipImageX);
+  CHECK(!again.catalog.find("elegoo-saturn-4-ultra-16k")->printer.flipImageY);
 }
 
-// Copies saved after the first correction carry the rows flipped (flip [false, true]); they take the columns flip once.
-TEST(saved_printers_move_the_flip_from_rows_to_columns_once) {
+// Copies saved after the second correction carry the columns flipped (flip [true, false]); they take the rows flip once.
+TEST(saved_printers_move_the_flip_from_columns_to_rows_once) {
   Sandbox sb;
   QDir().mkpath(sb.dir.path() + "/user");
   QFile f(sb.dir.path() + "/user/printers.json");
   CHECK(f.open(QIODevice::WriteOnly));
   f.write(R"({"printers":[
     {"id":"elegoo-saturn-4-ultra-16k","name":"S16","machineType":"ELEGOO Saturn 4 Ultra 16K","format":"ctb5","resolution":[15120,6230],
-     "size":[211.68,118.37,220],"partitions":1,"pixelBits":7,"flip":[false,true]},
+     "size":[211.68,118.37,220],"partitions":1,"pixelBits":7,"flip":[true,false]},
     {"id":"my-saturn","name":"Mine","machineType":"ELEGOO Saturn 4 Ultra","format":"ctb5","resolution":[11520,5120],
-     "size":[218.88,122.88,220],"partitions":1,"pixelBits":7,"flip":[false,true]},
+     "size":[218.88,122.88,220],"partitions":1,"pixelBits":7,"flip":[true,false]},
     {"id":"other","name":"Other","machineType":"Acme One","format":"ctb5","resolution":[1000,500],
-     "size":[100,50,80],"partitions":1,"pixelBits":7,"flip":[false,true]}]})");
+     "size":[100,50,80],"partitions":1,"pixelBits":7,"flip":[true,false]}]})");
   f.close();
   AppState s;
   s.load();
   for (const char* id : {"elegoo-saturn-4-ultra-16k", "my-saturn"}) {
     const rs::PrinterProfile& p = s.catalog.find(id)->printer;
-    CHECK(p.flipImageX && !p.flipImageY);
+    CHECK(!p.flipImageX && p.flipImageY);
   }
   const rs::PrinterProfile& other = s.catalog.find("other")->printer;  // not a Saturn: left as it is
-  CHECK(!other.flipImageX && other.flipImageY);
+  CHECK(other.flipImageX && !other.flipImageY);
 
   s.selectPrinter("my-saturn");  // a choice made afterwards stays
-  s.printer.flipImageX = false;
-  s.printer.flipImageY = true;
+  s.printer.flipImageX = true;
+  s.printer.flipImageY = false;
   s.saveCurrentPrinter();
   AppState again;
   again.load();
-  CHECK(!again.catalog.find("my-saturn")->printer.flipImageX && again.catalog.find("my-saturn")->printer.flipImageY);
+  CHECK(again.catalog.find("my-saturn")->printer.flipImageX && !again.catalog.find("my-saturn")->printer.flipImageY);
 }
 
 TEST(projector_type_and_build_area_survive_restart) {
@@ -240,7 +240,7 @@ TEST(chitubox_machines_are_converted_into_the_shipped_file) {
   s.load();
   CHECK(s.imported.entries().size() == 1 && s.importSkipped == 1);
   const rs::CatalogEntry* one = s.catalog.find("ctbx-acme-one");
-  CHECK(one && one->printer.vendor == "Acme" && one->printer.flipImageX && !one->printer.flipImageY && one->printer.ctb.projectorType == 1);
+  CHECK(one && one->printer.vendor == "Acme" && !one->printer.flipImageX && one->printer.flipImageY && one->printer.ctb.projectorType == 1);
   CHECK(s.isBuiltIn("ctbx-acme-one"));
   CHECK(!s.myPrinters.contains("ctbx-acme-one"));  // in the catalog, not in the printer tabs by itself
 

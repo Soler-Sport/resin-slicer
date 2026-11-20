@@ -374,14 +374,16 @@ QWidget* PrinterDialog::buildPrinterTab() {
   projector_->addItem("LCD_mirror");
   projector_->addItem("DLP_normal");
   projector_->addItem(u8("Своё (флажки отражения ниже)"));
-  projector_->setToolTip(u8("Normal: изображение как есть. LCD_mirror: изображение отражается по X, как у ELEGOO "
-                            "Saturn (сверено с CHITUBOX). DLP_normal: как есть, в заголовок CTB пишется тип 2 (не сверялось)."));
+  projector_->setToolTip(u8("Normal: изображение как есть. LCD_mirror: для CTB строки изображения идут в обратную "
+                            "сторону, как у ELEGOO Saturn 4 Ultra (проверено печатью), для Goo — отражение по X. DLP_normal: как "
+                            "есть, в заголовок CTB пишется тип 2 (не сверялось)."));
   // Normal / LCD_mirror / DLP_normal: the flips of the image and the projector type of the CTB header
   connect(projector_, qOverload<int>(&QComboBox::activated), this, [this](int i) {
     if (i > 2) return;
     const QSignalBlocker bx(flipX_), by(flipY_);
-    flipX_->setChecked(i == 1);
-    flipY_->setChecked(false);
+    const bool ctb = state_.printer.format == rs::FileFormat::Ctb5;
+    flipX_->setChecked(i == 1 && !ctb);
+    flipY_->setChecked(i == 1 && ctb);
     projectorType_ = static_cast<uint32_t>(i);
   });
   for (QCheckBox* c : {flipX_, flipY_}) connect(c, &QCheckBox::toggled, this, &PrinterDialog::syncProjector);
@@ -478,7 +480,7 @@ void PrinterDialog::syncProjector() {
   const bool fx = flipX_->isChecked(), fy = flipY_->isChecked();
   const bool ctb = state_.printer.format == rs::FileFormat::Ctb5;
   int i = 3;
-  if (fx && !fy && (!ctb || projectorType_ == 1)) i = 1;
+  if (ctb ? !fx && fy && projectorType_ == 1 : fx && !fy) i = 1;
   else if (!fx && !fy && ctb && projectorType_ == 2) i = 2;
   else if (!fx && !fy && (!ctb || projectorType_ == 0)) i = 0;
   projector_->setCurrentIndex(i);

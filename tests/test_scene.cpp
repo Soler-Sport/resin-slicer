@@ -420,10 +420,13 @@ TEST(supports_follow_their_model) {
   CHECK(std::fabs(sb.mn.x - mb.mn.x - 7) < 1e-9 && std::fabs(sb.mn.y - mb.mn.y + 3) < 1e-9);
   CHECK(s.plateModels(0)[0].supports == set->viewMesh() && std::fabs(s.plateModels(0)[0].supportShift.x - 7) < 1e-9);
 
-  // a turn makes them invalid; undo brings them back
+  // a turn carries them along: as many, the tips where they were on the model, the feet on the plate; undo gives
+  // back the ones from before
+  const size_t many = set->supports.size();
   s.rotateSelected(rs::Mat3::rotationZ(30), s.selectionBox().center());
-  CHECK(!s.at(i).supports && s.combinedWorld().t.size() == modelTris);
-  CHECK(s.undo() && s.at(i).supports);
+  CHECK(s.at(i).supports && s.at(i).supports->supports.size() == many);
+  CHECK(std::fabs(s.supportWorld(i).bounds().mn.z) < 1e-9);
+  CHECK(s.undo() && s.at(i).supports == set);
   CHECK(s.clearSupports({i}) == 1 && !s.at(i).supports);
   CHECK(s.undo() && s.at(i).supports);
 

@@ -863,14 +863,13 @@ TEST(catalog_builtin_and_override) {
   CHECK(!cat.loadText("{ not json", err));
 }
 
-// The columns of a Saturn image run from the right of the plate to its left, seen from the front, and the rows from
-// the back to the front (checked against a CHITUBOX slice of a triangle on the Saturn 4 Ultra 16K: its flat side,
-// on the left of the plate, lies in the last columns). Written the other way round, every print comes out mirrored.
-TEST(saturn_columns_run_from_right_to_left) {
+// The rows of a Saturn image run the other way, the columns as they are: a cube printed on the 12K with the columns
+// flipped instead came out turned half round (both axes wrong), and one with neither flipped came out mirrored.
+TEST(saturn_rows_are_flipped) {
   Catalog cat = shippedCatalog();
   for (const char* id : {"elegoo-saturn-4-ultra", "elegoo-saturn-4-ultra-16k"}) {
     const CatalogEntry* e = cat.find(id);
-    CHECK(e && e->printer.flipImageX && !e->printer.flipImageY);
+    CHECK(e && !e->printer.flipImageX && e->printer.flipImageY);
   }
   SliceJobInput in;
   in.mesh = Mesh::makeBox(10, 10, 1);
@@ -897,8 +896,8 @@ TEST(saturn_columns_run_from_right_to_left) {
         minCol = std::min(minCol, x);
         maxCol = std::max(maxCol, x);
       }
-  CHECK(std::abs((minRow + maxRow) / 2 - (311 - 158)) <= 2);  // +30 mm (back) is 158 rows before the middle row
-  CHECK(std::abs((minCol + maxCol) / 2 - (756 - 286)) <= 2);  // +40 mm (right) is 286 columns before the middle
+  CHECK(std::abs((minRow + maxRow) / 2 - (311 + 158)) <= 2);  // +30 mm (back) is 158 rows after the middle row
+  CHECK(std::abs((minCol + maxCol) / 2 - (756 + 286)) <= 2);  // +40 mm (right) is 286 columns after the middle
 }
 
 TEST(build_area_offsets) {
@@ -1161,6 +1160,79 @@ std::string lycheeScene(const char* hashKey = "lysHash", bool extras = false) {
 
 }  // namespace
 
+// A Lychee settings backup with one size of the user's (a square base), its favourite and one auto-support preset.
+TEST(lychee_settings_backup) {
+  Pack p;
+  p.map(2);
+  p.key("SUPPORT_PRESETS");
+  p.map(2);
+  p.key("settings.supports.supportsPresets.presets");
+  p.map(1);
+  p.key("sp14");
+  p.map(2);
+  p.key("name"); p.str("cone 19-30");
+  p.key("settings");
+  p.map(2);
+  p.key("tip");
+  p.map(5);
+  p.key("type"); p.str("cone");
+  p.key("pointDiameter"); p.num(0.19);
+  p.key("diameter"); p.num(0.6);
+  p.key("length"); p.num(1.5);
+  p.key("breakPoint"); p.num(0.3);
+  p.key("base");
+  p.map(4);
+  p.key("type"); p.str("cube");
+  p.key("diameter"); p.num(3);
+  p.key("length"); p.num(0.15);
+  p.key("joinCone"); p.num(0.92);
+  p.key("settings.supports.supportsPresets.favorites");
+  p.map(1);
+  p.key("fav1"); p.str("sp14");
+  p.key("AUTO_SUPPORT_PRESET");
+  p.map(1);
+  p.key("settings.autosupportPresets.byId");
+  p.map(1);
+  p.key("asp0");
+  p.map(4);
+  p.key("name"); p.str("Default");
+  p.key("island");
+  p.map(1);
+  p.key("smallIslandSettings");
+  p.map(3);
+  p.key("minArea"); p.map(2); p.key("unit"); p.str("mm2"); p.key("value"); p.num(0.5);
+  p.key("densityValue"); p.map(2); p.key("unit"); p.str("mm"); p.key("value"); p.num(1.3);
+  p.key("preset"); p.str("sp14");
+  p.key("overhang");
+  p.map(1);
+  p.key("largeOverhangPreset");
+  p.map(3);
+  p.key("preset"); p.str("spl2");
+  p.key("minSpacing"); p.map(2); p.key("unit"); p.str("mm"); p.key("value"); p.num(1.8);
+  p.key("maxSpacing"); p.map(2); p.key("unit"); p.str("mm"); p.key("value"); p.num(3.3);
+  p.key("misc");
+  p.map(1);
+  p.key("autolift"); p.boolean(false);
+  const std::string keyed = lycheeKeyed(p.b);
+  LycheeSupportSettings s;
+  std::string err;
+  CHECK(parseLycheeSettings(std::vector<uint8_t>(keyed.begin(), keyed.end()), s, err));
+  CHECK(s.sizes.size() == 1 && s.sizes[0].id == "lyx-sp14" && s.sizes[0].name == "cone 19-30");
+  CHECK(s.sizes[0].contactD == 0.19 && s.sizes[0].tipD == 0.6 && s.sizes[0].columnD == 0.6 && s.sizes[0].breakD == 0.3);
+  CHECK(s.sizes[0].baseD == 3 && s.sizes[0].baseH == 0.15 && s.sizes[0].coneH == 0.92);
+  CHECK(s.notRound.size() == 1 && s.favorites == std::vector<std::string>{"lyx-sp14"});
+  CHECK(s.presets.size() == 1 && s.presets[0].id == "asp0" && !s.presets[0].autolift);
+  CHECK(s.presets[0].islandClasses[0].from == 0.5 && s.presets[0].islandClasses[0].spacing == 1.3 &&
+        s.presets[0].islandClasses[0].size == "lyx-sp14");
+  CHECK(s.presets[0].overhangClasses[2].spacing == 1.8 && s.presets[0].overhangClasses[2].size == "spl2");
+  // other keyed data is not a settings backup
+  Pack q;
+  q.map(1);
+  q.key("x"); q.num(1);
+  const std::string other = lycheeKeyed(q.b);
+  CHECK(!parseLycheeSettings(std::vector<uint8_t>(other.begin(), other.end()), s, err));
+}
+
 // A Lychee project laid out like the sample files: the archive table, the scene and one mesh.
 TEST(lychee_projects) {
   const Mesh box = Mesh::makeBox(10, 20, 30);  // z from 0 to 30; Lychee keeps meshes centred on their boxes
@@ -1334,11 +1406,11 @@ TEST(chitubox_machine_files) {
   CHECK(!readChituboxMachine(other, "Folder", e, why, &unsupported) && unsupported && why == "pwmx, cxdlp");
   CHECK(!readChituboxMachine("{ broken", "Folder", e, why, &unsupported) && !unsupported);
 
-  // the converted machines shipped with the program read as a catalog, Saturns mirrored in X like the calibrated ones
+  // the converted machines shipped with the program read as a catalog, LCD_mirror with the rows flipped like the Saturns
   Catalog built;
   CHECK(built.loadFile(RS_DATA_DIR "/printers/chitubox/machines.json", why) && built.entries().size() > 50);
   for (const CatalogEntry& m : built.entries())
-    if (m.printer.format == FileFormat::Ctb5 && m.printer.ctb.projectorType == 1) CHECK(m.printer.flipImageX && !m.printer.flipImageY);
+    if (m.printer.format == FileFormat::Ctb5 && m.printer.ctb.projectorType == 1) CHECK(!m.printer.flipImageX && m.printer.flipImageY);
 }
 
 TEST(ctb_end_to_end_small_printer) {
@@ -2395,6 +2467,48 @@ TEST(a_joined_support_ends_on_the_other_column_without_a_foot) {
   CHECK(m.bounds().mx.x > 4);                // it does reach the other column
   const Support moved = moveSupportTip(s, {1, 0, 12}, {0, 0, -1});
   CHECK(moved.knee.x == moved.tipJoin.x && moved.knee.z == moved.tipJoin.z && moved.base.x == 4);  // one straight part
+}
+
+// A support joined into one of two columns has no column of its own: it neither gets braces nor stands between them.
+TEST(a_joined_support_does_not_block_braces) {
+  auto pillar = [](double x) {
+    Support s;
+    s.size = defaultSupportCatalog().sizes.front();
+    s.tip = {x, 0, 22};
+    s.tipJoin = s.knee = {x, 0, 20};
+    s.base = {x, 0, 0};
+    return s;
+  };
+  Support joined = pillar(4);  // its tip between the two, its slanted part into the second
+  joined.joined = true;
+  joined.base = {8, 0, 12};
+  BraceOptions o;
+  o.only = {0, 1};
+  CHECK(makeBraces({}, {pillar(0), pillar(8), joined}, o).size() > 0);
+  RaftOptions r;
+  r.shape = RaftShape::Rect;
+  CHECK(makeRaft({pillar(0), joined}, {}, r).bounds().mx.x < 7);  // no base disc for the joined one (that would reach 9.5)
+}
+
+TEST(supports_follow_a_model_turned) {
+  Support pillar;
+  pillar.size = defaultSupportCatalog().sizes.front();
+  pillar.tip = {10, 0, 12};
+  pillar.tipJoin = pillar.knee = {10, 0, 10};
+  pillar.base = {10, 0, 0};
+  Support brace;
+  brace.brace = brace.onModel = true;
+  brace.tip = brace.tipJoin = brace.knee = {10, 0, 5};
+  brace.base = {12, 0, 5};
+  // a quarter turn about the vertical through the origin
+  const auto turn = [](const Vec3& p) { return Vec3{-p.y, p.x, p.z}; };
+  const std::vector<Support> out = carrySupports({}, {pillar, brace}, turn);
+  CHECK(out.size() == 1);  // the brace goes
+  CHECK(std::fabs(out[0].tip.x) < 1e-9 && std::fabs(out[0].tip.y - 10) < 1e-9 && out[0].tip.z == 12);
+  CHECK(std::fabs(out[0].base.y - 10) < 1e-9 && out[0].base.z == 0 && !out[0].onModel);  // straight down to the plate
+  // laid on its side so that the tip comes down to the plate: nothing to carry
+  const auto down = [](const Vec3& p) { return Vec3{p.x, p.y, p.z - 11}; };
+  CHECK(carrySupports({}, {pillar}, down).empty());
 }
 
 TEST(supports_follow_a_model_raised_or_lowered) {

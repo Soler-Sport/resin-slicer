@@ -50,6 +50,7 @@
 #include <QThread>
 #include <QVBoxLayout>
 #include <QDesktopServices>
+#include <QStandardPaths>
 #include <QJsonDocument>
 #include <QPlainTextEdit>
 #include <QSysInfo>
@@ -1594,6 +1595,8 @@ void MainWindow::buildCommands() {
   addCmd(mFile, gFile, "file.open", u8("Открыть модели…"), "Ctrl+O", [this] { openFiles(); });
   addCmd(mFile, gFile, "file.openFolder", u8("Открыть папку с моделями…"), "Ctrl+Shift+O", [this] { openFolder(); });
   addCmd(mFile, gFile, "file.export", u8("Экспорт STL…"), "Ctrl+E", [this] { exportStl(); });
+  addCmd(mFile, gFile, "support.importLychee", u8("Импорт профилей поддержек из Lychee…"), "",
+         [this] { importLycheeSupports(); }, false);
   addCmd(mFile, gFile, "calib.matrix", u8("Калибровка: матрица экспозиций…"), "", [this] { calibrationDialog(); }, false);
   mFile->addSeparator();
   addCmd(mFile, gFile, "printer.add", u8("Добавить принтер…"), "", [this] { addPrinterToList(); }, false);
@@ -1963,6 +1966,81 @@ void MainWindow::showAbout() {
                QString::fromLatin1(state_.printer.format == rs::FileFormat::Ctb5 ? "CTB v5" : "Goo v5.1"))
           .arg(state_.catalog.entries().size());
   QMessageBox::about(this, u8("О программе"), text);
+}
+
+static std::vector<std::pair<QString, QString>> sizeItems(const rs::SupportCatalog& cat);
+
+// The sizes and auto-support presets of a Lychee settings backup into the catalog: those with an id we have replace
+// it, the others are added.
+static void mergeLycheeSupports(rs::SupportCatalog& cat, const rs::LycheeSupportSettings& l) {
+  for (const rs::SupportSize& z : l.sizes) {
+    rs::SupportSize* e = const_cast<rs::SupportSize*>(cat.size(z.id));
+    if (e) *e = z;
+    else cat.sizes.push_back(z);
+  }
+  for (const rs::AutoSupportPreset& p : l.presets) {
+    rs::AutoSupportPreset* e = const_cast<rs::AutoSupportPreset*>(cat.preset(p.id));
+    if (e) *e = p;
+    else cat.presets.push_back(p);
+  }
+}
+
+// Settings > Backup of Lychee (.lyx): its support sizes and auto-support presets join ours, and the file is kept in the
+// data folder so that they come in at every start (importing again replaces it). What was edited here in those sizes
+// and presets gives way to the imported values.
+void MainWindow::importLycheeSupports() {
+  const QString docs = QStandardPaths::writableLocation(QStandardPaths::DocumentsLocation);
+  const QString start = QDir(docs).exists("Lychee Slicer") ? QDir(docs).filePath("Lychee Slicer") : docs;
+  const QString path = QFileDialog::getOpenFileName(this, u8("Импорт профилей поддержек из Lychee"), start,
+                                                    u8("Настройки Lychee (*.lyx)"));
+  if (path.isEmpty()) return;
+  rs::LycheeSupportSettings l;
+  std::string err;
+  if (!rs::loadLycheeSettings(path.toStdString(), l, err)) {
+    QMessageBox::warning(this, u8("Импорт из Lychee"), u8("Файл не прочитан: %1").arg(QString::fromStdString(err)));
+    return;
+  }
+  const QString dir = QDir(userDataDir()).filePath("supports"), kept = QDir(dir).filePath("lychee.lyx");
+  QDir().mkpath(dir);
+  if (QFileInfo(path).absoluteFilePath() != QFileInfo(kept).absoluteFilePath()) {
+    QFile::remove(kept);
+    if (!QFile::copy(path, kept))
+      QMessageBox::warning(this, u8("Импорт из Lychee"), u8("Не удалось сохранить копию в %1: после перезапуска профилей не будет").arg(kept));
+  }
+  QSettings st = appSettings();
+  for (const rs::SupportSize& z : l.sizes) st.remove("supports/size/" + QString::fromStdString(z.id));
+  for (const rs::AutoSupportPreset& p : l.presets) st.remove("supports/preset/" + QString::fromStdString(p.id));
+  if (!l.favorites.empty()) {
+    QStringList fav;
+    for (const std::string& id : l.favorites) fav << QString::fromStdString(id);
+    st.setValue("supports/favorites/size", fav);
+  }
+  mergeLycheeSupports(supportCat_, l);
+  mergeLycheeSupports(supportCatDefault_, l);  // the imported values are what "reset" goes back to
+  // the lists show them now
+  auto refill = [](QComboBox* c, const std::vector<std::pair<QString, QString>>& items) {
+    const QString cur = c->currentData().toString();
+    {
+      QSignalBlocker b(c);
+      c->clear();
+      for (const auto& [name, id] : items) c->addItem(name, id);
+      c->setCurrentIndex(std::max(0, c->findData(cur)));
+    }
+    emit c->currentIndexChanged(c->currentIndex());
+    if (c->count() > 0) emit c->model()->dataChanged(c->model()->index(0, 0), c->model()->index(c->count() - 1, 0));  // the chips
+  };
+  const std::vector<std::pair<QString, QString>> sizes = sizeItems(supportCat_);
+  std::vector<std::pair<QString, QString>> presets;
+  for (const rs::AutoSupportPreset& p : supportCat_.presets) presets.push_back({QString::fromStdString(p.name), QString::fromStdString(p.id)});
+  refill(supSize_, sizes);
+  refill(supPreset_, presets);
+  QString line = u8("Из Lychee: размеров поддержек %1, пресетов автоподдержек %2").arg(l.sizes.size()).arg(l.presets.size());
+  if (!l.notRound.empty()) {
+    QStringList names;
+    for (const std::string& n : l.notRound) names << QString::fromStdString(n);
+    line += "\n" + u8("Не конус и не цилиндр в Lychee, у нас будут круглыми: %1").arg(names.join(", "));
+  }
+  QMessageBox::information(this, u8("Импорт из Lychee"), line);
 }
 
 // A letter to the author, written here and sent from the user's own mail program (nothing leaves without them
@@ -3326,6 +3404,17 @@ struct MainWindow::SupportJob {
   }
 };
 
+static void mergeLycheeSupports(rs::SupportCatalog& cat, const rs::LycheeSupportSettings& l);
+
+// The support profiles as the list shows them (name, id): the user's own first, then the built-in ones.
+static std::vector<std::pair<QString, QString>> sizeItems(const rs::SupportCatalog& cat) {
+  std::vector<std::pair<QString, QString>> own, builtIn;
+  for (const rs::SupportSize& z : cat.sizes)
+    (z.id.rfind("lyx-", 0) == 0 ? own : builtIn).push_back({QString::fromStdString(z.name), QString::fromStdString(z.id)});
+  own.insert(own.end(), builtIn.begin(), builtIn.end());
+  return own;
+}
+
 QWidget* MainWindow::buildSupportPage(QWidget* header) {
   supportCat_ = rs::defaultSupportCatalog();
   const QString file = QDir(QCoreApplication::applicationDirPath()).filePath("supports/supports.json");
@@ -3335,6 +3424,15 @@ QWidget* MainWindow::buildSupportPage(QWidget* header) {
       qWarning("supports file %s: %s", qPrintable(file), err.c_str());
   }
 
+  {  // support profiles imported from Lychee
+    rs::LycheeSupportSettings l;
+    std::string err;
+    const QString lyx = QDir(userDataDir()).filePath("supports/lychee.lyx");
+    if (QFileInfo::exists(lyx)) {
+      if (rs::loadLycheeSettings(lyx.toStdString(), l, err)) mergeLycheeSupports(supportCat_, l);
+      else qWarning("%s: %s", qPrintable(lyx), err.c_str());
+    }
+  }
   supportCatDefault_ = supportCat_;
   {  // what the user changed in the sizes stays changed
     const QSettings st = appSettings();
@@ -3367,8 +3465,24 @@ QWidget* MainWindow::buildSupportPage(QWidget* header) {
   f->setContentsMargins(14, 2, 12, 8);
   f->setSpacing(6);
 
+  // the settings of the automatic supports: a box of their own, folded, next to the button that runs them
+  auto* autoBox = new QGroupBox(u8("Автоподдержки"));
+  autoBox->setCheckable(true);
+  autoBox->setChecked(appSettings().value("supports/autoOpen", false).toBool());
+  auto* autoOuter = new QVBoxLayout(autoBox);
+  autoOuter->setContentsMargins(4, 18, 4, 6);  // the title of the box stands in the top margin
+  auto* autoBody = new QWidget;
+  auto* av = new QVBoxLayout(autoBody);
+  av->setContentsMargins(0, 0, 0, 0);
+  av->setSpacing(4);
+  autoOuter->addWidget(autoBody);
+  autoBody->setVisible(autoBox->isChecked());
+  connect(autoBox, &QGroupBox::toggled, autoBody, [autoBody](bool on) {
+    autoBody->setVisible(on);
+    appSettings().setValue("supports/autoOpen", on);
+  });
   auto* pr = new QHBoxLayout;
-  pr->addWidget(new QLabel(u8("Пресет")));
+  pr->addWidget(new QLabel(u8("Набор")));
   supPreset_ = new QComboBox;
   for (const rs::AutoSupportPreset& p : supportCat_.presets)
     supPreset_->addItem(QString::fromStdString(p.name), QString::fromStdString(p.id));
@@ -3376,8 +3490,8 @@ QWidget* MainWindow::buildSupportPage(QWidget* header) {
   QToolButton* presetStar = nullptr;
   QWidget* presetChips = favoriteChips(supPreset_, "preset", presetStar);
   pr->addWidget(presetStar);
-  f->addLayout(pr);
-  f->addWidget(presetChips);
+  av->addLayout(pr);
+  av->addWidget(presetChips);
 
   supIslands_ = new QCheckBox(u8("Острова"));
   supIslands_->setToolTip(u8("Участки слоя, под которыми ничего нет: они висят в воздухе"));
@@ -3457,8 +3571,8 @@ QWidget* MainWindow::buildSupportPage(QWidget* header) {
       supportPresetChanged();
     });
     pr->addWidget(reset);  // next to the preset whose numbers it brings back: the tabs get the whole width
-    f->addWidget(autoTab);
-    f->addWidget(autoStack);
+    av->addWidget(autoTab);
+    av->addWidget(autoStack);
   }
 
   // supports by hand
@@ -3477,10 +3591,9 @@ QWidget* MainWindow::buildSupportPage(QWidget* header) {
   manual->setObjectName("muted");
   manual->setWordWrap(true);
   auto* sr = new QHBoxLayout;
-  sr->addWidget(new QLabel(u8("Размер")));
+  sr->addWidget(new QLabel(u8("Профиль")));
   supSize_ = new QComboBox;
-  for (const rs::SupportSize& z : supportCat_.sizes)
-    supSize_->addItem(QString::fromStdString(z.name), QString::fromStdString(z.id));
+  for (const auto& [name, id] : sizeItems(supportCat_)) supSize_->addItem(name, id);
   supSize_->setCurrentIndex(std::max(0, supSize_->findData(QString("spl1"))));
   for (QComboBox* c : {supPreset_, supSize_}) {  // a long name must not widen the panel
     c->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
@@ -3490,6 +3603,11 @@ QWidget* MainWindow::buildSupportPage(QWidget* header) {
   QToolButton* sizeStar = nullptr;
   QWidget* sizeChips = favoriteChips(supSize_, "size", sizeStar);
   sr->addWidget(sizeStar);
+  auto* sizeImport = new QToolButton;
+  sizeImport->setText(QStringLiteral("⤓"));
+  sizeImport->setToolTip(u8("Импорт профилей поддержек из Lychee (.lyx)"));
+  sr->addWidget(sizeImport);
+  connect(sizeImport, &QToolButton::clicked, this, [this] { runCommand("support.importLychee"); });
   auto* sizeName = new QToolButton;
   sizeName->setText(QStringLiteral("✎"));
   sizeName->setToolTip(u8("Переименовать размер"));
@@ -3505,7 +3623,6 @@ QWidget* MainWindow::buildSupportPage(QWidget* header) {
     supSize_->setItemText(supSize_->currentIndex(), name);
     appSettings().setValue(QString("supports/size/%1/name").arg(id), name);
   });
-  f->addSpacing(4);
   f->addWidget(manual);
   f->addLayout(sr);
   f->addWidget(sizeChips);
@@ -3526,7 +3643,7 @@ QWidget* MainWindow::buildSupportPage(QWidget* header) {
   sizeApply_->setSingleShot(true);
   sizeApply_->setInterval(350);
   connect(sizeApply_, &QTimer::timeout, this, &MainWindow::sizeEdited);
-  supParams_ = new QGroupBox(u8("Параметры размера"));
+  supParams_ = new QGroupBox(u8("Параметры профиля"));
   supParams_->setCheckable(true);
   supParams_->setChecked(appSettings().value("supports/paramsOpen", true).toBool());
   auto* pv = new QVBoxLayout(supParams_);
@@ -3689,6 +3806,7 @@ QWidget* MainWindow::buildSupportPage(QWidget* header) {
   tips_.push_back({supRun_, "support.auto"});
   tips_.push_back({clear, "support.clear"});
   f->addSpacing(4);
+  f->addWidget(autoBox);
   f->addWidget(supRun_);
   f->addWidget(clear);
   supInfo_ = new QLabel;
@@ -4482,7 +4600,7 @@ void MainWindow::refreshSizeEditor() {
   if (sizeBoxes_.empty()) return;
   rs::SupportSize z;
   const bool picked = sizeSource(z);
-  supParams_->setTitle(picked ? u8("Параметры выбранных поддержек") : u8("Параметры размера"));
+  supParams_->setTitle(picked ? u8("Параметры выбранных поддержек") : u8("Параметры профиля"));
   sizeBusy_ = true;
   for (const SizeField& f : sizeFields(z))
     for (const auto& [key, box] : sizeBoxes_)

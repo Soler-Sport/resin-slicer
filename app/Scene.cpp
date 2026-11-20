@@ -46,7 +46,35 @@ void placeItem(ModelItem& it) {
       return std::fabs(a.x - b.x) < 1e-9 && std::fabs(a.y - b.y) < 1e-9 && std::fabs(a.z - b.z) < 1e-9;
     };
     if (!same(s->rotationDeg, it.pl.rotationDeg) || !same(s->scale, it.pl.scale)) {
-      it.supports.reset();
+      // turned or scaled: the supports go with it (columns made anew straight down), braces go
+      rs::Placement was{{s->x, s->y, 0}, s->rotationDeg, s->scale};
+      was.position.z = s->lift - it.base->placed({{0, 0, 0}, s->rotationDeg, s->scale}).bounds().mn.z;
+      auto set = std::make_shared<SupportSet>(*s);
+      set->unlifted.reset();
+      for (const rs::Support& w : s->supports) countSupport(set->report, w, -1);
+      const rs::Placement now = it.pl;
+      set->supports = rs::carrySupports(it.world, s->supports, [&](const rs::Vec3& p) {
+        return rs::placePoint(now, rs::unplacePoint(was, p));
+      });
+      for (const rs::Support& w : set->supports) countSupport(set->report, w, +1);
+      set->rotationDeg = it.pl.rotationDeg;
+      set->scale = it.pl.scale;
+      set->x = it.pl.position.x;
+      set->y = it.pl.position.y;
+      set->lift = it.lift;
+      if (set->raft && set->raftShape == static_cast<int>(rs::RaftShape::Hull)) {  // the outline of the model turned too
+        std::vector<rs::Vec2> pts;
+        pts.reserve(it.world.v.size());
+        for (const rs::Vec3& v : it.world.v) pts.push_back({v.x, v.y});
+        set->footprint = rs::convexHull(std::move(pts));
+      }
+      if (set->raft && it.lift < set->raftThickness - 1e-9) set->raft = false;
+      if (set->supports.empty() && !set->raft) {
+        it.supports.reset();
+      } else {
+        set->mesh = supportSetMesh(*set);
+        it.supports = std::move(set);
+      }
     } else if (std::fabs(s->lift - it.lift) > 1e-9) {
       const std::shared_ptr<const SupportSet> from = s->unlifted ? s->unlifted : it.supports;
       if (std::fabs(from->lift - it.lift) <= 1e-9) {

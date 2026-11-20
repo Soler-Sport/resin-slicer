@@ -196,8 +196,8 @@ bool readChituboxMachine(const std::string& raw, const std::string& folderVendor
     why = "no resolution or size";
     return false;
   }
-  // Normal 0, LCD_mirror 1, DLP_normal 2. CTB: the columns of the image run the other way on a mirrored LCD (checked
-  // against CHITUBOX on the Saturn 4 Ultra 16K) and the type goes to the header; Goo carries the mirror as a header flag.
+  // Normal 0, LCD_mirror 1, DLP_normal 2. CTB: the rows of the image run the other way on a mirrored LCD (checked by
+  // prints on the Saturn 4 Ultra 12K and 16K) and the type goes to the header; Goo carries the mirror as a header flag.
   const int projector = static_cast<int>(num(&pi, "projecttype", 1));
   p.originShiftX = p.originShiftY = 0;
   p.layerOverheadSec = 0;
@@ -208,8 +208,8 @@ bool readChituboxMachine(const std::string& raw, const std::string& folderVendor
     p.pixelBitWidth = 7;
     p.ctb.projectorType = static_cast<uint32_t>(projector);
     p.mirrorX = p.mirrorY = false;
-    p.flipImageX = projector == 1;
-    p.flipImageY = false;
+    p.flipImageX = false;
+    p.flipImageY = projector == 1;
   } else {
     p.format = FileFormat::Goo51;
     p.partitions = 1;

@@ -288,7 +288,9 @@ bool parseLycheeProject(const std::vector<uint8_t>& d, LycheeProject& out, std::
   return true;
 }
 
-bool loadLycheeProject(const std::string& path, LycheeProject& out, std::string& err) {
+namespace {
+
+bool readFile(const std::string& path, std::vector<uint8_t>& data, std::string& err) {
   std::ifstream f(fsPath(path), std::ios::binary);
   if (!f) {
     err = "cannot open file: " + path;
@@ -301,12 +303,135 @@ bool loadLycheeProject(const std::string& path, LycheeProject& out, std::string&
     err = "cannot read file: " + path;
     return false;
   }
-  std::vector<uint8_t> data(static_cast<size_t>(n));
+  data.resize(static_cast<size_t>(n));
   if (n > 0 && !f.read(reinterpret_cast<char*>(data.data()), n)) {
     err = "cannot read file: " + path;
     return false;
   }
-  return parseLycheeProject(data, out, err);
+  return true;
+}
+
+// A value of the auto-support settings: a number, or {"unit": ..., "value": number}.
+double setting(const Json* j, const char* key, double def) {
+  const Json* v = child(j, key);
+  if (v && v->type == Json::Obj) v = v->find("value");
+  return v && v->type == Json::Num && std::isfinite(v->n) ? v->n : def;
+}
+
+// One size from Lychee's settings of a support (tip, base, baseTip, mid).
+SupportSize lycheeSize(const Json& set, const std::string& id, const std::string& name, std::vector<std::string>& notRound) {
+  SupportSize s;
+  s.id = id;
+  s.name = name;
+  const Json *tip = child(&set, "tip"), *base = child(&set, "base"), *baseTip = child(&set, "baseTip"), *mid = child(&set, "mid");
+  s.contactD = size(tip, "pointDiameter", s.contactD, 0.02, 20);
+  s.tipD = s.columnD = size(tip, "diameter", s.tipD, 0.05, 20);  // the column is as thick as the tip's wide end
+  s.tipLength = size(tip, "length", s.tipLength, 0.01, 100);
+  s.breakD = size(tip, "breakPoint", 0, 0, 20);
+  s.penetration = size(tip, "penetration", s.penetration, 0, 5);
+  s.baseD = size(base, "diameter", s.baseD, 0.1, 200);
+  s.baseH = size(base, "length", s.baseH, 0.01, 50);
+  s.coneH = size(base, "joinCone", s.coneH, 0.05, 10);
+  s.baseTipContactD = size(baseTip, "pointDiameter", s.baseTipContactD, 0.02, 20);
+  s.baseTipD = size(baseTip, "diameter", s.baseTipD, 0.05, 20);
+  s.baseTipLength = size(baseTip, "length", s.baseTipLength, 0.01, 100);
+  auto is = [](const Json* part, const char* type) {
+    const Json* t = child(part, "type");
+    return !t || t->type != Json::Str || t->s == type;
+  };
+  if (!is(tip, "cone") || !is(baseTip, "cone") || !is(base, "cylinder") || !is(mid, "cylinder")) notRound.push_back(name);
+  return s;
+}
+
+}  // namespace
+
+bool loadLycheeProject(const std::string& path, LycheeProject& out, std::string& err) {
+  std::vector<uint8_t> data;
+  return readFile(path, data, err) && parseLycheeProject(data, out, err);
+}
+
+bool loadLycheeSettings(const std::string& path, LycheeSupportSettings& out, std::string& err) {
+  std::vector<uint8_t> data;
+  return readFile(path, data, err) && parseLycheeSettings(data, out, err);
+}
+
+bool parseLycheeSettings(const std::vector<uint8_t>& d, LycheeSupportSettings& out, std::string& err) {
+  out = {};
+  std::vector<uint8_t> plain(d.size());
+  for (size_t i = 0; i < d.size(); ++i)
+    plain[i] = static_cast<uint8_t>(d[i] - static_cast<uint8_t>(kSceneKey[i % kSceneKeyLength]));
+  Json root;
+  if (!parseMsgpack(plain.data(), plain.size(), root, err) || root.type != Json::Obj) {
+    err = "not a Lychee settings backup (.lyx)" + (err.empty() ? std::string() : ": " + err);
+    return false;
+  }
+  const Json* sp = child(&root, "SUPPORT_PRESETS");
+  const Json* asp = child(child(&root, "AUTO_SUPPORT_PRESET"), "settings.autosupportPresets.byId");
+  if (!sp && !asp) {
+    err = "no support settings in this Lychee file";
+    return false;
+  }
+  // Light, Medium and Heavy, then the user's own sizes
+  const char* builtIn[][3] = {{"settings.supports.supportLight", "spl0", "Light"},
+                              {"settings.supports.supportMedium", "spl1", "Medium"},
+                              {"settings.supports.supportHeavy", "spl2", "Heavy"}};
+  for (const auto& b : builtIn)
+    if (const Json* set = child(sp, b[0]); set && set->type == Json::Obj) out.sizes.push_back(lycheeSize(*set, b[1], b[2], out.notRound));
+  if (const Json* own = child(sp, "settings.supports.supportsPresets.presets"); own && own->type == Json::Obj)
+    for (const auto& [id, e] : own->o) {
+      const Json* set = child(&e, "settings");
+      if (set && set->type == Json::Obj) out.sizes.push_back(lycheeSize(*set, "lyx-" + id, e.str("name", id), out.notRound));
+    }
+  // Lychee's own sizes keep their ids (spl...), the user's get the prefix
+  auto ours = [](const std::string& id) { return id.rfind("spl", 0) == 0 ? id : "lyx-" + id; };
+  auto sizeId = [&](const Json* j) {
+    const std::string id = j && j->type == Json::Obj ? j->str("preset", "") : std::string();
+    return id.empty() ? id : ours(id);
+  };
+  if (const Json* fav = child(sp, "settings.supports.supportsPresets.favorites"); fav && fav->type == Json::Obj)
+    for (const auto& [slot, id] : fav->o)
+      if (id.type == Json::Str && !id.s.empty()) out.favorites.push_back(ours(id.s));
+  if (asp && asp->type == Json::Obj)
+    for (const auto& [id, e] : asp->o) {
+      if (e.type != Json::Obj || !e.find("island")) continue;  // "dependencies" is not a preset
+      AutoSupportPreset p;
+      p.id = id;
+      p.name = e.str("name", id);
+      const Json *island = child(&e, "island"), *overhang = child(&e, "overhang"), *stab = child(&e, "stabilization"),
+                 *misc = child(&e, "misc");
+      const char* islandKeys[] = {"smallIslandSettings", "mediumIslandSettings", "largeIslandSettings"};
+      p.islands = false;
+      for (size_t k = 0; k < 3; ++k) {
+        const Json* c = child(island, islandKeys[k]);
+        p.islands |= c && c->boolean("enabled", true);
+        const std::string z = sizeId(c);
+        p.islandClasses[k] = {setting(c, "minArea", p.islandClasses[k].from), setting(c, "densityValue", p.islandClasses[k].spacing),
+                              z.empty() ? p.islandClasses[k].size : z};
+      }
+      // an overhang class spaces its points between the min and max spacing: the small ones furthest apart
+      const char* overKeys[] = {"smallOverhangPreset", "mediumOverhangPreset", "largeOverhangPreset"};
+      for (size_t k = 0; k < 3; ++k) {
+        const Json* c = child(overhang, overKeys[k]);
+        const double lo = setting(c, "minSpacing", 1.8), hi = setting(c, "maxSpacing", 3.3);
+        const std::string z = sizeId(c);
+        p.overhangClasses[k] = {setting(c, "minSupportedVolume", p.overhangClasses[k].from), k == 0 ? hi : k == 1 ? (lo + hi) / 2 : lo,
+                                z.empty() ? p.overhangClasses[k].size : z};
+      }
+      p.overhangs = overhang && overhang->boolean("enabled", true);
+      p.ignoreOverhangUnder = setting(overhang, "ignoreOverhangUnderDegree", p.ignoreOverhangUnder);
+      p.overhangMinArea = setting(overhang, "minArea", p.overhangMinArea);
+      p.stabilization = stab && stab->boolean("enabled", true);
+      p.stabilizationDensity = setting(stab, "densityValue", p.stabilizationDensity);
+      p.stabilizationMinArea = setting(stab, "minArea", p.stabilizationMinArea);
+      p.stabilizationAngle = setting(stab, "angleThreshold", p.stabilizationAngle);
+      if (const std::string z = sizeId(stab); !z.empty()) p.stabilizationSize = z;
+      p.searchGround = setting(misc, "searchForGround", p.searchGround);
+      p.onlyOnGround = misc && misc->boolean("onlyOnGround", p.onlyOnGround);
+      p.autolift = misc ? misc->boolean("autolift", p.autolift) : p.autolift;
+      p.liftHeight = setting(misc, "autoliftDistanceToGround", p.liftHeight);
+      out.presets.push_back(p);
+    }
+  return true;
 }
 
 std::vector<Support> lycheeSupports(const LycheeObject& o, const Vec3& shift) {

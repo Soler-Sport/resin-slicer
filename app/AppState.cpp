@@ -232,13 +232,13 @@ void repairSavedFlips(const rs::Catalog& shipped) {
   writeObject(printersPath(), root);
 }
 
-// The first correction flipped the rows (Y), but a CHITUBOX slice of an asymmetric model showed the columns (X) are the
-// mirrored axis on the Saturn: copies saved with that flip [false, true] take the flip of the shipped printer of the
-// same machine type, once.
+// The second correction moved the flip to the columns (X) after a CHITUBOX slice, but a print on the 12K with it came
+// out turned half round: the rows (Y) were right. Copies saved with [true, false] take the flip of the shipped printer
+// of the same machine type, once.
 void repairSavedFlipAxis(const rs::Catalog& shipped) {
   QSettings s = makeSettings();
-  if (s.value("printers/flipAxisRepaired").toBool()) return;
-  s.setValue("printers/flipAxisRepaired", true);
+  if (s.value("printers/flipRowsRepaired").toBool()) return;
+  s.setValue("printers/flipRowsRepaired", true);
   QJsonObject root;
   if (!readForUpdate(printersPath(), root)) return;
   QJsonArray arr = root.value("printers").toArray();
@@ -246,11 +246,11 @@ void repairSavedFlipAxis(const rs::Catalog& shipped) {
   for (int i = 0; i < arr.size(); ++i) {
     QJsonObject o = arr[i].toObject();
     const QJsonArray flip = o.value("flip").toArray();
-    if (flip.size() < 2 || flip[0].toBool() || !flip[1].toBool()) continue;
+    if (flip.size() < 2 || !flip[0].toBool() || flip[1].toBool()) continue;
     for (const rs::CatalogEntry& e : shipped.entries())
-      if (e.printer.machineType == o.value("machineType").toString().toStdString() && e.printer.flipImageX &&
-          !e.printer.flipImageY) {
-        o["flip"] = QJsonArray{true, false};
+      if (e.printer.machineType == o.value("machineType").toString().toStdString() && !e.printer.flipImageX &&
+          e.printer.flipImageY) {
+        o["flip"] = QJsonArray{false, true};
         arr[i] = o;
         changed = true;
         break;
@@ -322,6 +322,8 @@ QJsonObject profileToJson(const NamedProfile& p) {
 }
 
 }  // namespace
+
+QString userDataDir() { return dataDir(); }
 
 bool AppState::exportChituboxMachines(const QStringList& dirs, const QString& out, QString* report) {
   rs::Catalog shipped, imported;
