@@ -46,7 +46,7 @@ void placeItem(ModelItem& it) {
       return std::fabs(a.x - b.x) < 1e-9 && std::fabs(a.y - b.y) < 1e-9 && std::fabs(a.z - b.z) < 1e-9;
     };
     if (!same(s->rotationDeg, it.pl.rotationDeg) || !same(s->scale, it.pl.scale)) {
-      // turned or scaled: the supports go with it (columns made anew straight down), braces go
+      // turned or scaled: the supports go with it (columns made anew straight down, braces between the same columns)
       rs::Placement was{{s->x, s->y, 0}, s->rotationDeg, s->scale};
       was.position.z = s->lift - it.base->placed({{0, 0, 0}, s->rotationDeg, s->scale}).bounds().mn.z;
       auto set = std::make_shared<SupportSet>(*s);
@@ -767,45 +767,48 @@ void Scene::dropSelectedToPlatform() {
 
 // --- transformations
 
+void Scene::translateItem(ModelItem& m, const rs::Vec3& d) {
+  m.pl.position.x += d.x;
+  m.pl.position.y += d.y;
+  m.lift = std::max(0.0, m.lift + d.z);
+  placeItem(m);
+}
+
+void Scene::rotateItem(ModelItem& m, const rs::Mat3& r, const rs::Vec3& anchor) {
+  const rs::Mat3 old = rs::Mat3::rotationXYZ(m.pl.rotationDeg.x, m.pl.rotationDeg.y, m.pl.rotationDeg.z);
+  m.pl.rotationDeg = eulerFromMatrix(r * old);
+  const rs::Vec3 p = r.apply(m.pl.position - anchor) + anchor;
+  m.pl.position.x = p.x;
+  m.pl.position.y = p.y;
+  placeItem(m);
+}
+
+void Scene::scaleItem(ModelItem& m, const rs::Vec3& f, const rs::Vec3& pivot) {
+  m.pl.scale = {m.pl.scale.x * f.x, m.pl.scale.y * f.y, m.pl.scale.z * f.z};
+  m.pl.position.x = pivot.x + f.x * (m.pl.position.x - pivot.x);
+  m.pl.position.y = pivot.y + f.y * (m.pl.position.y - pivot.y);
+  m.lift = std::max(0.0, pivot.z + f.z * (m.lift - pivot.z));
+  placeItem(m);
+}
+
 void Scene::translateSelected(const rs::Vec3& d) {
   pushUndo();
-  for (int i = 0; i < count(); ++i) {
-    ModelItem& m = items_[static_cast<size_t>(i)];
-    if (!m.selected) continue;
-    m.pl.position.x += d.x;
-    m.pl.position.y += d.y;
-    m.lift = std::max(0.0, m.lift + d.z);
-    recompute(i);
-  }
+  for (ModelItem& m : items_)
+    if (m.selected) translateItem(m, d);
   notify(true, false);
 }
 
 void Scene::rotateSelected(const rs::Mat3& r, const rs::Vec3& anchor) {
   pushUndo();
-  for (int i = 0; i < count(); ++i) {
-    ModelItem& m = items_[static_cast<size_t>(i)];
-    if (!m.selected) continue;
-    const rs::Mat3 old = rs::Mat3::rotationXYZ(m.pl.rotationDeg.x, m.pl.rotationDeg.y, m.pl.rotationDeg.z);
-    m.pl.rotationDeg = eulerFromMatrix(r * old);
-    const rs::Vec3 p = r.apply(m.pl.position - anchor) + anchor;
-    m.pl.position.x = p.x;
-    m.pl.position.y = p.y;
-    recompute(i);
-  }
+  for (ModelItem& m : items_)
+    if (m.selected) rotateItem(m, r, anchor);
   notify(true, false);
 }
 
 void Scene::scaleSelected(const rs::Vec3& f, const rs::Vec3& pivot) {
   pushUndo();
-  for (int i = 0; i < count(); ++i) {
-    ModelItem& m = items_[static_cast<size_t>(i)];
-    if (!m.selected) continue;
-    m.pl.scale = {m.pl.scale.x * f.x, m.pl.scale.y * f.y, m.pl.scale.z * f.z};
-    m.pl.position.x = pivot.x + f.x * (m.pl.position.x - pivot.x);
-    m.pl.position.y = pivot.y + f.y * (m.pl.position.y - pivot.y);
-    m.lift = std::max(0.0, pivot.z + f.z * (m.lift - pivot.z));
-    recompute(i);
-  }
+  for (ModelItem& m : items_)
+    if (m.selected) scaleItem(m, f, pivot);
   notify(true, false);
 }
 

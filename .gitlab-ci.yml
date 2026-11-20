@@ -2,11 +2,17 @@
 #   test:linux     the portable core (slicer, Goo/CTB writers, catalog) and its tests, no Qt needed; docker runner
 #   build:windows  the whole program with Qt 6.8.3 and MSVC, every test, and the ready-to-run folder as an artifact;
 #                  needs a Windows runner with the tag `windows`, Visual Studio 2022 Build Tools, CMake, Ninja and
-#                  Qt in C:\Qt\6.8.3\msvc2022_64 (see build_msvc.bat)
+#                  Qt in C:\Qt\6.8.3\msvc2022_64 (see build_msvc.bat); on a tag it also packs the program into
+#                  resin-slicer-<tag>-windows-x64.zip and puts it into the package registry of the project
+#   release        on a tag: a release of the project with that zip, the message of the tag as its text; docker runner
 
 stages:
   - test
   - build
+  - release
+
+variables:
+  PACKAGE_URL: "${CI_API_V4_URL}/projects/${CI_PROJECT_ID}/packages/generic/resin-slicer/${CI_COMMIT_TAG}/resin-slicer-${CI_COMMIT_TAG}-windows-x64.zip"
 
 workflow:
   rules:
@@ -30,12 +36,46 @@ test:linux:
 build:windows:
   stage: build
   tags: [windows]
+  variables:
+    # all the cores of the Xeon at once leave cl.exe with no memory on the VM: it then fails without a word
+    CMAKE_BUILD_PARALLEL_LEVEL: "4"
   script:
     - cmd /c build_msvc.bat
+    # a tag: the program alone (no tests, no command-line tools) packed for the release
+    - |
+      if ($env:CI_COMMIT_TAG) {
+        $name = "resin-slicer-$($env:CI_COMMIT_TAG)-windows-x64"
+        New-Item -ItemType Directory -Force "pkg\$name" | Out-Null
+        Copy-Item build\bin\* "pkg\$name" -Recurse
+        Get-ChildItem "pkg\$name" -Recurse -Include *_tests.exe, rs_bench.exe, rs_cli.exe, rs_send.exe | Remove-Item
+        Compress-Archive -Path "pkg\$name" -DestinationPath "$name.zip" -Force
+        Invoke-RestMethod -Method Put -Headers @{ "JOB-TOKEN" = $env:CI_JOB_TOKEN } -InFile "$name.zip" -Uri $env:PACKAGE_URL
+      }
   artifacts:
     name: resin-slicer-windows-$CI_COMMIT_SHORT_SHA
     paths:
       - build/bin/
     exclude:
       - build/bin/*_tests.exe
+      - build/bin/rs_bench.exe
+      - build/bin/rs_cli.exe
+      - build/bin/rs_send.exe
     expire_in: 30 days
+
+release:
+  stage: release
+  image: registry.gitlab.com/gitlab-org/release-cli:latest
+  rules:
+    - if: $CI_COMMIT_TAG
+  needs: [build:windows]
+  script:
+    - echo "Release $CI_COMMIT_TAG"
+  release:
+    tag_name: $CI_COMMIT_TAG
+    name: "Resin Slicer $CI_COMMIT_TAG"
+    description: $CI_COMMIT_TAG_MESSAGE
+    assets:
+      links:
+        - name: resin-slicer-$CI_COMMIT_TAG-windows-x64.zip
+          url: $PACKAGE_URL
+          link_type: package

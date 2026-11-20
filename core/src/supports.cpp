@@ -1291,11 +1291,54 @@ void dropDependents(const std::vector<Support>& supports, std::vector<char>& dro
   }
 }
 
+namespace {
+
+// The braces between columns a and c of `columns` made anew, as `old` (the braces that were between them) were made:
+// diagonal or not, the same step between levels and the same thickness.
+std::vector<Support> bracesLike(const Mesh& model, const std::vector<Support>& columns, size_t a, size_t c,
+                                const std::vector<const Support*>& old) {
+  BraceOptions o;
+  o.cross = false;  // unless a diagonal shows they were crossed
+  std::vector<double> levels;
+  for (const Support* b : old) {
+    o.diameter = b->size.columnD;
+    if (std::fabs(b->tip.z - b->base.z) > 1e-6) {
+      o.cross = true;
+      o.stepZ = std::fabs(b->tip.z - b->base.z);
+    }
+    levels.push_back(b->tip.z);
+  }
+  if (!o.cross) {
+    std::sort(levels.begin(), levels.end());
+    double step = 0;
+    for (size_t k = 1; k < levels.size(); ++k)
+      if (levels[k] - levels[k - 1] > 1e-6 && (step == 0 || levels[k] - levels[k - 1] < step)) step = levels[k] - levels[k - 1];
+    if (step > 0) o.stepZ = step;
+  }
+  o.maxDistance = 1e9;
+  o.neighbours = 1;
+  o.only = {a, c};
+  return makeBraces(model, columns, o);
+}
+
+// Which column on the plate of `supports` stands where p is seen from above (a brace end sits on its axis).
+size_t columnAt(const std::vector<Support>& supports, const Vec3& p) {
+  for (size_t k = 0; k < supports.size(); ++k) {
+    const Support& s = supports[k];
+    if (!s.brace && !s.onModel && !s.joined && std::hypot(p.x - s.knee.x, p.y - s.knee.y) < 1e-3) return k;
+  }
+  return SIZE_MAX;
+}
+
+}  // namespace
+
 std::vector<Support> carrySupports(const Mesh& model, const std::vector<Support>& supports,
                                    const std::function<Vec3(const Vec3&)>& move) {
   const SupportBuilder builder(model);
   std::vector<Support> out;
-  for (Support s : supports) {
+  std::vector<size_t> now(supports.size(), SIZE_MAX);  // where each support is in `out`
+  for (size_t i = 0; i < supports.size(); ++i) {
+    Support s = supports[i];
     if (s.brace) continue;
     if (s.onModel) {  // both ends on the model: it goes along whole
       const Vec3 base = move(s.base);
@@ -1304,6 +1347,7 @@ std::vector<Support> carrySupports(const Mesh& model, const std::vector<Support>
       s.tipJoin = move(s.tipJoin);
       s.knee = move(s.knee);
       s.base = base;
+      now[i] = out.size();
       out.push_back(s);
       continue;
     }
@@ -1316,7 +1360,27 @@ std::vector<Support> carrySupports(const Mesh& model, const std::vector<Support>
     s.base = {s.tipJoin.x, s.tipJoin.y, 0};
     s.joined = false;
     s.footDir = {0, 0, 1};
+    now[i] = out.size();
     out.push_back(builder.straighten(s));
+  }
+  // the braces: made anew between the same two columns, where those stand now
+  std::vector<std::pair<std::pair<size_t, size_t>, const Support*>> bars;
+  for (const Support& b : supports) {
+    if (!b.brace) continue;
+    const size_t x = columnAt(supports, b.tip), y = columnAt(supports, b.base);
+    if (x == SIZE_MAX || y == SIZE_MAX || now[x] == SIZE_MAX || now[y] == SIZE_MAX) continue;
+    bars.push_back({{std::min(now[x], now[y]), std::max(now[x], now[y])}, &b});
+  }
+  std::sort(bars.begin(), bars.end());
+  const size_t columns = out.size();
+  for (size_t k = 0; k < bars.size();) {
+    std::vector<const Support*> old;
+    const auto pair = bars[k].first;
+    for (; k < bars.size() && bars[k].first == pair; ++k) old.push_back(bars[k].second);
+    const std::vector<Support> made =
+        bracesLike(model, std::vector<Support>(out.begin(), out.begin() + static_cast<std::ptrdiff_t>(columns)), pair.first,
+                   pair.second, old);
+    out.insert(out.end(), made.begin(), made.end());
   }
   return out;
 }
@@ -1352,11 +1416,7 @@ std::vector<Support> liftSupports(const Mesh& model, const std::vector<Support>&
     out.push_back(s);
   }
   // the columns a brace end sits on (by where they stand), and the braces made anew for the pairs left too high
-  auto column = [&](const Vec3& p) {
-    for (size_t k = 0; k < out.size(); ++k)
-      if (!out[k].onModel && !out[k].joined && std::hypot(p.x - out[k].knee.x, p.y - out[k].knee.y) < 1e-3) return k;
-    return SIZE_MAX;
-  };
+  auto column = [&](const Vec3& p) { return columnAt(out, p); };
   std::vector<std::pair<size_t, size_t>> stale;
   for (const Support& b : braces) {
     const size_t a = column(b.tip), c = column(b.base);
@@ -1374,30 +1434,12 @@ std::vector<Support> liftSupports(const Mesh& model, const std::vector<Support>&
       kept.push_back(b);
   }
   for (const auto& [a, c] : stale) {
-    BraceOptions o;
-    o.cross = false;  // unless a diagonal shows they were crossed
-    std::vector<double> levels;
+    std::vector<const Support*> old;
     for (const Support& b : braces) {
       const size_t x = column(b.tip), y = column(b.base);
-      if (std::min(x, y) != a || std::max(x, y) != c) continue;
-      o.diameter = b.size.columnD;
-      if (std::fabs(b.tip.z - b.base.z) > 1e-6) {
-        o.cross = true;
-        o.stepZ = std::fabs(b.tip.z - b.base.z);
-      }
-      levels.push_back(b.tip.z);
+      if (std::min(x, y) == a && std::max(x, y) == c) old.push_back(&b);
     }
-    if (!o.cross) {
-      std::sort(levels.begin(), levels.end());
-      double step = 0;
-      for (size_t k = 1; k < levels.size(); ++k)
-        if (levels[k] - levels[k - 1] > 1e-6 && (step == 0 || levels[k] - levels[k - 1] < step)) step = levels[k] - levels[k - 1];
-      if (step > 0) o.stepZ = step;
-    }
-    o.maxDistance = 1e9;
-    o.neighbours = 1;
-    o.only = {a, c};
-    const std::vector<Support> bars = makeBraces(model, out, o);
+    const std::vector<Support> bars = bracesLike(model, out, a, c, old);
     made.insert(made.end(), bars.begin(), bars.end());
   }
   out.insert(out.end(), kept.begin(), kept.end());

@@ -149,7 +149,8 @@ std::vector<Support> liftSupports(const Mesh& model, const std::vector<Support>&
 // The supports of a model placed anew (turned, scaled): `move` takes a point of the old placement to where it is now.
 // The tips go with the model (the tip cone keeps its length); a column on the plate goes straight down again from the
 // end of its tip to the model below or the plate, as SupportBuilder::straighten does; a support standing on the model
-// goes with it whole. Braces go (their columns are elsewhere now), as do supports whose tip is left at the plate.
+// goes with it whole. Braces are made anew between the same two columns where those stand now, as they were made (the
+// same kind, step and thickness), where they still fit; supports whose tip is left at the plate go.
 // `model` is the model as it is now.
 std::vector<Support> carrySupports(const Mesh& model, const std::vector<Support>& supports,
                                    const std::function<Vec3(const Vec3&)>& move);

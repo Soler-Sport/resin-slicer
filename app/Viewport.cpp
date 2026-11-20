@@ -978,10 +978,11 @@ void Viewport::paintGL() {
       if (seeThrough) hc.setW(0.45f);  // nothing writes depth in this view: an opaque cylinder would show its far side
       if (hole != baseGpu_.end()) draw(hole->second.gpu, GL_TRIANGLES, hc, false);
     }
-    if (const auto sup = supportGpu(it); sup) {
+    const LiveSupport* lv = liveOf(i);
+    if (const Gpu* sup = lv ? (lv->gpu.vbo ? &lv->gpu : nullptr) : supportGpu(it); sup) {
       QVector4D sc = it.selected ? QVector4D(0.36f, 0.62f, 0.86f, 1.f) : QVector4D(0.42f, 0.46f, 0.48f, 1.f);
       if (xray_) sc.setW(0.35f);
-      setModel(supportMatrix(it));
+      setModel(lv ? drawMatrix(it) * lv->toModel : supportMatrix(it));
       prog_.setUniformValue("layerH", 0.f);  // the layers are what the model is about, not the supports
       drawSolid(*sup, sc, false);
       prog_.setUniformValue("layerH", layerH_);
@@ -1096,8 +1097,9 @@ void Viewport::paintGL() {
         if (gpu == baseGpu_.end()) continue;
         setModel(drawMatrix(it));
         draw(gpu->second.gpu, GL_TRIANGLES, QVector4D(1, 1, 1, 1), true);
-        if (const auto sup = supportGpu(it); sup) {
-          setModel(supportMatrix(it));
+        const LiveSupport* lv = liveOf(i);
+        if (const Gpu* sup = lv ? (lv->gpu.vbo ? &lv->gpu : nullptr) : supportGpu(it); sup) {
+          setModel(lv ? drawMatrix(it) * lv->toModel : supportMatrix(it));
           draw(*sup, GL_TRIANGLES, QVector4D(1, 1, 1, 1), true);
         }
       }
@@ -2042,12 +2044,106 @@ void Viewport::updateDrag(const QPoint& pos, Qt::KeyboardModifiers mods) {
                .arg(fac.z() * 100, 0, 'f', 1);
   }
   d.moved = true;
+  liveSupports();
   emit gizmoInfo(info);
   update();
 }
 
+void Viewport::liveClear() {
+  ++liveGen_;
+  liveAgain_ = false;
+  if (live_.empty()) return;
+  makeCurrent();  // the buffers go with the context they belong to
+  live_.clear();
+  doneCurrent();
+}
+
+const Viewport::LiveSupport* Viewport::liveOf(int model) const {
+  if (!drag_.active) return nullptr;
+  for (const LiveSupport& l : live_)
+    if (l.model == model) return &l;
+  return nullptr;
+}
+
+void Viewport::liveSupports() {
+  const Drag& d = drag_;
+  if (!d.active || d.support ||
+      !(d.tool == Tool::Rotate || d.tool == Tool::Scale || (d.tool == Tool::Move && std::fabs(d.delta.z()) > 1e-6)))
+    return;
+  if (liveFut_.valid()) {  // one at a time: the latest state is made when this one is done
+    liveAgain_ = true;
+    return;
+  }
+  std::vector<std::pair<int, ModelItem>> items;
+  for (int i = 0; i < scene_->count(); ++i) {
+    const ModelItem& it = scene_->at(i);
+    if (!it.selected || !it.visible || !it.supports) continue;
+    ModelItem c;  // what placing it needs, without its world mesh: that is made anew
+    c.base = it.base;
+    c.pl = it.pl;
+    c.lift = it.lift;
+    c.supports = it.supports;
+    items.push_back({i, std::move(c)});
+  }
+  if (items.empty()) return;
+  if (!liveTick_) {
+    liveTick_ = new QTimer(this);
+    liveTick_->setInterval(30);
+    connect(liveTick_, &QTimer::timeout, this, &Viewport::liveHarvest);
+  }
+  liveFutGen_ = liveGen_;
+  liveFut_ = std::async(std::launch::async, [items = std::move(items), d]() mutable {
+    std::vector<LiveSupport> out;
+    for (auto& [i, c] : items) {
+      if (d.tool == Tool::Rotate) {
+        const rs::Mat3 r = d.handle == 0   ? rs::Mat3::rotationX(d.degrees)
+                           : d.handle == 1 ? rs::Mat3::rotationY(d.degrees)
+                                           : rs::Mat3::rotationZ(d.degrees);
+        Scene::rotateItem(c, r, {d.anchor.x(), d.anchor.y(), d.anchor.z()});
+      } else if (d.tool == Tool::Scale) {
+        Scene::scaleItem(c, {d.factors.x(), d.factors.y(), d.factors.z()}, {d.pivot.x(), d.pivot.y(), d.pivot.z()});
+      } else {
+        Scene::translateItem(c, {d.delta.x(), d.delta.y(), d.delta.z()});
+      }
+      LiveSupport l;
+      l.model = i;
+      l.set = c.supports;
+      if (l.set) {
+        (void)l.set->viewMesh();  // made here, not on the screen thread
+        const rs::Vec3 sh = Scene::supportShift(c);
+        QMatrix4x4 t;
+        t.translate(static_cast<float>(sh.x), static_cast<float>(sh.y), 0.f);
+        l.toModel = itemMatrix(c).inverted() * t;
+      }
+      out.push_back(std::move(l));
+    }
+    return out;
+  });
+  liveTick_->start();
+}
+
+void Viewport::liveHarvest() {
+  if (!liveFut_.valid() || liveFut_.wait_for(std::chrono::seconds(0)) != std::future_status::ready) return;
+  std::vector<LiveSupport> got = liveFut_.get();
+  if (liveFutGen_ == liveGen_ && drag_.active) {
+    makeCurrent();
+    for (LiveSupport& l : got)
+      if (l.set && l.set->viewMesh()) l.gpu = uploadMesh(*l.set->viewMesh());
+    live_ = std::move(got);
+    doneCurrent();
+    update();
+  }
+  if (liveAgain_ && drag_.active) {
+    liveAgain_ = false;
+    liveSupports();
+  } else {
+    liveTick_->stop();
+  }
+}
+
 void Viewport::endDrag(bool commit) {
   guard_.reset();
+  liveClear();
   const Drag d = drag_;
   drag_ = Drag();
   preview_ = QMatrix4x4();

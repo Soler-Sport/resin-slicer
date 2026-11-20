@@ -2503,9 +2503,27 @@ TEST(supports_follow_a_model_turned) {
   // a quarter turn about the vertical through the origin
   const auto turn = [](const Vec3& p) { return Vec3{-p.y, p.x, p.z}; };
   const std::vector<Support> out = carrySupports({}, {pillar, brace}, turn);
-  CHECK(out.size() == 1);  // the brace goes
+  CHECK(out.size() == 1);  // a brace without its second column goes
   CHECK(std::fabs(out[0].tip.x) < 1e-9 && std::fabs(out[0].tip.y - 10) < 1e-9 && out[0].tip.z == 12);
   CHECK(std::fabs(out[0].base.y - 10) < 1e-9 && out[0].base.z == 0 && !out[0].onModel);  // straight down to the plate
+  // braces between two columns come back between them where they stand now, level ones as before
+  Support second = pillar;
+  second.tip.x = second.tipJoin.x = second.knee.x = second.base.x = 18;
+  std::vector<Support> two = {pillar, second};
+  BraceOptions bo;
+  bo.cross = false;
+  bo.stepZ = 3;
+  const std::vector<Support> bars = makeBraces({}, two, bo);
+  CHECK(!bars.empty());
+  two.insert(two.end(), bars.begin(), bars.end());
+  const std::vector<Support> turned = carrySupports({}, two, turn);
+  size_t again = 0;
+  for (const Support& b : turned)
+    if (b.brace) {
+      ++again;
+      CHECK(std::fabs(b.tip.x) < 1e-6 && std::fabs(b.base.x) < 1e-6 && b.tip.z == b.base.z);  // along the turned pair
+    }
+  CHECK(again == bars.size());
   // laid on its side so that the tip comes down to the plate: nothing to carry
   const auto down = [](const Vec3& p) { return Vec3{p.x, p.y, p.z - 11}; };
   CHECK(carrySupports({}, {pillar}, down).empty());

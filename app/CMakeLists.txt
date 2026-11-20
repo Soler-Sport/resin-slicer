@@ -22,6 +22,10 @@ qt_add_executable(resin_slicer WIN32
   ScaleXClient.cpp
   ScaleXSendWindow.cpp
 )
+# the icon (app/resin_slicer.svg is its drawing; the .ico holds it pixel-drawn at 16-256 px)
+if(WIN32)
+  target_sources(resin_slicer PRIVATE resin_slicer.rc)
+endif()
 target_link_libraries(resin_slicer PRIVATE rs_core Qt6::Core Qt6::Gui Qt6::Widgets Qt6::OpenGLWidgets Qt6::Network Qt6::Svg)
 
 # Printers, supports and translations are data: ship them next to the executable (the app reads

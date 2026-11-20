@@ -1,0 +1,2 @@
+// The icon of the program: the exe, and Qt takes IDI_ICON1 for the windows and the taskbar too.
+IDI_ICON1 ICON "resin_slicer.ico"

@@ -9,6 +9,7 @@
 #include <QOpenGLWidget>
 #include <QRubberBand>
 #include <future>
+#include <QTimer>
 #include <map>
 #include <memory>
 #include <vector>
@@ -231,6 +232,23 @@ class Viewport : public QOpenGLWidget, protected QOpenGLFunctions {
   void drawGizmo();
   void beginDrag(int handle, const QPoint& pos);
   void updateDrag(const QPoint& pos, Qt::KeyboardModifiers mods);
+  // While a turn, a scale or a change of height is dragged, the supports of the models are made anew in the
+  // background as the release will make them (one at a time, the latest drag state next), and drawn on the models.
+  struct LiveSupport {
+    int model = -1;
+    std::shared_ptr<const SupportSet> set;  // null: none left
+    QMatrix4x4 toModel;                     // from where they stand to the model as it is drawn before the release
+    Gpu gpu;
+  };
+  std::vector<LiveSupport> live_;
+  std::future<std::vector<LiveSupport>> liveFut_;
+  int liveGen_ = 0, liveFutGen_ = 0;  // a drag ended meanwhile: what is still being made is thrown away
+  bool liveAgain_ = false;
+  QTimer* liveTick_ = nullptr;
+  void liveSupports();
+  void liveHarvest();
+  void liveClear();
+  const LiveSupport* liveOf(int model) const;
   void endDrag(bool commit);
 
   // Dragging a model itself over the platform (left button on a model) and the selection rectangle.

@@ -152,6 +152,10 @@ class Scene : public QObject {
   void translateSelected(const rs::Vec3& d);
   // Rotates the selection as a rigid group about `anchor` by the world rotation `r`.
   void rotateSelected(const rs::Mat3& r, const rs::Vec3& anchor);
+  // What those do to one model (its supports following), also to a copy outside the scene (a preview of a drag).
+  static void translateItem(ModelItem& m, const rs::Vec3& d);
+  static void rotateItem(ModelItem& m, const rs::Mat3& r, const rs::Vec3& anchor);
+  static void scaleItem(ModelItem& m, const rs::Vec3& f, const rs::Vec3& pivot);
   // Scales along the world axes about `pivot` (factors > 0).
   void scaleSelected(const rs::Vec3& f, const rs::Vec3& pivot);
 
