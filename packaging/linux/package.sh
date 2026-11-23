@@ -6,8 +6,8 @@ set -euo pipefail
 cd "$(dirname "$0")/../.."
 
 tag="${CI_COMMIT_TAG:-dev}"
-export VERSION="${CI_COMMIT_TAG#v}"
-[ -n "${CI_COMMIT_TAG:-}" ] || VERSION="0.0.0"
+version="${CI_COMMIT_TAG:-v0.0.0}"  # the packages need a number: 0.0.0 off a tag
+export VERSION="${version#v}"
 name="resin-slicer-$tag"
 tools="$PWD/.packaging-tools"
 mkdir -p "$tools"
