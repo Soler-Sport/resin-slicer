@@ -1,9 +1,0 @@
-{
-  "name": "resin-slicer-build",
-  "version": "0.1.0",
-  "private": true,
-  "description": "Not a web project: lets tools that build through npm run the real C++/Qt build.",
-  "scripts": {
-    "build": "build_msvc.bat"
-  }
-}

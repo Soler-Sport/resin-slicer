@@ -1,2 +1,14 @@
 build/
 build_*/
+# the leftovers of the tool the project was started with (Craft Anything): not part of the program
+build-activity.log
+craft.json
+feed.json
+usage.json
+package.json
+investigation.cany/
+checks/
+reference/
+capture/
+pinned/
+inbox/
