@@ -4,7 +4,10 @@
 #                  needs a Windows runner with the tag `windows`, Visual Studio 2022 Build Tools, CMake, Ninja and
 #                  Qt in C:\Qt\6.8.3\msvc2022_64 (see build_msvc.bat); on a tag it also packs the program into
 #                  resin-slicer-<tag>-windows-x64.zip and puts it into the package registry of the project
-#   release        on a tag: a release of the project with that zip, the message of the tag as its text; docker runner
+#   build:linux    the whole program on Ubuntu 22.04 (an old glibc, so the result runs on newer systems too) with
+#                  Qt 6.8.3, every test, then an AppImage and .deb, .rpm and Arch packages (packaging/linux/package.sh);
+#                  on a tag they go into the package registry too; docker runner
+#   release        on a tag: a release of the project with all of them, the message of the tag as its text
 
 stages:
   - test
@@ -12,7 +15,7 @@ stages:
   - release
 
 variables:
-  PACKAGE_URL: "${CI_API_V4_URL}/projects/${CI_PROJECT_ID}/packages/generic/resin-slicer/${CI_COMMIT_TAG}/resin-slicer-${CI_COMMIT_TAG}-windows-x64.zip"
+  PACKAGE_BASE: "${CI_API_V4_URL}/projects/${CI_PROJECT_ID}/packages/generic/resin-slicer/${CI_COMMIT_TAG}"
 
 workflow:
   rules:
@@ -49,7 +52,7 @@ build:windows:
         Copy-Item build\bin\* "pkg\$name" -Recurse
         Get-ChildItem "pkg\$name" -Recurse -Include *_tests.exe, rs_bench.exe, rs_cli.exe, rs_send.exe | Remove-Item
         Compress-Archive -Path "pkg\$name" -DestinationPath "$name.zip" -Force
-        Invoke-RestMethod -Method Put -Headers @{ "JOB-TOKEN" = $env:CI_JOB_TOKEN } -InFile "$name.zip" -Uri $env:PACKAGE_URL
+        Invoke-RestMethod -Method Put -Headers @{ "JOB-TOKEN" = $env:CI_JOB_TOKEN } -InFile "$name.zip" -Uri "$($env:PACKAGE_BASE)/$name.zip"
       }
   artifacts:
     name: resin-slicer-windows-$CI_COMMIT_SHORT_SHA
@@ -62,12 +65,44 @@ build:windows:
       - build/bin/rs_send.exe
     expire_in: 30 days
 
+build:linux:
+  stage: build
+  image: ubuntu:22.04
+  variables:
+    DEBIAN_FRONTEND: noninteractive
+    QT_VERSION: "6.8.3"
+    QT_DIR: /opt/qt/6.8.3/gcc_64
+    QT_QPA_PLATFORM: offscreen  # the widget tests run without a screen
+    CMAKE_BUILD_PARALLEL_LEVEL: "8"
+  before_script:
+    - apt-get update -qq
+    - >-
+      apt-get install -y -qq --no-install-recommends build-essential cmake ninja-build python3-pip wget curl file
+      ca-certificates git zstd libgl1-mesa-dev libegl1-mesa-dev libglib2.0-0 libfontconfig1 libfreetype6 libdbus-1-3
+      libxkbcommon0 libxkbcommon-x11-0 libx11-xcb1 libxcb-cursor0 libxcb-icccm4 libxcb-image0 libxcb-keysyms1
+      libxcb-randr0 libxcb-render-util0 libxcb-shape0 libxcb-xinerama0 libxcb-xkb1
+    - pip3 install -q aqtinstall
+    - python3 -m aqt install-qt linux desktop "$QT_VERSION" linux_gcc_64 -O /opt/qt
+  script:
+    - cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH="$QT_DIR"
+    - cmake --build build
+    - ctest --test-dir build --output-on-failure
+    - bash packaging/linux/package.sh
+  artifacts:
+    name: resin-slicer-linux-$CI_COMMIT_SHORT_SHA
+    paths:
+      - resin-slicer-*.AppImage
+      - resin-slicer-*.deb
+      - resin-slicer-*.rpm
+      - resin-slicer-*.pkg.tar.zst
+    expire_in: 30 days
+
 release:
   stage: release
   image: registry.gitlab.com/gitlab-org/release-cli:latest
   rules:
     - if: $CI_COMMIT_TAG
-  needs: [build:windows]
+  needs: [build:windows, build:linux]
   script:
     - echo "Release $CI_COMMIT_TAG"
   release:
@@ -77,5 +112,17 @@ release:
     assets:
       links:
         - name: resin-slicer-$CI_COMMIT_TAG-windows-x64.zip
-          url: $PACKAGE_URL
+          url: $PACKAGE_BASE/resin-slicer-$CI_COMMIT_TAG-windows-x64.zip
+          link_type: package
+        - name: resin-slicer-$CI_COMMIT_TAG-x86_64.AppImage
+          url: $PACKAGE_BASE/resin-slicer-$CI_COMMIT_TAG-x86_64.AppImage
+          link_type: package
+        - name: resin-slicer-$CI_COMMIT_TAG-amd64.deb (Ubuntu, Debian)
+          url: $PACKAGE_BASE/resin-slicer-$CI_COMMIT_TAG-amd64.deb
+          link_type: package
+        - name: resin-slicer-$CI_COMMIT_TAG-x86_64.rpm (Fedora)
+          url: $PACKAGE_BASE/resin-slicer-$CI_COMMIT_TAG-x86_64.rpm
+          link_type: package
+        - name: resin-slicer-$CI_COMMIT_TAG-x86_64.pkg.tar.zst (Arch)
+          url: $PACKAGE_BASE/resin-slicer-$CI_COMMIT_TAG-x86_64.pkg.tar.zst
           link_type: package

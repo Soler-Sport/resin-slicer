@@ -12,3 +12,10 @@ reference/
 capture/
 pinned/
 inbox/
+# what packaging/linux/package.sh makes
+AppDir/
+.packaging-tools/
+resin-slicer-*.AppImage
+resin-slicer-*.deb
+resin-slicer-*.rpm
+resin-slicer-*.pkg.tar.zst

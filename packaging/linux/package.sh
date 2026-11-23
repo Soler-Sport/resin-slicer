@@ -1,0 +1,46 @@
+#!/usr/bin/env bash
+# The Linux files of a release, from build/ (made with Qt in $QT_DIR): an AppDir with the program, its data and its
+# own Qt (linuxdeploy), the AppImage from it, and .deb, .rpm and Arch packages of the same AppDir (nfpm).
+# On a tag ($CI_COMMIT_TAG) they are named after it and put into the package registry of the project.
+set -euo pipefail
+cd "$(dirname "$0")/../.."
+
+tag="${CI_COMMIT_TAG:-dev}"
+export VERSION="${CI_COMMIT_TAG#v}"
+[ -n "${CI_COMMIT_TAG:-}" ] || VERSION="0.0.0"
+name="resin-slicer-$tag"
+tools="$PWD/.packaging-tools"
+mkdir -p "$tools"
+
+# the AppDir: the program next to its data, as on Windows (it reads printers/, supports/... next to itself)
+rm -rf AppDir
+mkdir -p AppDir/usr/bin
+cp build/bin/resin_slicer AppDir/usr/bin/
+cp -r build/bin/printers build/bin/supports build/bin/lang build/bin/feedback AppDir/usr/bin/
+
+fetch() { [ -f "$tools/$2" ] || wget -q -O "$tools/$2" "$1"; chmod +x "$tools/$2"; }
+fetch https://github.com/linuxdeploy/linuxdeploy/releases/download/continuous/linuxdeploy-x86_64.AppImage linuxdeploy
+fetch https://github.com/linuxdeploy/linuxdeploy-plugin-qt/releases/download/continuous/linuxdeploy-plugin-qt-x86_64.AppImage linuxdeploy-plugin-qt
+export PATH="$tools:$PATH" APPIMAGE_EXTRACT_AND_RUN=1
+export QMAKE="$QT_DIR/bin/qmake" LD_LIBRARY_PATH="$QT_DIR/lib:${LD_LIBRARY_PATH:-}"
+export EXTRA_QT_MODULES="svg" EXTRA_QT_PLUGINS="iconengines;imageformats"
+export OUTPUT="$name-x86_64.AppImage"
+linuxdeploy --appdir AppDir -e AppDir/usr/bin/resin_slicer -d packaging/linux/resin_slicer.desktop \
+  -i packaging/linux/resin_slicer.png --plugin qt --output appimage
+
+# the packages: the same AppDir under /opt
+if [ ! -x "$tools/nfpm" ]; then
+  wget -q -O "$tools/nfpm.tar.gz" https://github.com/goreleaser/nfpm/releases/download/v2.40.0/nfpm_2.40.0_Linux_x86_64.tar.gz
+  tar -xzf "$tools/nfpm.tar.gz" -C "$tools" nfpm
+fi
+nfpm package -f packaging/linux/nfpm.yaml -p deb -t "$name-amd64.deb"
+nfpm package -f packaging/linux/nfpm.yaml -p rpm -t "$name-x86_64.rpm"
+nfpm package -f packaging/linux/nfpm.yaml -p archlinux -t "$name-x86_64.pkg.tar.zst"
+ls -la "$name"-*
+
+if [ -n "${CI_COMMIT_TAG:-}" ]; then
+  for f in "$name-x86_64.AppImage" "$name-amd64.deb" "$name-x86_64.rpm" "$name-x86_64.pkg.tar.zst"; do
+    curl --fail -sS --header "JOB-TOKEN: $CI_JOB_TOKEN" --upload-file "$f" "$PACKAGE_BASE/$f"
+    echo
+  done
+fi
