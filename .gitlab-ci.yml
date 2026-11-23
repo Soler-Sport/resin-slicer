@@ -75,7 +75,6 @@ build:linux:
     QT_VERSION: "6.8.3"
     QT_DIR: /opt/qt/6.8.3/gcc_64
     QT_QPA_PLATFORM: offscreen  # the widget tests run without a screen
-    CMAKE_BUILD_PARALLEL_LEVEL: "8"
   before_script:
     - apt-get update -qq
     - >-
@@ -87,7 +86,10 @@ build:linux:
     - python3 -m aqt install-qt linux desktop "$QT_VERSION" linux_gcc_64 -O /opt/qt
   script:
     - cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH="$QT_DIR"
-    - cmake --build build
+    # one compiler per 1.5 GB of free memory, at most one per core: with more the machine kills cc1plus
+    - jobs=$(awk -v n="$(nproc)" '/MemAvailable/ {j = int($2 / 1500000); if (j < 1) j = 1; if (j > n) j = n; print j}' /proc/meminfo)
+    - echo "$(nproc) cores, $jobs compile jobs"
+    - cmake --build build -j "$jobs"
     - ctest --test-dir build --output-on-failure
     - bash packaging/linux/package.sh
   artifacts:
