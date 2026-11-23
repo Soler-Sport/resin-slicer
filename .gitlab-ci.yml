@@ -82,7 +82,8 @@ build:linux:
       libxkbcommon0 libxkbcommon-x11-0 libx11-xcb1 libxcb-cursor0 libxcb-icccm4 libxcb-image0 libxcb-keysyms1
       libxcb-randr0 libxcb-render-util0 libxcb-shape0 libxcb-xinerama0 libxcb-xkb1
     - pip3 install -q aqtinstall
-    - python3 -m aqt install-qt linux desktop "$QT_VERSION" linux_gcc_64 -O /opt/qt
+    # download.qt.io does not answer the runner (Qt blocks Russian addresses): the same files from a mirror
+    - python3 -m aqt install-qt linux desktop "$QT_VERSION" linux_gcc_64 -O /opt/qt -b https://mirror.yandex.ru/mirrors/qt.io/
   script:
     - cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH="$QT_DIR"
     - cmake --build build
