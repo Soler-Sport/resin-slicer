@@ -2122,6 +2122,19 @@ TEST(hollow_gives_the_same_on_any_number_of_threads) {
   const auto r = oneAndEight([&] { return hollowShell(m, o); });
   CHECK(!r.first.empty());
   CHECK(r.first.t.size() == r.second.t.size() && r.first.v.size() == r.second.v.size());
+  // the very same mesh, also split unevenly (three bands): a CI machine with other cores once got another one
+  setMaxThreads(3);
+  const Mesh three = hollowShell(m, o);
+  setMaxThreads(0);
+  auto same = [](const Mesh& a, const Mesh& b) {
+    if (a.v.size() != b.v.size() || a.t.size() != b.t.size()) return false;
+    for (size_t i = 0; i < a.v.size(); ++i)
+      if (a.v[i].x != b.v[i].x || a.v[i].y != b.v[i].y || a.v[i].z != b.v[i].z) return false;
+    for (size_t i = 0; i < a.t.size(); ++i)
+      if (a.t[i].a != b.t[i].a || a.t[i].b != b.t[i].b || a.t[i].c != b.t[i].c) return false;
+    return true;
+  };
+  CHECK(same(r.first, r.second) && same(r.first, three));
   const MeshCheck c = checkMesh(r.second);
   CHECK(c.openEdges == 0 && c.badEdges == 0 && c.flippedEdges == 0);
   CHECK(std::fabs(r.first.volume() - r.second.volume()) < std::fabs(r.first.volume()) * 1e-6);

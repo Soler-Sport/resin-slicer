@@ -688,8 +688,10 @@ Mesh hollowShell(const Mesh& solid, const HollowOptions& o, HollowReport* report
     }
   });
   if (cancelled()) return {};
-  // One step of the walk per round. A neighbour in another worker's band is handed over as an offer, which its owner
-  // takes when all have finished the step.
+  // One step of the walk per round, in two halves whatever the number of workers: every point of the fronts offers
+  // its triangle to its neighbours (each offer goes to the owner of the neighbour's band), and only when all have
+  // made their offers are they taken. A round then works from what the last one left, and its outcome does not
+  // depend on how the grid is split between the workers.
   struct Offer {
     uint32_t to, tri;
   };
@@ -700,9 +702,10 @@ Mesh hollowShell(const Mesh& solid, const HollowOptions& o, HollowReport* report
   auto take = [&](int worker, size_t to, uint32_t ti) {
     if (nearest[to] == ti) return;
     const double d = distTo(to, ti);
-    // compared as stored: otherwise two triangles at the same distance could take a point from each other for ever
+    // compared as stored: otherwise two triangles at the same distance could take a point from each other for ever;
+    // between two as near, the lower triangle wins, whichever offer comes first
     const float stored = static_cast<float>(d);
-    if (stored >= dist[to] || d > limit) return;
+    if (stored > dist[to] || (stored == dist[to] && ti >= nearest[to]) || d > limit) return;
     dist[to] = stored;
     nearest[to] = ti;
     nextFronts[static_cast<size_t>(worker)].push_back(static_cast<uint32_t>(to));
@@ -721,20 +724,17 @@ Mesh hollowShell(const Mesh& solid, const HollowOptions& o, HollowReport* report
         for (std::ptrdiff_t st : steps) {
           const size_t to = static_cast<size_t>(static_cast<std::ptrdiff_t>(id) + st);
           if (to >= total || !inside[to]) continue;  // the free cells around stop every walk
-          const int owner = ownerOf(to);
-          if (owner == w) take(w, to, ti);
-          else outbox[static_cast<size_t>(w)][static_cast<size_t>(owner)].push_back({static_cast<uint32_t>(to), ti});
+          outbox[static_cast<size_t>(w)][static_cast<size_t>(ownerOf(to))].push_back({static_cast<uint32_t>(to), ti});
         }
       }
     });
-    if (workers > 1)
-      runWorkers(workers, [&](int w) {
-        for (int from = 0; from < workers; ++from) {
-          std::vector<Offer>& box = outbox[static_cast<size_t>(from)][static_cast<size_t>(w)];
-          for (const Offer& offer : box) take(w, offer.to, offer.tri);
-          box.clear();
-        }
-      });
+    runWorkers(workers, [&](int w) {
+      for (int from = 0; from < workers; ++from) {
+        std::vector<Offer>& box = outbox[static_cast<size_t>(from)][static_cast<size_t>(w)];
+        for (const Offer& offer : box) take(w, offer.to, offer.tri);
+        box.clear();
+      }
+    });
     fronts.swap(nextFronts);
   }
   std::vector<uint32_t>().swap(nearest);
