@@ -89,7 +89,8 @@ build:linux:
     # one compiler per 1.5 GB of free memory, at most one per core: with more the machine kills cc1plus
     - jobs=$(awk -v n="$(nproc)" '/MemAvailable/ {j = int($2 / 1500000); if (j < 1) j = 1; if (j > n) j = n; print j}' /proc/meminfo)
     - echo "$(nproc) cores, $jobs compile jobs"
-    - cmake --build build -j "$jobs"
+    # the free memory is the host's and other jobs share it: if a compiler is killed anyway, finish one file at a time
+    - cmake --build build -j "$jobs" || cmake --build build -j 1
     - ctest --test-dir build --output-on-failure
     - bash packaging/linux/package.sh
   artifacts:
