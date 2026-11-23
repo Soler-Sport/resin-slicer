@@ -6,7 +6,7 @@
 #                  resin-slicer-<tag>-windows-x64.zip and puts it into the package registry of the project
 #   build:linux    the whole program on Ubuntu 22.04 (an old glibc, so the result runs on newer systems too) with
 #                  Qt 6.8.3, every test, then an AppImage and .deb, .rpm and Arch packages (packaging/linux/package.sh);
-#                  on a tag they go into the package registry too; docker runner
+#                  on a tag they go into the package registry too; the docker runner with the tag `odesa`
 #   release        on a tag: a release of the project with all of them, the message of the tag as its text
 
 stages:
@@ -68,6 +68,8 @@ build:windows:
 build:linux:
   stage: build
   image: ubuntu:22.04
+  # the Odessa runner: download.qt.io (the Qt checksums are only there) and GitHub do not answer from Russia
+  tags: [odesa]
   variables:
     DEBIAN_FRONTEND: noninteractive
     QT_VERSION: "6.8.3"
@@ -82,8 +84,7 @@ build:linux:
       libxkbcommon0 libxkbcommon-x11-0 libx11-xcb1 libxcb-cursor0 libxcb-icccm4 libxcb-image0 libxcb-keysyms1
       libxcb-randr0 libxcb-render-util0 libxcb-shape0 libxcb-xinerama0 libxcb-xkb1
     - pip3 install -q aqtinstall
-    # download.qt.io does not answer the runner (Qt blocks Russian addresses): the same files from a mirror
-    - python3 -m aqt install-qt linux desktop "$QT_VERSION" linux_gcc_64 -O /opt/qt -b https://mirror.yandex.ru/mirrors/qt.io/
+    - python3 -m aqt install-qt linux desktop "$QT_VERSION" linux_gcc_64 -O /opt/qt
   script:
     - cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH="$QT_DIR"
     - cmake --build build
