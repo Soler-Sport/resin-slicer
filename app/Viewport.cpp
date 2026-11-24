@@ -722,6 +722,7 @@ void Viewport::setClipHeight(double zMm) {
   const float z = zMm < 0 ? 1e9f : static_cast<float>(zMm);
   if (z == clipZ_) return;
   clipZ_ = z;
+  pickMemo_.have = false;  // the same pixel may now see another face
   update();
 }
 
@@ -1511,7 +1512,7 @@ bool Viewport::pickSupport(const QPoint& p, int& model, int& index, std::pair<in
         double t = 0;
         const double dist = raySegment(r.origin, d, a, b, t);
         const double wpp = 2.0 * (ortho_ ? dist_ : t) * std::tan(kFov * 0.5f * kDeg) / std::max(1, height());
-        if (dist <= s.size.columnD / 2 + 5 * wpp && t < best && t < modelAt) {
+        if (dist <= s.size.columnD / 2 + 5 * wpp && t < best && t < modelAt && (r.origin + d * static_cast<float>(t)).z() <= clipZ_) {
           best = t;
           model = i;
           index = static_cast<int>(k);
@@ -1585,7 +1586,7 @@ int Viewport::pickHit(const QPoint& p, QVector3D* hit, QVector3D* normal, int* t
         const double v = rs::dot(d, qv) / det;
         if (v < 0 || u + v > 1) continue;
         const double tt = rs::dot(e2, qv) / det;
-        if (tt > 0 && tt < localT) {
+        if (tt > 0 && tt < localT && o.z + d.z * tt <= clipZ_) {  // above the layer view the model is not drawn
           localT = tt;
           localN = rs::cross(e1, e2);
           localTri = static_cast<int>(k);
