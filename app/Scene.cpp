@@ -481,8 +481,12 @@ void placeLikeWorld(ModelItem& it, const rs::Mesh& world) {
 
 int Scene::cutModel(int i, const rs::Vec3& point, const rs::Vec3& normal, CutKeep keep, QString* why) {
   if (i < 0 || i >= count()) return 0;
+  return applyCut(i, rs::cutMesh(items_[static_cast<size_t>(i)].world, point, normal), keep, why);
+}
+
+int Scene::applyCut(int i, rs::CutResult r, CutKeep keep, QString* why) {
+  if (i < 0 || i >= count()) return 0;
   const ModelItem src = items_[static_cast<size_t>(i)];
-  rs::CutResult r = rs::cutMesh(src.world, point, normal);
   if (r.above.empty() || r.below.empty()) {
     if (why) *why = lang::tr("Плоскость не пересекает модель");
     return 0;

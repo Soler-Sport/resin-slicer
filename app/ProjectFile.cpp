@@ -278,15 +278,22 @@ bool Scene::saveProject(const QString& path, const QJsonObject& extra, QString* 
   return true;
 }
 
+struct Scene::ProjectData {
+  std::vector<Plate> plates;
+  int plate = 0;
+  QJsonObject extra;
+};
+
 bool Scene::loadProject(const QString& path, QJsonObject* extra, QString* err) {
-  if (batch_ > 0) {
-    setError(err, lang::tr("Сейчас идёт другая операция"));
-    return false;
-  }
+  const std::shared_ptr<ProjectData> data = readProject(path, err);
+  return data && applyProject(*data, extra, err);
+}
+
+std::shared_ptr<Scene::ProjectData> Scene::readProject(const QString& path, QString* err) {
   QFile f(path);
   if (!f.open(QIODevice::ReadOnly)) {
     setError(err, f.errorString());
-    return false;
+    return nullptr;
   }
   const QString broken = lang::tr("Файл повреждён или это не проект");
   QDataStream in(&f);
@@ -294,25 +301,25 @@ bool Scene::loadProject(const QString& path, QJsonObject* extra, QString* err) {
   char magic[sizeof(kMagic)];
   if (in.readRawData(magic, sizeof(magic)) != sizeof(magic) || std::memcmp(magic, kMagic, sizeof(magic)) != 0) {
     setError(err, broken);
-    return false;
+    return nullptr;
   }
   quint32 version = 0, meshCount = 0;
   QByteArray packed;
   in >> version;
   if (version > kVersion) {
     setError(err, lang::tr("Проект сохранён более новой версией программы"));
-    return false;
+    return nullptr;
   }
   in >> packed >> meshCount;
   if (in.status() != QDataStream::Ok) {
     setError(err, broken);
-    return false;
+    return nullptr;
   }
   QJsonParseError parseError{};
   const QJsonDocument doc = QJsonDocument::fromJson(qUncompress(packed), &parseError);
   if (parseError.error != QJsonParseError::NoError || !doc.isObject()) {
     setError(err, broken);
-    return false;
+    return nullptr;
   }
   std::vector<std::shared_ptr<rs::Mesh>> meshes;
   for (quint32 i = 0; i < meshCount; ++i) {
@@ -321,7 +328,7 @@ bool Scene::loadProject(const QString& path, QJsonObject* extra, QString* err) {
     auto m = std::make_shared<rs::Mesh>();
     if (in.status() != QDataStream::Ok || !meshFrom(block, *m)) {
       setError(err, broken);
-      return false;
+      return nullptr;
     }
     meshes.push_back(std::move(m));
   }
@@ -344,7 +351,7 @@ bool Scene::loadProject(const QString& path, QJsonObject* extra, QString* err) {
       if (!st.base || !readVec(o["position"], st.pl.position) || !readVec(o["rotation"], st.pl.rotationDeg) ||
           !readVec(o["scale"], st.pl.scale) || st.pl.scale.x == 0 || st.pl.scale.y == 0 || st.pl.scale.z == 0) {
         setError(err, broken);
-        return false;
+        return nullptr;
       }
       st.lift = o["lift"].toDouble();
       if (!std::isfinite(st.lift) || st.lift < 0 || st.lift > 1000) st.lift = 0;
@@ -372,17 +379,28 @@ bool Scene::loadProject(const QString& path, QJsonObject* extra, QString* err) {
   }
   if (plates.empty()) {
     setError(err, broken);
-    return false;
+    return nullptr;
   }
 
-  plates_ = std::move(plates);
-  const int cur = root["plate"].toInt();
-  loadPlate(cur >= 0 && cur < plateCount() ? cur : 0);
+  auto data = std::make_shared<ProjectData>();
+  data->plates = std::move(plates);
+  data->plate = root["plate"].toInt();
+  data->extra = root["extra"].toObject();
+  return data;
+}
+
+bool Scene::applyProject(const ProjectData& data, QJsonObject* extra, QString* err) {
+  if (batch_ > 0) {
+    setError(err, lang::tr("Сейчас идёт другая операция"));
+    return false;
+  }
+  plates_ = data.plates;
+  loadPlate(data.plate >= 0 && data.plate < plateCount() ? data.plate : 0);
   undo_.clear();
   redo_.clear();
   clipboard_.clear();
   lastKey_.clear();
-  if (extra) *extra = root["extra"].toObject();
+  if (extra) *extra = data.extra;
   notify(true, true);
   emit platesChanged();
   return true;

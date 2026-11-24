@@ -12,6 +12,7 @@
 
 #include "rs/boolean.h"
 #include "rs/mesh.h"
+#include "rs/meshcut.h"
 #include "rs/meshtools.h"
 #include "rs/profile.h"
 #include "rs/supports.h"
@@ -135,6 +136,8 @@ class Scene : public QObject {
   // would not fit the new shapes). Returns the number of models made, 0 when the plane misses the model.
   enum class CutKeep { Both, Above, Below };
   int cutModel(int i, const rs::Vec3& point, const rs::Vec3& normal, CutKeep keep = CutKeep::Both, QString* why = nullptr);
+  // The same with the cut worked out elsewhere (rs::cutMesh of the model's world mesh, in the background).
+  int applyCut(int i, rs::CutResult cut, CutKeep keep = CutKeep::Both, QString* why = nullptr);
   // Union, difference or intersection of the models in `rows`, worked out elsewhere (rs::booleanMesh, in the
   // background): `primary` is the first operand; the operands are replaced by `result` (one undo step). False when
   // there are fewer than two operands.
@@ -208,6 +211,11 @@ class Scene : public QObject {
   // Loading replaces all plates and starts a new undo history; on failure the scene stays as it was.
   bool saveProject(const QString& path, const QJsonObject& extra, QString* err = nullptr) const;
   bool loadProject(const QString& path, QJsonObject* extra = nullptr, QString* err = nullptr);
+  // Loading in two steps: readProject reads and checks the file and may run on any thread, applyProject puts what
+  // it read into the scene. readProject returns null (and `err`) on a broken file.
+  struct ProjectData;
+  static std::shared_ptr<ProjectData> readProject(const QString& path, QString* err = nullptr);
+  bool applyProject(const ProjectData& data, QJsonObject* extra = nullptr, QString* err = nullptr);
 
   // For a drag: built once when it starts, the scene must not change while it is used.
   OverlapGuard overlapGuard() const;

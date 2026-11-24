@@ -249,6 +249,11 @@ class MainWindow : public QMainWindow {
   // progress in the status bar (loading, slicing)
   void showProgress(const QString& text, int value, int maximum, std::function<void()> cancel = {});
   void hideProgress();
+  // Runs `work` on another thread while this one keeps answering Windows and repainting: a window that does not
+  // answer for 5 s gets a "not responding" copy in a system frame over it. Mouse and keys wait for the end, as they
+  // did when the work ran here. `work` may read the scene: nothing changes it meanwhile.
+  void runBusy(const QString& text, const std::function<void()>& work);
+  bool busy_ = false;
   void runLycheeHollow(std::vector<std::pair<int, double>> jobs);
   QString shownProjectName() const;  // the name for the corner panel, shortened to fit
   void warn(const QString& title, const QString& text);  // a message box; a scripted run only writes a line to stderr

@@ -1171,6 +1171,24 @@ void MainWindow::hideProgress() {
   cancelAction_ = nullptr;
 }
 
+void MainWindow::runBusy(const QString& text, const std::function<void()>& work) {
+  // another job's timer may change the scene while `work` reads it: then the old way, here
+  if (busy_ || load_ || supportJob_ || meshJob_ || boolJob_ || quickRunning_) {
+    work();
+    return;
+  }
+  busy_ = true;
+  QApplication::setOverrideCursor(Qt::WaitCursor);
+  showProgress(text, 0, 0);
+  std::future<void> done = std::async(std::launch::async, work);
+  while (done.wait_for(std::chrono::milliseconds(15)) != std::future_status::ready)
+    QCoreApplication::processEvents(QEventLoop::ExcludeUserInputEvents);
+  hideProgress();
+  QApplication::restoreOverrideCursor();
+  busy_ = false;
+  done.get();  // what `work` threw
+}
+
 void MainWindow::buildUi() {
   auto* root = new QWidget;
   root->setObjectName("root");
@@ -2404,9 +2422,10 @@ void MainWindow::cutDialog() {
   const rs::Vec3 normal{a == 0 ? 1.0 : 0.0, a == 1 ? 1.0 : 0.0, a == 2 ? 1.0 : 0.0};
   const rs::Vec3 point = normal * pos->value();
   QString why;
-  QApplication::setOverrideCursor(Qt::WaitCursor);
-  const int made = scene_.cutModel(row, point, normal, static_cast<Scene::CutKeep>(keep->currentData().toInt()), &why);
-  QApplication::restoreOverrideCursor();
+  rs::CutResult cut;
+  const rs::Mesh& world = scene_.at(row).world;
+  runBusy(u8("Разрез…"), [&] { cut = rs::cutMesh(world, point, normal); });
+  const int made = scene_.applyCut(row, std::move(cut), static_cast<Scene::CutKeep>(keep->currentData().toInt()), &why);
   const QString line = made ? u8("Разрез: моделей %1").arg(made) : why;
   showToast({line}, made > 0);
   statusBar()->showMessage(line, 5000);
@@ -2510,13 +2529,13 @@ void MainWindow::calibrationDialog() {
       QDir(state_.lastDir.isEmpty() ? QDir::homePath() : state_.lastDir).filePath("exposure-matrix" + ext),
       QString("%1 (*%2)").arg(ext == ".ctb" ? "CTB" : "Goo", ext));
   if (path.isEmpty()) return;
-  QApplication::setOverrideCursor(Qt::WaitCursor);
   std::string err;
   rs::SliceReport report;
-  const bool ok = rs::sliceExposureMatrix(m, state_.printer, state_.print, state_.resin,
-                                          (path.endsWith(ext, Qt::CaseInsensitive) ? path : path + ext).toStdString(),
-                                          &report, err);
-  QApplication::restoreOverrideCursor();
+  const std::string out = (path.endsWith(ext, Qt::CaseInsensitive) ? path : path + ext).toStdString();
+  bool ok = false;
+  runBusy(u8("Матрица экспозиций…"), [&] {
+    ok = rs::sliceExposureMatrix(m, state_.printer, state_.print, state_.resin, out, &report, err);
+  });
   if (!ok) {
     warn(u8("Не удалось сделать калибровочную печать"), QString::fromStdString(err));
     return;
@@ -3335,7 +3354,9 @@ void MainWindow::exportStl() {
   const QString p = QFileDialog::getSaveFileName(this, u8("Экспорт STL"), state_.lastDir + "/export.stl", "STL (*.stl)");
   if (p.isEmpty()) return;
   std::string err;
-  if (!rs::saveSTL(p.toStdString(), m, err)) warn("STL", QString::fromStdString(err));
+  bool ok = false;
+  runBusy(u8("Экспорт STL…"), [&] { ok = rs::saveSTL(p.toStdString(), m, err); });
+  if (!ok) warn("STL", QString::fromStdString(err));
   else if (!scene_.combinedCuts().empty())
     statusBar()->showMessage(u8("Отверстия вырезаются только при нарезке: в этом STL их нет"), 8000);
 }
@@ -5328,10 +5349,9 @@ bool MainWindow::saveProjectTo(const QString& path) {
   extra["printer"] = QString::fromStdString(state_.printerId);
   if (state_.profileIndex >= 0 && state_.profileIndex < static_cast<int>(state_.profiles.size()))
     extra["profile"] = state_.profiles[static_cast<size_t>(state_.profileIndex)].name;
-  QApplication::setOverrideCursor(Qt::WaitCursor);
   QString err;
-  const bool ok = scene_.saveProject(path, extra, &err);
-  QApplication::restoreOverrideCursor();
+  bool ok = false;
+  runBusy(u8("Сохранение проекта…"), [&] { ok = scene_.saveProject(path, extra, &err); });
   if (!ok) {
     warn(u8("Не удалось сохранить проект"), err);
     return false;
@@ -5350,11 +5370,11 @@ bool MainWindow::openProject(const QString& path) {
     return false;
   }
   if (!skipClosePrompt_ && !confirmDiscard()) return false;
-  QApplication::setOverrideCursor(Qt::WaitCursor);
   QJsonObject extra;
   QString err;
-  const bool ok = scene_.loadProject(path, &extra, &err);
-  QApplication::restoreOverrideCursor();
+  std::shared_ptr<Scene::ProjectData> project;
+  runBusy(u8("Открытие проекта…"), [&] { project = Scene::readProject(path, &err); });
+  const bool ok = project && scene_.applyProject(*project, &extra, &err);
   if (!ok) {
     warn(u8("Не удалось открыть проект"), err);
     return false;
@@ -5397,7 +5417,7 @@ bool MainWindow::confirmDiscard() {
 }
 
 void MainWindow::closeEvent(QCloseEvent* e) {
-  if (!skipClosePrompt_ && !confirmDiscard()) {
+  if (busy_ || (!skipClosePrompt_ && !confirmDiscard())) {  // busy: the work holds references into this window
     e->ignore();
     return;
   }
