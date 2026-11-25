@@ -12,7 +12,8 @@
 enum class Ico {
   Select, Move, Rotate, Scale, Mirror, Bolt, Menu, Undo, Redo, Open, Folder, Export, Copy, Cube, Layout, Drop,
   Printer, Gear, Trash, Layers, List, Plus, Home, Fit, Xray, Persp, Ortho, Import, Reset, Edit,
-  Minimize, Maximize, Restore, Close, Plate, Save, Hollow, Hole, CloseHoles, Orient, Shells, Iso, Shading, Overlap, ShadowView, DetailView
+  Minimize, Maximize, Restore, Close, Plate, Save, Hollow, Hole, CloseHoles, Orient, Shells, Iso, Shading, Overlap, ShadowView, DetailView,
+  Overhang
 };
 
 namespace icons_detail {
@@ -67,6 +68,8 @@ inline const char* body(Ico k) {
       return R"(<path d="M12 3l8 4.5v9L12 21l-8-4.5v-9z"/><path d="M12 12l8-4.5M12 12L4 7.5M12 12v9"/>)";
     case Ico::Shading:
       return R"(<path d="M12 3l8 4.5v9L12 21l-8-4.5v-9z"/><path d="M12 21v-9L4 7.5M12 12l8-4.5"/><path d="M15 18.2v-6.6M18 16.5v-6.6"/>)";
+    case Ico::Overhang:  // a shelf sticking out over nothing, and the way it would fall
+      return R"(<path d="M3 4h18v5H9v11H3z"/><path d="M15 12v7"/><polyline points="12.5 16.5 15 19 17.5 16.5"/>)";
     case Ico::Overlap:
       return R"(<rect x="3" y="3" width="13" height="13" rx="1"/><rect x="8" y="8" width="13" height="13" rx="1"/>)";
     case Ico::Layers:

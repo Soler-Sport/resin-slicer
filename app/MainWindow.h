@@ -318,8 +318,6 @@ class MainWindow : public QMainWindow {
   std::vector<std::pair<std::string, QDoubleSpinBox*>> sizeBoxes_;  // catalog key -> its field
   std::vector<std::pair<std::string, QDoubleSpinBox*>> presetBoxes_;  // the same for the numbers of the preset
   std::vector<std::pair<std::string, double>> sizePending_;  // the fields edited since the last apply
-  std::chrono::steady_clock::time_point ghostLast_{};
-  bool ghostThin_ = false, ghostAny_ = false;  // the flags of the last ghost: another one is made at once
   // What a support made by hand goes round (the model and its other supports), with its lookup grid: kept while
   // neither changes, or the ghost under the cursor would copy the model and build the grid on every move. It is
   // made on another thread from the model's own mesh and placement (as Scene places it), started ahead of time.
@@ -386,6 +384,7 @@ class MainWindow : public QMainWindow {
   QLabel *layerNum_ = nullptr, *layerMm_ = nullptr;
   void updateLayerSlider(int layers);
   QToolButton *orthoBtn_ = nullptr, *xrayBtn_ = nullptr, *shadowBtn_ = nullptr, *detailBtn_ = nullptr;
+  QToolButton* overhangBtn_ = nullptr;  // on while the shader shows the overhangs
   QToolButton *shadingBtn_ = nullptr, *overlapBtn_ = nullptr;  // at the right end of the printer bar
   QWidget* infoPanel_ = nullptr;
   QLabel *ovProject_ = nullptr, *ovResin_ = nullptr, *ovLayerH_ = nullptr, *ovLayers_ = nullptr, *ovExposure_ = nullptr,

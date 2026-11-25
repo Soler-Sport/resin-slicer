@@ -82,6 +82,7 @@ uniform int flatColor;
 uniform vec3 lightDir;
 uniform float clipZ;
 uniform int overhangs;
+uniform float checkCell; // the side of a square of the overhang checker, mm
 uniform int lit;         // 0 the plain light of gizmo parts, 1 Shadow, 2 Detail
 uniform int orthoView;
 uniform vec3 eye;
@@ -90,16 +91,33 @@ uniform vec3 keyDir;     // the main light: at the camera, a little to the right
 uniform float layerH;    // > 0: the print layers show on the walls as thin dark lines
 uniform int faceNormals; // 1: the facets as they are (Detail, wireframe, overhangs), not the smooth vertex normals
 out vec4 frag;
+// The border between two layers: a thin dark line while the layers are 2 px or more apart (on upright walls too,
+// where there are no steps to show them).
 float layerLines(vec3 n) {
   if (layerH <= 0.0 || abs(n.z) > 0.98) return 1.0;  // a flat top or bottom would turn dark as a whole
   float t = vZ / layerH;
   float w = fwidth(t);                                 // layers per pixel
-  float f = fract(t);
-  float d = 0.5 - abs(f - 0.5);                        // distance to the nearest layer border, in layers
+  float d = 0.5 - abs(fract(t) - 0.5);                 // distance to the nearest layer border, in layers
   float line = 1.0 - smoothstep(0.0, max(w, 1e-4), d);
-  float ridge = mix(0.80, 1.08, f);                    // each layer darker at its foot, lighter at its top: a stair
-  float k = mix(ridge, 0.5, line);
-  return mix(1.0, k, clamp(2.0 - 4.0 * w, 0.0, 1.0)); // fade out once the lines come closer than ~4 px
+  return mix(1.0, 0.65, line * clamp(2.0 - 4.0 * w, 0.0, 1.0));
+}
+// How much of [0, x] (in layers) is riser, when each layer starts with a riser of `r` of its height.
+float riserUpTo(float x, float r) { return floor(x) * r + min(fract(x), r); }
+// A slope prints as a stair: in each layer an upright riser (normal `rn`, sideways) and a flat tread (`tn`, up or
+// down), the riser's share of the slope growing with its steepness. Returns the share of this pixel that is riser:
+// exact over the pixel's height, so the steps are sharp close up and their light averages out when layers get finer
+// than a pixel (a terraced slope still looks unlike a smooth one), without moire.
+float stair(vec3 n, out vec3 rn, out vec3 tn) {
+  float t = vZ / max(layerH, 1e-6);
+  float w = max(fwidth(t), 1e-4);                      // layers per pixel
+  rn = n;
+  tn = n;
+  float hz = length(n.xy);
+  if (layerH <= 0.0 || hz < 0.02 || hz > 0.98) return 0.0;  // flat or upright: no steps
+  rn = vec3(n.xy / hz, 0.0);
+  tn = vec3(0.0, 0.0, n.z > 0.0 ? 1.0 : -1.0);
+  float r = hz / (hz + abs(n.z));
+  return (riserUpTo(t + 0.5 * w, r) - riserUpTo(t - 0.5 * w, r)) / w;
 }
 void main() {
   if (vZ > clipZ) discard;
@@ -113,15 +131,23 @@ void main() {
   float l = abs(dot(n, normalize(lightDir)));
   vec3 c = color.rgb;
   if (overhangs == 1) {  // the limits of the Default support preset: cos 50 and cos 80 degrees from straight down
-    c = vec3(0.70, 0.72, 0.75);
-    if (-n.z > 0.1736) c = vec3(0.93, 0.62, 0.22);
-    if (-n.z > 0.6428) c = vec3(0.90, 0.25, 0.22);
+    // a checker fixed on the model: each face takes it in the plane of the axis it looks along most
+    vec3 a = abs(n);
+    vec2 uv = a.z >= a.x && a.z >= a.y ? vP.xy : a.x >= a.y ? vP.yz : vP.xz;
+    vec2 q = floor(uv / checkCell);
+    bool odd = mod(q.x + q.y, 2.0) >= 1.0;
+    if (-n.z > 0.1736) c = odd ? vec3(0.98, 0.80, 0.20) : vec3(0.93, 0.55, 0.15);  // yellow and orange
+    if (-n.z > 0.6428) c = odd ? vec3(0.93, 0.55, 0.15) : vec3(0.88, 0.24, 0.20);  // orange and red
   }
   if (lit != 0) {
     vec3 V = orthoView == 1 ? viewDir : normalize(eye - vP);
     if (dot(n, V) < 0.0) n = -n;  // the side seen: open meshes, and mirrored models keep their normals
+    vec3 rn, tn;
+    float riser = stair(n, rn, tn);
     // matte, no highlight: fitted to the three faces of a cube in the reference (1.00, 0.92, 0.54 of the brightest)
-    vec3 shade = c * (0.35 + 0.89 * max(dot(n, keyDir), 0.0));
+    // the riser is the inner corner of its step and gets less light: the stripes show whichever way the camera looks
+    float k = mix(max(dot(tn, keyDir), 0.0), 0.7 * max(dot(rn, keyDir), 0.0), riser);
+    vec3 shade = c * (0.35 + 0.89 * k);
     if (lit == 2) shade *= vec3(0.96, 0.95, 0.97);  // the reference is a little darker and cooler here
     frag = vec4(shade * layer, color.a);
     return;
@@ -899,6 +925,10 @@ void Viewport::paintGL() {
     prog_.setUniformValue("eye", eyePos());
     prog_.setUniformValue("orthoView", ortho_ ? 1 : 0);
     prog_.setUniformValue("lit", 0);
+    // the overhang checker: one size over the whole model, about 8 px where the camera looks, doubling or halving
+    // in steps as it zooms (a power of two of a millimetre)
+    const float worldPerPixel = 2.f * dist_ * std::tan(kFov * 0.5f * kDeg) / static_cast<float>(std::max(1, height()));
+    prog_.setUniformValue("checkCell", std::exp2(std::ceil(std::log2(std::max(worldPerPixel * 8.f, 1e-4f)))));
   }
   auto setModel = [this](const QMatrix4x4& m) {
     prog_.setUniformValue("model", m);
@@ -2548,7 +2578,7 @@ void Viewport::mouseMoveEvent(QMouseEvent* e) {
       const bool onSupport = foot || (!gAlt && pickSupport(e->pos(), gm, gk));
       const int gi = onSupport ? -1 : pickHit(e->pos(), &gh, &gn, nullptr, gAlt);
       if (gi >= 0) {
-        if (gi != ghostModel_ || (gh - ghostHit_).length() > 0.4f) {
+        if (gi != ghostModel_ || gh != ghostHit_) {  // any move: the ghost stands where the click would put it
           ghostModel_ = gi;
           ghostHit_ = gh;
           emit supportGhostRequested(gi, gh, gn, gCtrl, gAlt);

@@ -1064,6 +1064,10 @@ void MainWindow::buildOverlays() {
   connect(detailBtn_, &QToolButton::clicked, this, [this] { runCommand("view.light.detail"); });
   vt->addWidget(shadowBtn_);
   vt->addWidget(detailBtn_);
+  overhangBtn_ = viewButton(Ico::Overhang, u8("Нависания: клеткой — грани, которым нужны поддержки"), true);
+  connect(overhangBtn_, &QToolButton::clicked, this,
+          [this](bool on) { runCommand(on ? "view.shade.overhangs" : "view.shade.standard"); });
+  vt->addWidget(overhangBtn_);
   auto* isoBtn = viewButton(Ico::Iso, u8("Изометрический вид (Shift+I)"));
   connect(isoBtn, &QToolButton::clicked, this, [this] { runCommand("view.iso"); });
   vt->addWidget(isoBtn);
@@ -1364,7 +1368,11 @@ void MainWindow::togglePanel(ToolPanel p) {
 void MainWindow::updateFloatPanel() {
   const bool show = panel_ != ToolPanel::None || (tool_ != Viewport::Tool::None && scene_.selectedCount() > 0);
   floatPanel_->setVisible(show);
-  if (show) floatPanel_->adjustSize();
+  if (show) {
+    // a page just switched asks for a new layout by a posted event: run it first, or the size is the old tool's
+    QCoreApplication::sendPostedEvents(nullptr, QEvent::LayoutRequest);
+    floatPanel_->adjustSize();
+  }
   layoutOverlays();
 }
 
@@ -1875,14 +1883,16 @@ void MainWindow::buildCommands() {
       QAction* a = addCmd(mView, gView, m.id, u8(m.title), "", [this, mode] {
         view_->setShading(mode);
         appSettings().setValue("view/shading", static_cast<int>(mode));
+        overhangBtn_->setChecked(mode == Viewport::Shading::Overhangs);
         if (mode == Viewport::Shading::Overhangs)
-          statusBar()->showMessage(u8("Нависания: красное положе 50° к горизонту, оранжевое положе 80°"), 6000);
+          statusBar()->showMessage(u8("Нависания: оранжево-красная клетка положе 50° к горизонту, жёлто-оранжевая положе 80°"), 6000);
       }, false, true);
       group->addAction(a);
       menu->addAction(a);
       if (static_cast<int>(mode) == saved) {
         a->setChecked(true);
         view_->setShading(mode);
+        overhangBtn_->setChecked(mode == Viewport::Shading::Overhangs);
       }
     }
     shadingBtn_->setMenu(menu);
@@ -3042,8 +3052,9 @@ void MainWindow::refreshFields() {
   for (auto* s : {posX_, posY_, lift_, rotX_, rotY_, rotZ_, scaleX_, scaleY_, scaleZ_}) s->setEnabled(has);
   if (has) {
     const ModelItem& m = scene_.at(i);
-    posX_->setValue(m.pl.position.x);
-    posY_->setValue(m.pl.position.y);
+    // the middle of the model's box, as "Center" puts it: the point it turns about moves away from it once it is turned
+    posX_->setValue(m.box.center().x);
+    posY_->setValue(m.box.center().y);
     lift_->setValue(m.lift);
     rotX_->setValue(m.pl.rotationDeg.x);
     rotY_->setValue(m.pl.rotationDeg.y);
@@ -3060,8 +3071,8 @@ void MainWindow::applyFields() {
   if (i < 0 || i >= scene_.count()) return;
   scene_.pushUndo("fields");  // a run of spin-box edits is one undo step
   ModelItem& m = scene_.at(i);
-  m.pl.position.x = posX_->value();
-  m.pl.position.y = posY_->value();
+  m.pl.position.x += posX_->value() - m.box.center().x;  // the fields hold the middle of the box (refreshFields)
+  m.pl.position.y += posY_->value() - m.box.center().y;
   m.lift = lift_->value();
   m.pl.rotationDeg = {rotX_->value(), rotY_->value(), rotZ_->value()};
   auto sgn = [](double v) { return v < 0 ? -1.0 : 1.0; };
@@ -4732,19 +4743,15 @@ bool MainWindow::buildManualSupport(int i, const QVector3D& point, const QVector
   return true;
 }
 
-// The grey ghost of the support under the cursor (made at most every 40 ms: it works the support out afresh).
+// The grey ghost of the support under the cursor. Made on every move: Qt merges the moves that come while one is
+// worked out, so a slow model only makes it come less often, and it always ends where the cursor stopped.
 void MainWindow::ghostSupport(int i, const QVector3D& point, const QVector3D& normal, bool thin, bool anySurface) {
-  const auto now = std::chrono::steady_clock::now();
-  if (now - ghostLast_ < std::chrono::milliseconds(40) && thin == ghostThin_ && anySurface == ghostAny_) return;
-  ghostThin_ = thin;
-  ghostAny_ = anySurface;
   rs::Support s;
   if (!buildManualSupport(i, point, normal, thin, anySurface, s, true)) {
     view_->setSupportPreview({});
     return;
   }
   view_->setSupportPreview(rs::supportMesh({s}, rs::kSupportViewSegments), true);
-  ghostLast_ = std::chrono::steady_clock::now();
 }
 
 void MainWindow::addManualSupport(int i, const QVector3D& point, const QVector3D& normal, bool thin, bool anySurface) {
