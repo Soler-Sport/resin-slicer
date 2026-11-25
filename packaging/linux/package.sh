@@ -1,14 +1,20 @@
 #!/usr/bin/env bash
 # The Linux files of a release, from build/ (made with Qt in $QT_DIR): an AppDir with the program, its data and its
 # own Qt (linuxdeploy), the AppImage from it, and .deb, .rpm and Arch packages of the same AppDir (nfpm).
-# On a tag ($CI_COMMIT_TAG) they are named after it and put into the package registry of the project.
+# With $CHANNEL (a tag, or nightly on main) they are named after it and put into the package registry of the project.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 
-tag="${CI_COMMIT_TAG:-dev}"
-version="${CI_COMMIT_TAG:-v0.0.0}"  # the packages need a number: 0.0.0 off a tag
-export VERSION="${version#v}"
-name="resin-slicer-$tag"
+channel="${CHANNEL:-dev}"
+if [ -n "${CI_COMMIT_TAG:-}" ]; then
+  export VERSION="${CI_COMMIT_TAG#v}"
+else  # the version of CMakeLists.txt as a prerelease: the next release, or a tag of it, counts as newer
+  base=$(sed -n 's/^project(resin_slicer VERSION \([0-9.]*\).*/\1/p' CMakeLists.txt)
+  stamp=$(date -u -d "${CI_COMMIT_TIMESTAMP:-now}" +%Y%m%d%H%M)
+  export VERSION="$base-$channel.$stamp.g${CI_COMMIT_SHORT_SHA:-local}"  # g: a hash of digits alone may start with 0
+fi
+echo "version $VERSION"
+name="resin-slicer-$channel"
 tools="$PWD/.packaging-tools"
 mkdir -p "$tools"
 
@@ -38,7 +44,7 @@ nfpm package -f packaging/linux/nfpm.yaml -p rpm -t "$name-x86_64.rpm"
 nfpm package -f packaging/linux/nfpm.yaml -p archlinux -t "$name-x86_64.pkg.tar.zst"
 ls -la "$name"-*
 
-if [ -n "${CI_COMMIT_TAG:-}" ]; then
+if [ -n "${CHANNEL:-}" ]; then
   for f in "$name-x86_64.AppImage" "$name-amd64.deb" "$name-x86_64.rpm" "$name-x86_64.pkg.tar.zst"; do
     curl --fail -sS --header "JOB-TOKEN: $CI_JOB_TOKEN" --upload-file "$f" "$PACKAGE_BASE/$f"
     echo
