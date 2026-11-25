@@ -10,6 +10,7 @@
 #include <QKeySequence>
 #include <QLabel>
 #include <QListWidget>
+#include <QPointer>
 #include <QMainWindow>
 #include <QMenu>
 #include <QProgressBar>
@@ -70,6 +71,11 @@ class MainWindow : public QMainWindow {
   bool addTextSized(const QString& text, const QString& family, double size, double thickness, bool bold, bool italic);
   void showSlicePage();
   void selectPrinter(const std::string& id);
+  void runSetupWizard();  // the first-run setup (printer, ScaleX address, device access), also from the menu
+ private:
+  QPointer<QWidget> setupDim_;  // the setup card and the dimmed 3D view behind it, while it is open
+
+ public:
   SlicePage* slicePage() { return slicePage_; }
   Viewport* viewport() { return view_; }
   Scene& scene() { return scene_; }

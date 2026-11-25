@@ -20,6 +20,7 @@
 #include <QStyleFactory>
 #include <QScrollArea>
 #include <QTabWidget>
+#include <QTimer>
 #include <QTcpSocket>
 #include <QToolButton>
 #include <QVBoxLayout>
@@ -650,22 +651,67 @@ QWidget* PrinterDialog::buildAdvancedTab() {
 
 QWidget* PrinterDialog::buildSendTab() {
   // Sending: the ScaleX LAN Manager the "Отправить в ScaleX" window talks to.
+  return scalex_ = new ScaleXAddressBox;
+}
+
+ScaleXAddressBox::ScaleXAddressBox(QWidget* parent) : QWidget(parent) {
   const sx::Address a = sx::loadAddress();
-  scaleHost_ = new QLineEdit(a.host);
-  scalePort_ = ispin(1, 65535);
-  scalePort_->setValue(a.port);
+  host_ = new QLineEdit(a.host);
+  port_ = ispin(1, 65535);
+  port_->setValue(a.port);
   auto* testBtn = new QPushButton(u8("Проверить соединение"));
-  scaleResult_ = new QLabel;
-  scaleResult_->setObjectName("muted");
-  scaleResult_->setWordWrap(true);
-  auto* w = new QWidget;
-  auto* sf = new QFormLayout(w);
-  sf->addRow(u8("Адрес ScaleX LAN Manager"), scaleHost_);
-  sf->addRow(u8("Порт"), scalePort_);
+  result_ = new QLabel;
+  result_->setObjectName("muted");
+  result_->setWordWrap(true);
+  auto* sf = new QFormLayout(this);
+  sf->addRow(u8("Адрес ScaleX LAN Manager"), host_);
+  sf->addRow(u8("Порт"), port_);
   sf->addRow(testBtn);
-  sf->addRow(scaleResult_);
-  connect(testBtn, &QPushButton::clicked, this, &PrinterDialog::testScaleX);
-  return w;
+  sf->addRow(result_);
+  connect(testBtn, &QPushButton::clicked, this, &ScaleXAddressBox::test);
+}
+
+void ScaleXAddressBox::test() {
+  constexpr int kConnectWaitMs = 2500;
+  const QString host = host_->text().trimmed();
+  const int port = port_->value();
+  const QString bad = sx::validateAddress(host, port);
+  if (!bad.isEmpty()) {
+    result_->setText(u8("✖ ") + bad);
+    return;
+  }
+  delete probe_;  // a check still running would answer for an address no longer in the fields
+  auto* s = new QTcpSocket(this);
+  probe_ = s;
+  result_->setText(u8("Проверка…"));
+  const auto finish = [this, s](const QString& text) {
+    if (probe_ != s) return;  // already answered (the timeout can fire before the socket is gone)
+    probe_ = nullptr;
+    result_->setText(text);
+    s->abort();
+    s->deleteLater();
+  };
+  connect(s, &QTcpSocket::connected, this, [finish, host, port] { finish(u8("✔ %1:%2 отвечает").arg(host).arg(port)); });
+  connect(s, &QTcpSocket::errorOccurred, this, [finish, s, host, port] {
+    finish(u8("✖ нет соединения с %1:%2 (%3)").arg(host).arg(port).arg(s->errorString()));
+  });
+  QTimer::singleShot(kConnectWaitMs, s, [finish, host, port] {
+    finish(u8("✖ нет соединения с %1:%2 (%3)").arg(host).arg(port).arg(u8("нет ответа")));
+  });
+  s->connectToHost(host, static_cast<quint16>(port));
+}
+
+bool ScaleXAddressBox::save() {
+  sx::Address a;
+  if (!host_->text().trimmed().isEmpty()) a.host = host_->text().trimmed();  // empty: the default farm
+  a.port = port_->value();
+  const QString bad = sx::validateAddress(a.host, a.port);
+  if (!bad.isEmpty()) {
+    QMessageBox::warning(this, u8("Адрес ScaleX"), bad);
+    return false;
+  }
+  sx::saveAddress(a);
+  return true;
 }
 
 // --------------------------------------------------------------------------- state <-> widgets
@@ -933,34 +979,8 @@ void PrinterDialog::profileExport(bool all) {
 
 // --------------------------------------------------------------------------- ScaleX and apply
 
-void PrinterDialog::testScaleX() {
-  const QString host = scaleHost_->text().trimmed();
-  const int port = scalePort_->value();
-  const QString bad = sx::validateAddress(host, port);
-  if (!bad.isEmpty()) {
-    scaleResult_->setText(u8("✖ ") + bad);
-    return;
-  }
-  QApplication::setOverrideCursor(Qt::WaitCursor);
-  QTcpSocket s;
-  s.connectToHost(host, static_cast<quint16>(port));
-  const bool ok = s.waitForConnected(2500);
-  const QString why = s.errorString();
-  QApplication::restoreOverrideCursor();
-  scaleResult_->setText(ok ? u8("✔ %1:%2 отвечает").arg(host).arg(port)
-                           : u8("✖ нет соединения с %1:%2 (%3)").arg(host).arg(port).arg(why));
-}
-
 void PrinterDialog::apply() {
-  sx::Address a;
-  if (!scaleHost_->text().trimmed().isEmpty()) a.host = scaleHost_->text().trimmed();  // empty: the default farm
-  a.port = scalePort_->value();
-  const QString bad = sx::validateAddress(a.host, a.port);
-  if (!bad.isEmpty()) {
-    QMessageBox::warning(this, u8("Адрес ScaleX"), bad);
-    return;
-  }
-  sx::saveAddress(a);
+  if (!scalex_->save()) return;
 
   pull();
   state_.saveCurrentPrinter();  // printer edits are shared by all its print profiles and survive a restart

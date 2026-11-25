@@ -34,6 +34,16 @@ QJsonObject component(const char* id, const char* code, const char* name, const 
 
 }  // namespace
 
+// The shapes of GET /api/access/me (the second one is what ScaleX answered a new device on 2026-11-25).
+TEST(device_access) {
+  using sx::Access;
+  CHECK(sx::accessState(json(R"({"enabled": false, "device": null})")) == Access::Open);
+  CHECK(sx::accessState(json(R"({"enabled": true, "setupRequired": false, "device": null, "profiles": {}})")) == Access::NotRequested);
+  CHECK(sx::accessState(json(R"({"enabled": true, "device": {"name": "PC", "role": "pending", "sections": []}})")) == Access::Pending);
+  CHECK(sx::accessState(json(R"({"enabled": true, "device": {"name": "PC", "role": "revoked", "sections": []}})")) == Access::Revoked);
+  CHECK(sx::accessState(json(R"({"enabled": true, "device": {"name": "PC", "role": "operator", "sections": ["printers"]}})")) == Access::Granted);
+}
+
 TEST(printer_states) {
   CHECK(!sx::isBusy(printer(0, 9, "complete")));
   CHECK(sx::isBusy(printer(1, 3, "exposing")));

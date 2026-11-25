@@ -10,8 +10,10 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QListWidget>
+#include <QPointer>
 #include <QPushButton>
 #include <QSpinBox>
+#include <QTcpSocket>
 #include <QTreeWidget>
 #include <vector>
 
@@ -46,6 +48,21 @@ class AddPrinterDialog : public QDialog {
   bool created_ = false;
 };
 
+// The ScaleX LAN Manager address with its connection check (the check never blocks the window): the
+// "Отправка (ScaleX)" tab and the setup wizard.
+class ScaleXAddressBox : public QWidget {
+ public:
+  explicit ScaleXAddressBox(QWidget* parent = nullptr);
+  bool save();  // stores a valid address; a wrong one is reported in a message box and nothing is stored
+
+ private:
+  void test();
+  QLineEdit* host_;
+  QSpinBox* port_;
+  QLabel* result_;
+  QPointer<QTcpSocket> probe_;
+};
+
 class PrinterDialog : public QDialog {
   Q_OBJECT
  public:
@@ -55,7 +72,6 @@ class PrinterDialog : public QDialog {
  private slots:
   void apply();
   void updatePixelSize();
-  void testScaleX();
 
  private:
   struct PrintRow {
@@ -128,8 +144,5 @@ class PrinterDialog : public QDialog {
   QDoubleSpinBox *restAfterRetract_, *restAfterRetract2_, *restBeforeLift_;
   QSpinBox* aaLevel_;
   QWidget* ctbGroup_;
-  // ScaleX
-  QLineEdit* scaleHost_;
-  QSpinBox* scalePort_;
-  QLabel* scaleResult_;
+  ScaleXAddressBox* scalex_;
 };

@@ -21,6 +21,7 @@ qt_add_executable(resin_slicer WIN32
   ScaleXCore.cpp
   ScaleXClient.cpp
   ScaleXSendWindow.cpp
+  SetupWizard.cpp
 )
 # the icon (app/resin_slicer.svg is its drawing; the .ico holds it pixel-drawn at 16-256 px)
 if(WIN32)

@@ -24,6 +24,7 @@
 #include "Lang.h"
 #include "MainWindow.h"
 #include "PrinterDialog.h"
+#include "SetupWizard.h"
 #include "QuickActions.h"
 #include "ScaleXSendWindow.h"
 #include "SendDialog.h"
@@ -93,7 +94,7 @@ int main(int argc, char** argv) {
   QCommandLineOption selectOpt("select", "Select model <n> (0 based) before the drag", "n");
   QCommandLineOption toolOpt("tool", "Gizmo tool: 0 move, 1 rotate, 2 scale", "n");
   QCommandLineOption dragOpt("drag", "Drag in the 3D view from x1,y1 to x2,y2 (window coordinates); button: r right, m middle, c left with Ctrl", "x1,y1,x2,y2[,button]");
-  QCommandLineOption dialogOpt("dialog", "Show a dialog and (with --screenshot) save its picture: printer[:tab], add, quick", "name");
+  QCommandLineOption dialogOpt("dialog", "Show a dialog and (with --screenshot) save its picture: printer[:tab], add, quick, setup[:step], general", "name");
   parser.addOption(dialogOpt);
   QCommandLineOption hoverOpt("hover-profile", "Show the operation buttons of print profile <n> (0 based), as under the cursor", "n");
   parser.addOption(hoverOpt);
@@ -148,6 +149,12 @@ int main(int argc, char** argv) {
     std::unique_ptr<QDialog> d;
     if (name == "printer") d = std::make_unique<PrinterDialog>(st, nullptr, tab);
     else if (name == "add") d = std::make_unique<AddPrinterDialog>(st);
+    else if (name == "general") d = std::make_unique<GeneralSettingsDialog>(st);
+    else if (name == "setup") {  // "setup:<step>" (0 printer, 1 ScaleX address, 2 access: the default)
+      auto wiz = std::make_unique<SetupWizard>(st);
+      wiz->setStartId(parser.value(dialogOpt).section(':', 1, 1).isEmpty() ? SetupWizard::AccessPage : tab);
+      d = std::move(wiz);
+    }
     else if (name == "quick") {
       QuickSettings qs;
       qs.load(nullptr);
@@ -227,15 +234,18 @@ int main(int argc, char** argv) {
     return app.exec();
   }
 
+  const bool firstRun = SetupWizard::firstRun();  // before the window saves anything
   MainWindow w;
-  if (parser.isSet(shot) || parser.isSet(sliceOut) || parser.isSet(sliceAllOut) || parser.isSet(cmdOpt) ||
-      parser.isSet(checkWinOpt) || parser.isSet(sendScalex)) {
+  const bool scripted = parser.isSet(shot) || parser.isSet(sliceOut) || parser.isSet(sliceAllOut) ||
+                        parser.isSet(cmdOpt) || parser.isSet(checkWinOpt) || parser.isSet(sendScalex);
+  if (scripted) {
     // Smoke runs must not steal the keyboard or mouse: show the window without activating it, off screen.
     w.setAttribute(Qt::WA_ShowWithoutActivating);
     w.move(-20000, -20000);
     w.setScripted();
   }
   w.show();
+  if (firstRun && !scripted) QTimer::singleShot(0, &w, [&w] { w.runSetupWizard(); });
   if (parser.isSet(printerId)) w.selectPrinter(parser.value(printerId).toStdString());
   if (!parser.positionalArguments().isEmpty()) {
     w.loadModels(parser.positionalArguments());

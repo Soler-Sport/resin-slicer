@@ -35,6 +35,11 @@ class ScaleXClient : public QObject {
   using ListCallback = std::function<void(const QVector<QJsonObject>& items, const QString& error)>;
   using DoneCallback = std::function<void(const QString& error)>;
   void fetchPrinters(ListCallback cb);
+  // Device access (see sx::accessState). The server knows the device by the cookie it sets on enrolment: the
+  // client keeps ScaleX's cookies in the settings ("scalex/cookies") and sends them with every request.
+  using ObjectCallback = std::function<void(const QJsonObject& obj, const QString& error)>;
+  void fetchAccess(ObjectCallback cb);
+  void requestAccess(const QString& deviceName, DoneCallback cb);
   // Components of both warehouses, each tagged with "warehouseContext"; the orders warehouse is best effort.
   void fetchComponents(ListCallback cb);
   // quantities: component id -> copies. Never call it with nothing to save: it would wipe a composition an
@@ -47,6 +52,7 @@ class ScaleXClient : public QObject {
 
  private:
   void getList(const QString& path, const QByteArray& context, const QString& key, ListCallback cb);
+  void saveCookies();
 
   sx::Address address_;
   QNetworkAccessManager nam_;

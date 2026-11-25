@@ -11,6 +11,7 @@ QWidget#toolbar { background: #1f1f1f; border-bottom: 1px solid #2a2a2a; }
 QWidget#rightPanel { background: #202020; border-left: 1px solid #2a2a2a; }
 QWidget#printerBar { background: #181818; border-top: 1px solid #2a2a2a; }
 QFrame#floatPanel { background: #262626; border: 1px solid #3a3a3a; border-radius: 6px; }
+QWizard#setupCard { background: #262626; border: 1px solid #3a3a3a; border-radius: 6px; }
 QFrame#vsep { background: #333333; max-width: 1px; min-width: 1px; }
 QFrame#hsep { background: #2e2e2e; max-height: 1px; min-height: 1px; }
 QLabel#muted { color: #8a8f98; }

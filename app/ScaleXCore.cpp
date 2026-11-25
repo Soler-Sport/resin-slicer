@@ -5,6 +5,7 @@
 #include <QDir>
 #include <QFileInfo>
 #include <QHash>
+#include <QJsonArray>
 #include <QJsonValue>
 #include <QRegularExpression>
 #include <QSettings>
@@ -92,6 +93,16 @@ QString validateAddress(const QString& host, int port) {
   if (!re.match(host.trimmed()).hasMatch()) return u8("адрес должен быть именем хоста или IPv4-адресом");
   if (port < 1 || port > 65535) return u8("порт должен быть от 1 до 65535");
   return {};
+}
+
+// ---------------------------------------------------------------------------------------------------- device access
+
+Access accessState(const QJsonObject& me) {
+  if (!me.value("enabled").toBool()) return Access::Open;
+  const QJsonObject d = me.value("device").toObject();
+  if (d.isEmpty()) return Access::NotRequested;
+  if (!d.value("sections").toArray().isEmpty()) return Access::Granted;
+  return d.value("role").toString() == QLatin1String("revoked") ? Access::Revoked : Access::Pending;
 }
 
 // ---------------------------------------------------------------------------------------------------- printers

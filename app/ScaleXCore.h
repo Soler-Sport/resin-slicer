@@ -23,6 +23,13 @@ void saveAddress(const Address& a);
 // Empty string = fine, otherwise the reason.
 QString validateAddress(const QString& host, int port);
 
+// ---------------------------------------------------------------------------------------------------- device access
+// ScaleX answers 403 "device_access_denied" to a device its administrator has not let in. A device asks with
+// POST /api/access/enroll {"name"} and learns its state from GET /api/access/me (ScaleX's own device-access.js).
+enum class Access { Open, NotRequested, Pending, Granted, Revoked };
+// Open: the server checks no devices. Granted: the administrator gave the device at least one section.
+Access accessState(const QJsonObject& me);
+
 // ---------------------------------------------------------------------------------------------------- printers
 QString printerId(const QJsonObject& p);
 QString printerName(const QJsonObject& p);
@@ -81,6 +88,7 @@ QString tempRoot();
 QString newTempFolder();  // created
 bool isTempFile(const QString& path);
 // Removes send folders older than `hours` (left behind by a crash or a file that was still being uploaded).
-int removeOldTempFolders(int hours = 24);
+constexpr int kTempKeepHours = 24;  // the default of "scalex/tempHours" (Общие настройки)
+int removeOldTempFolders(int hours = kTempKeepHours);
 
 }  // namespace sx

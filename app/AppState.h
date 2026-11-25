@@ -45,6 +45,14 @@ struct AppState {
   void save();
   void saveProfiles() const;  // the profiles of the current printer into profiles.json
 
+  // --- the slice file ("Общие настройки"): its name from the template "output/name" and its folder "output/dir"
+  static constexpr const char* kOutputTemplateDefault = "{model}";
+  static QString outputTemplate();
+  // The template with {model} {printer} {profile} {resin} {models} (models on the plate) {date} {time} filled in,
+  // without extension; characters Windows forbids become "_". An empty result falls back to the model name.
+  QString outputName(const QString& model, int models, const QString& templ = outputTemplate()) const;
+  QString outputDir() const;  // "output/dir", else the last used folder, else the home folder
+
   // Switches to a catalog printer and loads its print profiles (the first start creates "Стандартный").
   bool selectPrinter(const std::string& id);
 

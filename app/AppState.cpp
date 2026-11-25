@@ -14,6 +14,7 @@
 #include <QSet>
 #include <QSettings>
 
+#include "ScaleXCore.h"
 #include "Settings.h"
 #include <QStandardPaths>
 #include <algorithm>
@@ -613,6 +614,28 @@ void AppState::load() {
   const QString cur = QString::fromStdString(printerId);
   if (!valid.contains(cur)) valid.prepend(cur);
   myPrinters = valid;
+}
+
+QString AppState::outputTemplate() { return makeSettings().value("output/name", kOutputTemplateDefault).toString(); }
+
+QString AppState::outputName(const QString& model, int models, const QString& templ) const {
+  const QDateTime now = QDateTime::currentDateTime();
+  const QString profile = profiles.empty() ? QString() : profiles[static_cast<size_t>(profileIndex)].name;
+  const std::pair<const char*, QString> fields[] = {
+      {"{model}", model},     {"{printer}", QString::fromStdString(printer.name)},
+      {"{profile}", profile}, {"{resin}", QString::fromStdString(resin.name)},
+      {"{models}", QString::number(models)}, {"{date}", now.toString("yyyy-MM-dd")},
+      {"{time}", now.toString("HH-mm")}};
+  QString name = templ;
+  for (const auto& [key, value] : fields) name.replace(QLatin1String(key), value);
+  name = sx::sanitizeUploadName(name);
+  return name.isEmpty() ? model : name;
+}
+
+QString AppState::outputDir() const {
+  const QString fixed = makeSettings().value("output/dir").toString();
+  if (!fixed.isEmpty()) return fixed;
+  return lastDir.isEmpty() ? QDir::homePath() : lastDir;
 }
 
 void AppState::save() {

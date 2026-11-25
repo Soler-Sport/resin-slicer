@@ -5,7 +5,11 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QJsonArray>
+#include <QNetworkCookie>
+#include <QNetworkCookieJar>
 #include <QUrl>
+
+#include "Settings.h"
 
 namespace {
 
@@ -31,7 +35,44 @@ QFile* openBody(const QString& path) {
 
 // ---------------------------------------------------------------------------------------------------- client
 
-ScaleXClient::ScaleXClient(const sx::Address& address, QObject* parent) : QObject(parent), address_(address) {}
+ScaleXClient::ScaleXClient(const sx::Address& address, QObject* parent) : QObject(parent), address_(address) {
+  // each cookie keeps the domain it was stored with, so one saved for another server address is never sent here
+  for (const QString& raw : appSettings().value("scalex/cookies").toStringList())
+    for (const QNetworkCookie& c : QNetworkCookie::parseCookies(raw.toUtf8())) nam_.cookieJar()->insertCookie(c);
+}
+
+void ScaleXClient::saveCookies() {
+  QStringList raw;
+  for (const QNetworkCookie& c : nam_.cookieJar()->cookiesForUrl(QUrl(address_.base())))
+    raw << QString::fromUtf8(c.toRawForm(QNetworkCookie::Full));
+  if (!raw.isEmpty()) appSettings().setValue("scalex/cookies", raw);
+}
+
+void ScaleXClient::fetchAccess(ObjectCallback cb) {
+  QNetworkReply* r = nam_.get(request("/api/access/me"));
+  connect(r, &QNetworkReply::finished, this, [this, r, cb] {
+    r->deleteLater();
+    const QByteArray body = r->readAll();
+    const QJsonDocument doc = QJsonDocument::fromJson(body);
+    if (r->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt() != 200) return cb({}, describe(r, body));
+    if (!doc.isObject()) return cb({}, u8("неожиданный ответ сервера"));
+    saveCookies();
+    cb(doc.object(), {});
+  });
+}
+
+void ScaleXClient::requestAccess(const QString& deviceName, DoneCallback cb) {
+  QNetworkRequest req = request("/api/access/enroll");
+  req.setHeader(QNetworkRequest::ContentTypeHeader, "application/json");
+  QNetworkReply* r = nam_.post(req, QJsonDocument(QJsonObject{{"name", deviceName}}).toJson(QJsonDocument::Compact));
+  connect(r, &QNetworkReply::finished, this, [this, r, cb] {
+    r->deleteLater();
+    const QByteArray body = r->readAll();
+    if (r->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt() / 100 != 2) return cb(describe(r, body));
+    saveCookies();
+    cb({});
+  });
+}
 
 QNetworkRequest ScaleXClient::request(const QString& path, int timeoutMs) const {
   QNetworkRequest r(QUrl(address_.base() + path));

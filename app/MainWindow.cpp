@@ -66,6 +66,7 @@
 #include <thread>
 
 #include "PrinterDialog.h"
+#include "SetupWizard.h"
 #include "Settings.h"
 #include "ShortcutsDialog.h"
 #include "rs/calibration.h"
@@ -1370,6 +1371,7 @@ void MainWindow::updateFloatPanel() {
 void MainWindow::layoutOverlays() {
   if (!view_) return;
   const int W = view_->width(), H = view_->height();
+  if (setupDim_) setupDim_->setGeometry(0, 0, W, H);
   floatPanel_->move(12, 12);
   cube_->move(W - cube_->width() - 10, 10);
   viewTools_->adjustSize();
@@ -1437,6 +1439,10 @@ bool MainWindow::nativeEvent(const QByteArray& type, void* message, qintptr* res
   const MSG* msg = static_cast<const MSG*>(message);
   if (msg->message == WM_NCCALCSIZE && msg->wParam) {  // no non-client area: the whole window is ours
     *result = 0;
+    return true;
+  }
+  if (msg->message == WM_NCACTIVATE) {  // activation changes; lParam -1: without drawing the system frame over ours
+    *result = DefWindowProcW(msg->hwnd, msg->message, msg->wParam, -1);
     return true;
   }
   if (msg->message == WM_NCLBUTTONDBLCLK && msg->wParam == HTCAPTION) {  // double click on the bar
@@ -1904,7 +1910,9 @@ void MainWindow::buildCommands() {
   addCmd(mView, gView, "view.fit", u8("Показать все модели"), "Ctrl+Space", [this] { view_->fitAll(); });
 
   // Help
+  addCmd(mSettings, gSettings, "settings.general", u8("Общие настройки…"), "", [this] { GeneralSettingsDialog(state_, this).exec(); }, false);
   addCmd(mSettings, gSettings, "help.shortcuts", u8("Горячие клавиши…"), "F1", [this] { editShortcuts(); }, false);
+  addCmd(mSettings, gSettings, "setup.wizard", u8("Мастер настройки…"), "", [this] { runSetupWizard(); }, false);
   // the language takes effect on the next start (every window builds its texts once); both names stay readable
   QMenu* mLang = mHelp->addMenu(QString::fromUtf8("Язык / Language"));
   auto* langGroup = new QActionGroup(mLang);
@@ -3374,6 +3382,31 @@ void MainWindow::printerChanged() {
   refreshStatus();
   slicePage_->markStale();
   slicePage_->refresh();
+}
+
+void MainWindow::runSetupWizard() {
+  constexpr int kCardWidth = 560;
+  constexpr int kDimAlpha = 140;
+  if (setupDim_) return setupDim_->raise();
+  // a card over the dimmed 3D view, not a window of its own
+  setupDim_ = new QWidget(view_);
+  setupDim_->setAttribute(Qt::WA_NoMousePropagation);  // clicks on the card never reach the 3D view under it
+  setupDim_->setAutoFillBackground(true);  // a style sheet background is not drawn over the GL view
+  QPalette dim = setupDim_->palette();
+  dim.setColor(QPalette::Window, QColor(0, 0, 0, kDimAlpha));
+  setupDim_->setPalette(dim);
+  auto* wiz = new SetupWizard(state_, setupDim_);
+  wiz->setWindowFlags(Qt::Widget);
+  wiz->setObjectName("setupCard");
+  wiz->setFixedWidth(kCardWidth);
+  (new QGridLayout(setupDim_))->addWidget(wiz, 0, 0, Qt::AlignCenter);
+  connect(wiz, &QWizard::finished, this, [this] {
+    state_.save();
+    printerChanged();
+    setupDim_->deleteLater();
+  });
+  layoutOverlays();
+  setupDim_->show();
 }
 
 void MainWindow::selectPrinter(const std::string& id) {

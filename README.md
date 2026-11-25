@@ -226,7 +226,7 @@ build\bin\rs_send 192.168.1.41 out.goo --start
 
 Для автоматической проверки без участия мыши у `resin_slicer` есть ключи `--screenshot`, `--select`, `--tool`,
 `--drag`, `--cmd`, `--primitive kind,x,y,z`, `--hole модель,x,y,z,nx,ny,nz,диаметр,глубина`, `--save-project файл`,
-`--layer n` (ползунок слоёв на 3D-виде), `--dialog printer|add|quick`
+`--layer n` (ползунок слоёв на 3D-виде), `--dialog printer|add|quick|setup[:шаг]|general` (setup — мастер первоначальной настройки, по умолчанию шаг доступа к ScaleX; general — общие настройки)
 (снимок окна параметров, добавления принтера или быстрых действий), `--check-window файл` (Windows: отчёт о
 поведении окна без системной шапки); при `--screenshot`, `--slice`, `--cmd`, `--check-window` и `--dialog` окно
 показывается за пределами экрана и не забирает фокус.

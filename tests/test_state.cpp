@@ -313,6 +313,24 @@ TEST(profiles_export_and_import) {
   CHECK(t.importProfiles(sb.dir.path() + "/missing.json", &err) < 0 && !err.isEmpty());
 }
 
+// "Общие настройки": the slice file name template and folder.
+TEST(output_name_and_folder) {
+  Sandbox sb;
+  AppState s;
+  s.load();
+  CHECK(s.outputName("Burrel", 3) == "Burrel");  // the default template: the model name, as before
+  const QString printer = QString::fromStdString(s.printer.name);
+  CHECK(s.outputName("Burrel", 3, "{model}_{printer}_{models}") == "Burrel_" + printer + "_3");
+  CHECK(s.outputName("Burrel", 3, "{model}: {profile}?") == QString::fromUtf8("Burrel_ Стандартный_"));
+  CHECK(s.outputName("Burrel", 3, "  ") == "Burrel");  // nothing left: the model name
+  appSettings().setValue("output/name", "{models}x {model}");
+  CHECK(s.outputName("Burrel", 2) == "2x Burrel");
+  s.lastDir = sb.dir.path();
+  CHECK(s.outputDir() == sb.dir.path());
+  appSettings().setValue("output/dir", "D:/slices");
+  CHECK(s.outputDir() == "D:/slices");
+}
+
 int main(int argc, char** argv) {
   QCoreApplication app(argc, argv);
   int ran = 0;

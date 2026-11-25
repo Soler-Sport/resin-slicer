@@ -25,6 +25,7 @@
 #include "GrayLevels.h"
 #include "PrinterDialog.h"
 #include "ScaleXCore.h"
+#include "Settings.h"
 #include "ScaleXSendWindow.h"
 #include "rs/raster.h"
 
@@ -70,7 +71,8 @@ QString listModels(const QStringList& names) {
 
 SlicePage::SlicePage(Scene* scene, AppState* state, QWidget* parent) : QWidget(parent), scene_(scene), state_(state) {
   buildUi();
-  sx::removeOldTempFolders();  // slices for sending left behind by an earlier run
+  // slices for sending left behind by an earlier run
+  sx::removeOldTempFolders(appSettings().value("scalex/tempHours", sx::kTempKeepHours).toInt());
 }
 
 SlicePage::~SlicePage() {
@@ -340,10 +342,14 @@ void SlicePage::fillPlateBox() {
 void SlicePage::sliceAllPlates() {
   if (running_ || allActive_) return;
   const QString ext = QString::fromLatin1(state_->printer.fileExtension());
-  const QString dir = state_->lastDir.isEmpty() ? QDir::homePath() : state_->lastDir;
   QString first = "model";
-  for (int p = 0; p < scene_->plateCount() && first == "model"; ++p) first = scene_->plateModelNames(p).value(0, first);
-  const QString p = QFileDialog::getSaveFileName(this, lang::tr("Сохранить столы"), QDir(dir).filePath(first + ext),
+  int models = 0;
+  for (int p = 0; p < scene_->plateCount() && first == "model"; ++p) {
+    first = scene_->plateModelNames(p).value(0, first);
+    models = scene_->plateModelNames(p).size();
+  }
+  const QString name = state_->outputName(first, models);
+  const QString p = QFileDialog::getSaveFileName(this, lang::tr("Сохранить столы"), QDir(state_->outputDir()).filePath(name + ext),
                                                  QString("%1 (*%2)").arg(ext == ".ctb" ? "CTB" : "Goo", ext));
   if (!p.isEmpty()) sliceAllPlatesTo(p);
 }
@@ -381,16 +387,15 @@ void SlicePage::nextPlateJob() {
 
 QString SlicePage::autoOutputPath() const {
   const QString ext = QString::fromLatin1(state_->printer.fileExtension());
-  QString dir = state_->lastDir;
-  if (dir.isEmpty()) dir = QDir::homePath();
-  QString name = "model";
+  QString model = "model";
   for (int i = 0; i < scene_->count(); ++i)
     if (scene_->at(i).visible) {
-      name = scene_->at(i).name;
+      model = scene_->at(i).name;
       break;
     }
+  QString name = state_->outputName(model, scene_->plateModelNames(scene_->currentPlate()).size());
   if (scene_->plateCount() > 1) name += QString("_%1").arg(scene_->currentPlate() + 1);  // one file per plate
-  return QDir(dir).filePath(name + ext);
+  return QDir(state_->outputDir()).filePath(name + ext);
 }
 
 // The send button works without a manual save: the last slice when nothing changed since, otherwise a new one
