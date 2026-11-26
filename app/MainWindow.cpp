@@ -1034,9 +1034,13 @@ void MainWindow::buildOverlays() {
   auto* lp = new QVBoxLayout(layerPanel_);
   lp->setContentsMargins(0, 0, 0, 0);
   lp->setSpacing(4);
-  layerNum_ = new QLabel;
-  layerNum_->setObjectName("hudValue");
+  layerNum_ = new QSpinBox;
+  layerNum_->setButtonSymbols(QAbstractSpinBox::NoButtons);
   layerNum_->setAlignment(Qt::AlignHCenter);
+  layerNum_->setKeyboardTracking(false);  // go to the layer on Enter, not on every digit
+  layerNum_->setToolTip(u8("Номер слоя: введите и нажмите Enter"));
+  layerNum_->setStyleSheet("QSpinBox { background: transparent; border: none; color: #9aa0a8; font-size: 11px; padding: 0; }"
+                           "QSpinBox:focus { background: #2c2c2c; color: #f3f5f8; border-radius: 3px; }");
   layerMm_ = new QLabel;
   layerMm_->setObjectName("hud");
   layerMm_->setAlignment(Qt::AlignHCenter);
@@ -1049,9 +1053,15 @@ void MainWindow::buildOverlays() {
   connect(layerSlider_, &QSlider::valueChanged, this, [this](int v) {
     const double h = state_.print.layerHeight;
     const bool whole = v >= layerSlider_->maximum();
-    layerNum_->setText(QString::number(v));
+    const QSignalBlocker block(layerNum_);
+    layerNum_->setRange(layerSlider_->minimum(), layerSlider_->maximum());
+    layerNum_->setValue(v);
     layerMm_->setText(u8("%1 мм").arg(v * h, 0, 'f', 2));
     view_->setClipHeight(whole ? -1.0 : v * h + 1e-4);
+  });
+  connect(layerNum_, qOverload<int>(&QSpinBox::valueChanged), layerSlider_, &QSlider::setValue);
+  connect(layerNum_, &QSpinBox::editingFinished, view_, [this] {  // on Enter, back to the view: the arrows step layers again
+    if (layerNum_->hasFocus()) view_->setFocus();
   });
 
   viewTools_ = new QWidget(view_);
@@ -1068,6 +1078,9 @@ void MainWindow::buildOverlays() {
   connect(overhangBtn_, &QToolButton::clicked, this,
           [this](bool on) { runCommand(on ? "view.shade.overhangs" : "view.shade.standard"); });
   vt->addWidget(overhangBtn_);
+  layersBtn_ = viewButton(Ico::Layers, u8("Слои печати на модели: полоски и ступеньки"), true);
+  connect(layersBtn_, &QToolButton::clicked, this, [this] { runCommand("view.layers"); });
+  vt->addWidget(layersBtn_);
   auto* isoBtn = viewButton(Ico::Iso, u8("Изометрический вид (Shift+I)"));
   connect(isoBtn, &QToolButton::clicked, this, [this] { runCommand("view.iso"); });
   vt->addWidget(isoBtn);
@@ -1531,6 +1544,21 @@ QString MainWindow::windowSelfCheck() {
 #endif
 
 bool MainWindow::eventFilter(QObject* o, QEvent* e) {
+  // Up / Down and PageUp / PageDown step the layer slider of the 3D view wherever the focus is in the window, but in a
+  // field or a list, which take these keys themselves
+  if (e->type() == QEvent::KeyPress && layerPanel_ && layerPanel_->isVisible()) {
+    const auto* k = static_cast<QKeyEvent*>(e);
+    QWidget* f = QApplication::focusWidget();
+    const bool stepKey = (k->key() == Qt::Key_Up || k->key() == Qt::Key_Down || k->key() == Qt::Key_PageUp ||
+                          k->key() == Qt::Key_PageDown) && (k->modifiers() & ~Qt::KeypadModifier) == Qt::NoModifier;
+    const bool typing = qobject_cast<QAbstractSpinBox*>(f) || qobject_cast<QLineEdit*>(f) || qobject_cast<QTextEdit*>(f) ||
+                        qobject_cast<QPlainTextEdit*>(f) || qobject_cast<QComboBox*>(f) || qobject_cast<QAbstractItemView*>(f);
+    if (stepKey && !typing && o == (f ? static_cast<QObject*>(f) : this) && f != layerSlider_ &&
+        (!f || f->window() == this)) {
+      QCoreApplication::sendEvent(layerSlider_, e);
+      return true;
+    }
+  }
   // a side button of the mouse anywhere in this window: the command it is bound to (see mouseKey)
   if (e->type() == QEvent::MouseButtonPress && o->isWidgetType() && static_cast<QWidget*>(o)->window() == this)
     if (const QKeySequence s = mouseShortcut(static_cast<QMouseEvent*>(e)); !s.isEmpty())
@@ -1896,6 +1924,19 @@ void MainWindow::buildCommands() {
       }
     }
     shadingBtn_->setMenu(menu);
+
+    const bool layers = appSettings().value("view/layers", true).toBool();
+    view_->setShowLayers(layers);
+    layersBtn_->setChecked(layers);
+    QAction* layersAct = addCmd(mView, gView, "view.layers", u8("Показывать слои печати на модели"), "", [this] {
+      const bool on = !appSettings().value("view/layers", true).toBool();
+      view_->setShowLayers(on);
+      layersBtn_->setChecked(on);
+      for (const Cmd& c : cmds_)
+        if (c.id == "view.layers") c.act->setChecked(on);
+      appSettings().setValue("view/layers", on);
+    }, false, true);
+    layersAct->setChecked(layers);
 
     const bool free = appSettings().value("view/freeOverlap", true).toBool();
     view_->setFreeOverlap(free);

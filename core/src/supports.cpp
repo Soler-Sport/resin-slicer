@@ -931,14 +931,20 @@ Vec3 tipDirection(const Vec3& n) {
 
 // Pass 1: a straight pillar; pass 2: a tilted column (at least 60 degrees with the floor) to a point from where the
 // floor is free; pass 3: standing on the model below.
-Placed placeSupport(const TriGrid& grid, const SupportPoint& pt, const AutoSupportPreset& preset, Support& s) {
-  // Is the vertical column of radius r from `top` down to `bottomZ` free of the model?
+// `modelTris`: how many of the grid's first triangles are the model; the supports appended after them are in the way
+// of the new column, except for their feet on the plate, which may overlap the new one's.
+Placed placeSupport(const TriGrid& grid, const SupportPoint& pt, const AutoSupportPreset& preset, Support& s,
+                    size_t modelTris = SIZE_MAX) {
+  const double footTop = pt.size.baseH + pt.size.coneH;
+  // Is the vertical column of radius r from `top` down to `bottomZ` free of the model and of the other columns?
   auto columnClear = [&](const Vec3& top, double bottomZ, double r) {
     for (int k = -1; k < 6; ++k) {
       const double a = k * 60 * kDeg;
       const double x = top.x + (k < 0 ? 0 : r * std::cos(a)), y = top.y + (k < 0 ? 0 : r * std::sin(a));
       double hz = 0;
-      if (grid.vertical(x, y, top.z, -1, hz) && hz > bottomZ) return false;
+      if (grid.vertical(x, y, top.z, -1, hz, nullptr, modelTris) && hz > bottomZ) return false;
+      // a neighbour's base disc or cone below: the column stands on the plate beside it, no need to lean away
+      if (grid.vertical(x, y, top.z, -1, hz) && hz > std::max(bottomZ, footTop)) return false;
     }
     return true;
   };
@@ -1066,7 +1072,7 @@ SupportBuilder::SupportBuilder(Mesh model, size_t modelTriangles)
     : d_(std::make_shared<const Data>(std::move(model), modelTriangles)) {}
 
 bool SupportBuilder::build(const SupportPoint& point, const AutoSupportPreset& preset, Support& out) const {
-  return placeSupport(d_->grid, point, preset, out) != Placed::None;
+  return placeSupport(d_->grid, point, preset, out, d_->modelTris) != Placed::None;
 }
 
 Support SupportBuilder::straighten(const Support& old) const {

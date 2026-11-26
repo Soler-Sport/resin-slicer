@@ -431,6 +431,26 @@ TEST(vuf_roundtrip_all_levels) {
   CHECK(out.front() == 5 && out.back() == 5);
 }
 
+TEST(slice_vertex_on_the_plane) {
+  // a cube whose side -x has a vertex in its middle, exactly on the plane of layer 0 (z 0.5): the triangle under it
+  // crosses the plane in a point, and the contour must still close (it was dropped, and the layer came out empty)
+  Mesh m = Mesh::makeBox(1, 1, 1);
+  m.v.push_back({-0.5, 0, 0.5});
+  m.t.resize(10);
+  for (const Tri& t : {Tri{3, 0, 8}, Tri{0, 4, 8}, Tri{4, 7, 8}, Tri{7, 3, 8}}) m.t.push_back(t);
+  MeshSlicer sl(m, 1.0, 1);
+  std::vector<Contour> cs;
+  SliceStats st;
+  sl.slice(0, cs, &st);
+  CHECK(cs.size() == 1 && st.openChains == 0);
+  double a = 0;
+  for (size_t i = 0; !cs.empty() && i < cs[0].size(); ++i) {
+    const Vec2 &p = cs[0][i], &q = cs[0][(i + 1) % cs[0].size()];
+    a += p.x * q.y - q.x * p.y;
+  }
+  CHECK(std::fabs(a / 2 - 1.0) < 1e-9);  // counter-clockwise: the solid on the left, as before
+}
+
 TEST(slice_box_contours_and_raster) {
   Mesh box = Mesh::makeBox(20, 20, 2);
   const int n = MeshSlicer::layerCountFor(2.0, 0.05);
@@ -2462,6 +2482,14 @@ TEST(moving_the_tip_leaves_the_foot_where_it_stands_and_straighten_puts_it_under
   withFoot.t.push_back({3, 4, 5});
   const Support past = SupportBuilder(withFoot, shelf.t.size()).straighten(moveSupportTip(s, {20, 0, 10}, {0, 0, -1}));
   CHECK(!past.onModel && past.base.z == 0);  // not on the other support's foot: through to the plate
+
+  SupportPoint beside;  // a new support right over that foot stands straight beside it, it does not lean away
+  beside.p = {20, 0, 10};
+  beside.n = {0, 0, -1};
+  beside.size = s.size;
+  Support placed;
+  CHECK(SupportBuilder(withFoot, shelf.t.size()).build(beside, AutoSupportPreset{}, placed));
+  CHECK(placed.knee.x == placed.tipJoin.x && placed.knee.y == placed.tipJoin.y && placed.base.z == 0);
 
   s.brace = true;
   CHECK(moveSupportTip(s, {3, 0, 10}, {0, 0, -1}).tip.x == 0);  // a brace is not a support with a tip

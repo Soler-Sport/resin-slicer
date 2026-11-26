@@ -131,10 +131,9 @@ void main() {
   float l = abs(dot(n, normalize(lightDir)));
   vec3 c = color.rgb;
   if (overhangs == 1) {  // the limits of the Default support preset: cos 50 and cos 80 degrees from straight down
-    // a checker fixed on the model: each face takes it in the plane of the axis it looks along most
-    vec3 a = abs(n);
-    vec2 uv = a.z >= a.x && a.z >= a.y ? vP.xy : a.x >= a.y ? vP.yz : vP.xz;
-    vec2 q = floor(uv / checkCell);
+    // a checker fixed on the model, seen from the plate below: every overhang looks down, so one projection fits all;
+    // picking the plane per pixel flickered on meshes stepped finer than a pixel, where the normal jumps between pixels
+    vec2 q = floor(vP.xy / checkCell);
     bool odd = mod(q.x + q.y, 2.0) >= 1.0;
     if (-n.z > 0.1736) c = odd ? vec3(0.98, 0.80, 0.20) : vec3(0.93, 0.55, 0.15);  // yellow and orange
     if (-n.z > 0.6428) c = odd ? vec3(0.93, 0.55, 0.15) : vec3(0.88, 0.24, 0.20);  // orange and red
@@ -143,8 +142,7 @@ void main() {
     vec3 V = orthoView == 1 ? viewDir : normalize(eye - vP);
     if (dot(n, V) < 0.0) n = -n;  // the side seen: open meshes, and mirrored models keep their normals
     vec3 rn, tn;
-    float riser = stair(n, rn, tn);
-    // matte, no highlight: fitted to the three faces of a cube in the reference (1.00, 0.92, 0.54 of the brightest)
+    float riser = stair(n, rn, tn);    // matte, no highlight: fitted to the three faces of a cube in the reference (1.00, 0.92, 0.54 of the brightest)
     // the riser is the inner corner of its step and gets less light: the stripes show whichever way the camera looks
     float k = mix(max(dot(tn, keyDir), 0.0), 0.7 * max(dot(rn, keyDir), 0.0), riser);
     vec3 shade = c * (0.35 + 0.89 * k);
@@ -757,6 +755,11 @@ void Viewport::setLayerHeight(double mm) {
   update();
 }
 
+void Viewport::setShowLayers(bool on) {
+  showLayers_ = on;
+  update();
+}
+
 QVector3D Viewport::eyePos() const { return target_ + dist_ * eyeDir_; }
 
 QMatrix4x4 Viewport::viewMatrix() const {
@@ -925,10 +928,12 @@ void Viewport::paintGL() {
     prog_.setUniformValue("eye", eyePos());
     prog_.setUniformValue("orthoView", ortho_ ? 1 : 0);
     prog_.setUniformValue("lit", 0);
-    // the overhang checker: one size over the whole model, about 8 px where the camera looks, doubling or halving
-    // in steps as it zooms (a power of two of a millimetre)
+    // the overhang checker: one size over the whole model, 40 to 80 px where the camera looks (small cells ripple
+    // in the eye), doubling or halving in steps as it zooms (a power of two of a millimetre)
+    constexpr float kCheckPixels = 40.f;
     const float worldPerPixel = 2.f * dist_ * std::tan(kFov * 0.5f * kDeg) / static_cast<float>(std::max(1, height()));
-    prog_.setUniformValue("checkCell", std::exp2(std::ceil(std::log2(std::max(worldPerPixel * 8.f, 1e-4f)))));
+    prog_.setUniformValue("checkCell",
+                          std::exp2(std::ceil(std::log2(std::max(worldPerPixel * kCheckPixels, 1e-4f)))));
   }
   auto setModel = [this](const QMatrix4x4& m) {
     prog_.setUniformValue("model", m);
@@ -990,7 +995,8 @@ void Viewport::paintGL() {
   const bool seeThrough = xray_;
   if (seeThrough) glDepthMask(GL_FALSE);
   prog_.setUniformValue("clipZ", clipZ_);
-  prog_.setUniformValue("layerH", layerH_);
+  const float layerH = showLayers_ ? layerH_ : 0.f;
+  prog_.setUniformValue("layerH", layerH);
   for (int i = 0; i < scene_->count(); ++i) {
     const ModelItem& it = scene_->at(i);
     if (!it.visible) continue;
@@ -1016,7 +1022,7 @@ void Viewport::paintGL() {
       setModel(lv ? drawMatrix(it) * lv->toModel : supportMatrix(it));
       prog_.setUniformValue("layerH", 0.f);  // the layers are what the model is about, not the supports
       drawSolid(*sup, sc, false);
-      prog_.setUniformValue("layerH", layerH_);
+      prog_.setUniformValue("layerH", layerH);
     }
   }
   if (seeThrough) glDepthMask(GL_TRUE);

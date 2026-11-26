@@ -381,10 +381,12 @@ class MainWindow : public QMainWindow {
   bool overlayPending_ = false;
   QWidget* layerPanel_ = nullptr;  // vertical layer slider on the right edge of the 3D view
   QSlider* layerSlider_ = nullptr;
-  QLabel *layerNum_ = nullptr, *layerMm_ = nullptr;
+  QSpinBox* layerNum_ = nullptr;  // the layer shown; typing a number there goes to it
+  QLabel* layerMm_ = nullptr;
   void updateLayerSlider(int layers);
   QToolButton *orthoBtn_ = nullptr, *xrayBtn_ = nullptr, *shadowBtn_ = nullptr, *detailBtn_ = nullptr;
   QToolButton* overhangBtn_ = nullptr;  // on while the shader shows the overhangs
+  QToolButton* layersBtn_ = nullptr;    // on while the print layers show on the models
   QToolButton *shadingBtn_ = nullptr, *overlapBtn_ = nullptr;  // at the right end of the printer bar
   QWidget* infoPanel_ = nullptr;
   QLabel *ovProject_ = nullptr, *ovResin_ = nullptr, *ovLayerH_ = nullptr, *ovLayers_ = nullptr, *ovExposure_ = nullptr,

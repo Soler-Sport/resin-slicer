@@ -1,4 +1,6 @@
 {
+ "Слои печати на модели: полоски и ступеньки": "Print layers on the model: lines and steps",
+ "Показывать слои печати на модели": "Show the print layers on the model",
  "\nВ полой модели без отверстия останется жидкая смола.": "\nA hollow model without a hole keeps liquid resin inside.",
  "\nне поставлено (некуда опереть): %1": "\nnot placed (nothing to rest on): %1",
  "\n… и ещё %1": "\n… and %1 more",
@@ -345,6 +347,7 @@
  "На сколько каждый следующий кирпичик светит дольше (по рядам, слева направо)": "How much longer each next brick is exposed (row after row, left to right)",
  "Нависания": "Overhangs",
  "Нависания: клеткой — грани, которым нужны поддержки": "Overhangs: a checker on the faces that need supports",
+ "Номер слоя: введите и нажмите Enter": "Layer number: type it and press Enter",
  "Нависания: оранжево-красная клетка положе 50° к горизонту, жёлто-оранжевая положе 80°": "Overhangs: the orange and red checker is flatter than 50° from the horizontal, the yellow and orange one flatter than 80°",
  "Нажмите на поле и введите новое сочетание. Одинаковые сочетания у разных действий не принимаются.": "Click a field and type a new shortcut. The same shortcut for different actions is not accepted.",
  "Название": "Name",

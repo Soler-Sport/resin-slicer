@@ -77,26 +77,21 @@ void MeshSlicer::slice(int layer, std::vector<Contour>& out, SliceStats* stats) 
     const bool ua = va.z >= z, ub = vb.z >= z, uc = vc.z >= z;
     if (ua == ub && ub == uc) continue;
 
-    Cross c[2];
-    int nc = 0;
-    auto edge = [&](uint32_t i, uint32_t j, bool ui, bool uj) {
-      if (ui == uj || nc >= 2) return;
+    auto at = [&](uint32_t i, uint32_t j) {
       const uint32_t lo = std::min(i, j), hi = std::max(i, j);  // canonical order => identical numbers
       const Vec3& pl = mesh_.v[lo];
       const Vec3& ph = mesh_.v[hi];
       const double s = (z - pl.z) / (ph.z - pl.z);
-      c[nc++] = {(static_cast<uint64_t>(lo) << 32) | hi, pl.x + s * (ph.x - pl.x), pl.y + s * (ph.y - pl.y)};
+      return Cross{(static_cast<uint64_t>(lo) << 32) | hi, pl.x + s * (ph.x - pl.x), pl.y + s * (ph.y - pl.y)};
     };
-    edge(t.a, t.b, ua, ub);
-    edge(t.b, t.c, ub, uc);
-    edge(t.c, t.a, uc, ua);
-    if (nc != 2) continue;
-
-    // Orient so the solid lies on the left of the directed segment (opposite to the outward normal).
-    const Vec3 n = cross(vb - va, vc - va);
-    const double dx = c[1].x - c[0].x, dy = c[1].y - c[0].y;
-    if ((-dy) * n.x + dx * n.y > 0) std::swap(c[0], c[1]);
-    if (c[0].x == c[1].x && c[0].y == c[1].y) continue;  // zero-length sliver
+    // The vertex alone on its side of the plane (L) and the ones before (P) and after (N) it in the triangle's turn.
+    // The direction comes from that turn, not from the normal, so the solid lies on the left of the segment even when
+    // it has no length: a vertex lying exactly on the plane gives a point here, and dropping it left the whole contour
+    // open (a lost layer, or a hollow model printed inside out).
+    const bool la = ua != ub && ua != uc, lb = ub != ua && ub != uc;
+    const uint32_t L = la ? t.a : lb ? t.b : t.c, P = la ? t.c : lb ? t.a : t.b, N = la ? t.b : lb ? t.c : t.a;
+    Cross c[2] = {at(L, N), at(P, L)};
+    if (!(la ? ua : lb ? ub : uc)) std::swap(c[0], c[1]);
     segs.push_back({c[0].key, c[1].key, c[0].x, c[0].y, c[1].x, c[1].y});
   }
   if (segs.empty()) return;
