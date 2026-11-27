@@ -123,6 +123,8 @@ class PrinterDialog : public QDialog {
   QDoubleSpinBox *areaLeft_, *areaRight_, *areaBack_, *areaFront_;
   QWidget* areaBox_;
   QLabel* pixelInfo_;
+  QComboBox* film_;              // NFEP or ACF
+  QDoubleSpinBox* filmLimit_;    // kgf the film is trusted with
   // resin
   QLineEdit *resinName_, *resinType_;
   QDoubleSpinBox *density_, *price_;

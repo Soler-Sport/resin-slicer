@@ -31,21 +31,47 @@ rs::Vec3 eulerFromMatrix(const rs::Mat3& r) {
 
 void countSupport(rs::SupportReport& r, const rs::Support& s, int sign);
 
-// Builds the world mesh and bounds of a model from its placement; the lowest point stays at `lift`.
+bool sameVec(const rs::Vec3& a, const rs::Vec3& b) {
+  return std::fabs(a.x - b.x) < 1e-9 && std::fabs(a.y - b.y) < 1e-9 && std::fabs(a.z - b.z) < 1e-9;
+}
+
+// The turned and scaled meshes alive now, one per mesh, turn and scale: a copy, a model undone back or a preview of
+// a drag takes the one there is instead of making its own. (The GUI thread only.)
+std::shared_ptr<const rs::Mesh> sharedLocal(const std::shared_ptr<rs::Mesh>& base, const rs::Vec3& rot, const rs::Vec3& scale) {
+  struct Entry {
+    std::weak_ptr<rs::Mesh> base;
+    rs::Vec3 rot, scale;
+    std::weak_ptr<const rs::Mesh> local;
+  };
+  static std::vector<Entry> cache;
+  cache.erase(std::remove_if(cache.begin(), cache.end(), [](const Entry& e) { return e.local.expired() || e.base.expired(); }),
+              cache.end());
+  for (const Entry& e : cache)
+    if (e.base.lock() == base && sameVec(e.rot, rot) && sameVec(e.scale, scale))
+      if (auto l = e.local.lock()) return l;
+  auto l = std::make_shared<const rs::Mesh>(base->placed({{0, 0, 0}, rot, scale}));
+  cache.push_back({base, rot, scale, l});
+  return l;
+}
+
+// Places a model: its turned and scaled mesh (shared with its copies) and bounds; the lowest point stays at `lift`.
 void placeItem(ModelItem& it) {
-  rs::Placement p = it.pl;
-  p.position = {0, 0, 0};
-  rs::Mesh m = it.base->placed(p);
-  it.pl.position.z = it.lift - m.bounds().mn.z;
-  m.translate({it.pl.position.x, it.pl.position.y, it.pl.position.z});
-  it.world = std::move(m);
-  it.box = it.world.bounds();
+  if (!(it.local && it.worldBase == it.base && sameVec(it.worldRot, it.pl.rotationDeg) && sameVec(it.worldScale, it.pl.scale))) {
+    it.local = sharedLocal(it.base, it.pl.rotationDeg, it.pl.scale);
+    it.localBox = it.local->bounds();
+    it.worldMinZ = it.localBox.mn.z;
+    it.worldBase = it.base;
+    it.worldRot = it.pl.rotationDeg;
+    it.worldScale = it.pl.scale;
+  }
+  // only moved: the shared mesh stays, the bounds move with it and world() is made anew when asked for
+  it.pl.position.z = it.lift - it.worldMinZ;
+  const rs::Vec3 d = it.pl.position;
+  it.box.mn = it.localBox.mn + d;
+  it.box.mx = it.localBox.mx + d;
   // supports made for another orientation or size no longer fit; at another height they follow the model
   if (const SupportSet* s = it.supports.get()) {
-    auto same = [](const rs::Vec3& a, const rs::Vec3& b) {
-      return std::fabs(a.x - b.x) < 1e-9 && std::fabs(a.y - b.y) < 1e-9 && std::fabs(a.z - b.z) < 1e-9;
-    };
-    if (!same(s->rotationDeg, it.pl.rotationDeg) || !same(s->scale, it.pl.scale)) {
+    if (!sameVec(s->rotationDeg, it.pl.rotationDeg) || !sameVec(s->scale, it.pl.scale)) {
       // turned or scaled: the supports go with it (columns made anew straight down, braces between the same columns)
       rs::Placement was{{s->x, s->y, 0}, s->rotationDeg, s->scale};
       was.position.z = s->lift - it.base->placed({{0, 0, 0}, s->rotationDeg, s->scale}).bounds().mn.z;
@@ -53,7 +79,7 @@ void placeItem(ModelItem& it) {
       set->unlifted.reset();
       for (const rs::Support& w : s->supports) countSupport(set->report, w, -1);
       const rs::Placement now = it.pl;
-      set->supports = rs::carrySupports(it.world, s->supports, [&](const rs::Vec3& p) {
+      set->supports = rs::carrySupports(it.world(), s->supports, [&](const rs::Vec3& p) {
         return rs::placePoint(now, rs::unplacePoint(was, p));
       });
       for (const rs::Support& w : set->supports) countSupport(set->report, w, +1);
@@ -64,8 +90,8 @@ void placeItem(ModelItem& it) {
       set->lift = it.lift;
       if (set->raft && set->raftShape == static_cast<int>(rs::RaftShape::Hull)) {  // the outline of the model turned too
         std::vector<rs::Vec2> pts;
-        pts.reserve(it.world.v.size());
-        for (const rs::Vec3& v : it.world.v) pts.push_back({v.x, v.y});
+        pts.reserve(it.world().v.size());
+        for (const rs::Vec3& v : it.world().v) pts.push_back({v.x, v.y});
         set->footprint = rs::convexHull(std::move(pts));
       }
       if (set->raft && it.lift < set->raftThickness - 1e-9) set->raft = false;
@@ -88,7 +114,7 @@ void placeItem(ModelItem& it) {
       for (rs::Support& w : world)
         for (rs::Vec3* v : {&w.tip, &w.tipJoin, &w.knee, &w.base}) *v = *v + sh;
       for (const rs::Support& w : from->supports) countSupport(set->report, w, -1);
-      set->supports = rs::liftSupports(it.world, world, it.lift - from->lift);
+      set->supports = rs::liftSupports(it.world(), world, it.lift - from->lift);
       for (const rs::Support& w : set->supports) countSupport(set->report, w, +1);
       for (rs::Vec2& f : set->footprint) f = {f.x + sh.x, f.y + sh.y};
       set->x = it.pl.position.x;
@@ -280,7 +306,7 @@ rs::Mesh Scene::plateWorld(int p) const {
     if (st.visible) {
       ModelItem m = itemOf(st);
       placeItem(m);
-      all.append(m.world);
+      appendPlaced(all, m);
       if (m.supports && m.supports->mesh) {
         rs::Mesh sup = *m.supports->mesh;
         sup.translate(supportShift(m));
@@ -428,6 +454,62 @@ rs::Box Scene::selectionBox() const {
 
 void Scene::recompute(int i) { placeItem(items_[static_cast<size_t>(i)]); }
 
+void appendPlaced(rs::Mesh& to, const ModelItem& m) {
+  if (!m.local) return;
+  if (m.worldCache_ && sameVec(m.worldCachePos_, m.pl.position)) return to.append(*m.worldCache_);
+  const size_t v0 = to.v.size();
+  to.append(*m.local);
+  for (size_t k = v0; k < to.v.size(); ++k) to.v[k] = to.v[k] + m.pl.position;
+}
+
+std::vector<rs::SliceJobInput::Shape> sliceShapes(const Scene& scene) {
+  std::vector<rs::SliceJobInput::Shape> shapes;
+  struct Key {
+    const rs::Mesh* local;
+    double z;
+    const SupportSet* supports;
+  };
+  std::vector<Key> keys;
+  for (int i = 0; i < scene.count(); ++i) {
+    const ModelItem& m = scene.at(i);
+    if (!m.visible || !m.local) continue;
+    const rs::Vec2 at{m.pl.position.x, m.pl.position.y};
+    const Key k{m.local.get(), m.pl.position.z, m.supports.get()};
+    size_t g = 0;
+    while (g < keys.size() && !(keys[g].local == k.local && std::fabs(keys[g].z - k.z) < 1e-9 && keys[g].supports == k.supports)) ++g;
+    if (g == keys.size()) {
+      keys.push_back(k);
+      rs::SliceJobInput::Shape s;
+      s.mesh = *m.local;
+      s.mesh.translate({0, 0, m.pl.position.z});
+      rs::Mesh sup = scene.supportWorld(i);  // where the supports stand, taken back to the model's XY origin
+      sup.translate({-at.x, -at.y, 0});
+      s.mesh.append(sup);
+      shapes.push_back(std::move(s));
+    }
+    shapes[g].offsets.push_back(at);
+  }
+  return shapes;
+}
+
+rs::Mesh placedCopy(const ModelItem& m) {
+  rs::Mesh w;
+  appendPlaced(w, m);
+  return w;
+}
+
+const rs::Mesh& ModelItem::world() const {
+  static const rs::Mesh kNone;
+  if (!local) return kNone;
+  if (!worldCache_ || !sameVec(worldCachePos_, pl.position)) {
+    auto w = std::make_shared<rs::Mesh>(*local);
+    w->translate(pl.position);
+    worldCache_ = std::move(w);
+    worldCachePos_ = pl.position;
+  }
+  return *worldCache_;
+}
+
 int Scene::add(const QString& name, rs::Mesh mesh, const QString& fileName) {
   pushUndo();
   const rs::Box b = mesh.bounds();
@@ -481,7 +563,7 @@ void placeLikeWorld(ModelItem& it, const rs::Mesh& world) {
 
 int Scene::cutModel(int i, const rs::Vec3& point, const rs::Vec3& normal, CutKeep keep, QString* why) {
   if (i < 0 || i >= count()) return 0;
-  return applyCut(i, rs::cutMesh(items_[static_cast<size_t>(i)].world, point, normal), keep, why);
+  return applyCut(i, rs::cutMesh(items_[static_cast<size_t>(i)].world(), point, normal), keep, why);
 }
 
 int Scene::applyCut(int i, rs::CutResult r, CutKeep keep, QString* why) {
@@ -548,7 +630,7 @@ bool Scene::replaceByBoolean(const std::vector<int>& rows, int primary, rs::Bool
 int Scene::splitModel(int i) {
   if (i < 0 || i >= count()) return 0;
   const ModelItem src = items_[static_cast<size_t>(i)];
-  std::vector<rs::Mesh> parts = rs::splitShells(src.world);
+  std::vector<rs::Mesh> parts = rs::splitShells(src.world());
   if (parts.size() < 2) return parts.empty() ? 0 : 1;
   beginBatch();
   std::vector<int> made;
@@ -575,10 +657,12 @@ void Scene::duplicateSelected() {
   if (rows.empty()) return;
   beginBatch();
   std::vector<ModelItem> copies;
+  // the whole selection moves over by its own width: by each model's width, the copy of one landed on the next
+  const double step = selectionBox().size().x + 5.0;
   for (int r : rows) {
     ModelItem c = items_[static_cast<size_t>(r)];
     c.name += lang::tr(" (копия)");
-    c.pl.position.x += c.box.size().x + 5.0;
+    c.pl.position.x += step;
     copies.push_back(std::move(c));
   }
   for (ModelItem& o : items_) o.selected = false;
@@ -700,22 +784,46 @@ void fillGrid(const rs::Vec3& size, double platX, double platY, double gap, doub
 
 }  // namespace
 
-int Scene::fillCount(double platformX, double platformY, double gap, double margin) const {
-  const rs::Box b = selectionBox();
-  if (!b.valid()) return 0;
-  int nx = 0, ny = 0;
-  fillGrid(b.size(), platformX, platformY, gap, margin, nx, ny);
-  return nx >= 1 && ny >= 1 ? nx * ny - 1 : 0;
+// Fewer copies than the cols x rows grid holds: the largest whole rectangle of it within `maxCopies` (the original is
+// one of the models), not a part-filled last row; of equal ones the widest, as the rows fill along X.
+static void fillShape(int maxCopies, int& cols, int& rows) {
+  if (maxCopies >= cols * rows - 1) return;  // all of the grid (and no `maxCopies + 1` past the top of int)
+  const int allowed = std::max(0, maxCopies) + 1;
+  int best = 0, bc = 1, br = 1;
+  for (int c = 1; c <= cols; ++c) {
+    const int r = std::min(rows, allowed / c);
+    if (r >= 1 && c * r >= best) {
+      best = c * r;
+      bc = c;
+      br = r;
+    }
+  }
+  cols = bc;
+  rows = br;
 }
 
-int Scene::fillPlatform(double platformX, double platformY, double gap, double margin, double cx, double cy) {
+int Scene::fillCount(double platformX, double platformY, double gap, double margin, int maxCopies) const {
   const rs::Box b = selectionBox();
   if (!b.valid()) return 0;
   int nx = 0, ny = 0;
   fillGrid(b.size(), platformX, platformY, gap, margin, nx, ny);
   if (nx < 1 || ny < 1) return 0;
+  fillShape(maxCopies, nx, ny);
+  return nx * ny - 1;
+}
+
+int Scene::fillPlatform(double platformX, double platformY, double gap, double margin, double cx, double cy,
+                        int maxCopies) {
+  const rs::Box b = selectionBox();
+  if (!b.valid()) return 0;
+  int nx = 0, ny = 0;
+  fillGrid(b.size(), platformX, platformY, gap, margin, nx, ny);
+  if (nx < 1 || ny < 1) return 0;
+  int cols = nx, rows = ny;
+  fillShape(maxCopies, cols, rows);
+  const int copies = cols * rows - 1;
   beginBatch();
-  const int made = nx * ny > 1 ? copyArray(nx, ny, gap, gap, nx * ny - 1) : 0;
+  const int made = copies > 0 ? copyArray(cols, rows, gap, gap, copies) : 0;
   const rs::Box all = selectionBox();  // originals and copies are selected
   if (all.valid()) translateSelected({cx - all.center().x, cy - all.center().y, 0});
   endBatch();
@@ -893,10 +1001,10 @@ OverlapGuard Scene::overlapGuard() const {
     const ModelItem& m = items_[static_cast<size_t>(i)];
     if (!m.visible) continue;
     if (m.selected) {
-      markSilhouette(m.world, mx0, my0, mw, mh, sel);
+      markSilhouette(*m.local, mx0 - m.pl.position.x, my0 - m.pl.position.y, mw, mh, sel);  // in its own coordinates
       markSilhouette(movingMeshes[a++], mx0, my0, mw, mh, sel);
     } else {
-      markSilhouette(m.world, g.x0_, g.y0_, g.w_, g.h_, g.others_);
+      markSilhouette(*m.local, g.x0_ - m.pl.position.x, g.y0_ - m.pl.position.y, g.w_, g.h_, g.others_);
       markSilhouette(stillMeshes[b++], g.x0_, g.y0_, g.w_, g.h_, g.others_);
     }
   }
@@ -911,7 +1019,7 @@ rs::Mesh Scene::combinedWorld() const {
   rs::Mesh all;
   for (int i = 0; i < count(); ++i)
     if (items_[static_cast<size_t>(i)].visible) {
-      all.append(items_[static_cast<size_t>(i)].world);
+      appendPlaced(all, items_[static_cast<size_t>(i)]);
       all.append(supportWorld(i));
     }
   return all;
@@ -1041,7 +1149,7 @@ int Scene::addBraces(const std::vector<int>& rows, const rs::BraceOptions& o, co
       keep.push_back(all[k]);
     }
     if (!picked.empty() && mine.only.size() < 2) continue;  // nothing to join on this model
-    std::vector<rs::Support> bars = rs::makeBraces(items_[static_cast<size_t>(i)].world, keep, mine);
+    std::vector<rs::Support> bars = rs::makeBraces(items_[static_cast<size_t>(i)].world(), keep, mine);
     made += static_cast<int>(bars.size());
     auto onPicked = [&](const rs::Vec3& p) {
       for (size_t k : mine.only)
@@ -1107,8 +1215,8 @@ bool Scene::setRaft(int i, bool on, double thickness, double margin, QString* wh
     set->raftMargin = margin;
     set->raftShape = static_cast<int>(shape);
     std::vector<rs::Vec2> pts;
-    pts.reserve(m.world.v.size());
-    for (const rs::Vec3& v : m.world.v) pts.push_back({v.x, v.y});
+    pts.reserve(m.world().v.size());
+    for (const rs::Vec3& v : m.world().v) pts.push_back({v.x, v.y});
     const rs::Vec3 shift = supportShift(m);  // from the coordinates of now to those of the set
     if (shape == rs::RaftShape::Hull)  // the other shapes follow the bases alone
       for (const rs::Vec2& p : rs::convexHull(std::move(pts))) set->footprint.push_back({p.x - shift.x, p.y - shift.y});
@@ -1279,7 +1387,7 @@ void Scene::arrange(const rs::PrinterProfile& printer, double gap, std::vector<s
   for (int i = 0; i < count(); ++i)
     if (items_[static_cast<size_t>(i)].visible) {
       idx.push_back(i);
-      meshes.push_back(items_[static_cast<size_t>(i)].world);
+      meshes.push_back(placedCopy(items_[static_cast<size_t>(i)]));
     }
   if (meshes.empty()) return;
   pushUndo();

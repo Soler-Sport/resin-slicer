@@ -8,6 +8,9 @@ namespace rs {
 
 enum class FileFormat { Goo51, Ctb5 };
 
+// The film at the bottom of the vat: it sets how hard a cured layer pulls on it when the plate lifts.
+enum class FilmType { Nfep, Acf };
+
 // The part of the plate the printer may use, set in from its edges ("Build Area Offset" of the reference), mm:
 // left, right, back, front. Off, the whole plate is used. Only placement and the checks use it; the image is not cut.
 struct BuildArea {
@@ -63,6 +66,8 @@ struct PrinterProfile {
   // modelled moves, or (when the file's lift values are placeholders) on top of the exposure alone.
   double layerOverheadSec = 0;
   bool estimateIgnoresMotion = false;
+  FilmType film = FilmType::Nfep;
+  double filmLimitKgf = 15;  // the peel force the film is trusted with: above it the slice gets a warning
   CtbConsts ctb;
 
   const char* fileExtension() const { return format == FileFormat::Ctb5 ? ".ctb" : ".goo"; }
@@ -135,5 +140,7 @@ double layerOffset(const PrintProfile& p, int index);
 double estimateLayerSeconds(const LayerParams& lp);
 // Whole-job estimate for `layerCount` layers, including the printer's calibrated per-layer overhead.
 double estimateJobSeconds(const PrintProfile& p, const PrinterProfile& printer, int layerCount);
+// A rough peel force (kgf) of a layer curing `areaMm2` on the film: what the film carries when the plate lifts.
+double filmPeelKgf(FilmType film, double areaMm2);
 
 }  // namespace rs

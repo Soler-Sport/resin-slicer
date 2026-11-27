@@ -122,6 +122,8 @@ bool readEntry(const Json& j, CatalogEntry& e, std::string& err) {
   }
   p.layerOverheadSec = j.num("layerOverhead", p.layerOverheadSec);
   p.estimateIgnoresMotion = j.boolean("estimateIgnoresMotion", p.estimateIgnoresMotion);
+  p.film = j.str("film", "nfep") == "acf" ? FilmType::Acf : FilmType::Nfep;
+  p.filmLimitKgf = j.num("filmLimit", p.filmLimitKgf);
   p.partitions = static_cast<int>(j.num("partitions", 1));
   p.pixelBitWidth = static_cast<int>(j.num("pixelBits", 3));
   if (p.xres <= 0 || p.yres <= 0 || p.sizeX <= 0 || p.sizeY <= 0 || p.partitions < 1 || p.xres % p.partitions != 0) {

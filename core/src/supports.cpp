@@ -10,6 +10,7 @@
 #include <numeric>
 #include <sstream>
 #include <thread>
+#include <tuple>
 #include <unordered_map>
 
 #include "fs_path.h"
@@ -94,6 +95,11 @@ void readPreset(const Json& j, AutoSupportPreset& p) {
   p.onlyOnGround = j.boolean("onlyOnGround", p.onlyOnGround);
   p.autolift = j.boolean("autolift", p.autolift);
   p.liftHeight = j.num("liftHeight", p.liftHeight);
+  if (const Json* l = j.find("learned"); l && l->type == Json::Obj) {
+    p.learned = l->str("set", p.learned);
+    p.learnedThreshold = l->num("threshold", p.learnedThreshold);
+    p.learnedSpacing = l->num("spacing", p.learnedSpacing);
+  }
 }
 
 // --- geometry helpers
@@ -768,6 +774,28 @@ SupportCatalog defaultSupportCatalog() {
   in.searchGround = 30;
   in.autolift = false;
   c.presets.push_back(in);
+
+  // the tips people use in our Lychee projects (median contact, tip and its length; tools/lychee_fit.py)
+  // (ids of their own: those of Lychee, spl* and asp*, come in from its settings files)
+  for (const auto& [id, name, contact, length] : {std::tuple{"learned-w", "Learned Wheels", 0.22, 1.0},
+                                                  std::tuple{"learned-o", "Learned Other", 0.2, 1.3}}) {
+    SupportSize s = makeSize(id, name, contact, 5, 0.25, 1.0);
+    s.tipD = 0.7;
+    s.tipLength = length;
+    c.sizes.push_back(s);
+  }
+  // thresholds picked on projects kept out of the training (build_m/fit_learned.ps1)
+  for (const auto& [id, name, set, size, threshold] :
+       {std::tuple{"learned-wheels", "Learned: wheels", "wheels", "learned-w", 0.5},
+        std::tuple{"learned-other", "Learned: other", "other", "learned-o", 0.3}}) {
+    AutoSupportPreset l = d;
+    l.id = id;
+    l.name = name;
+    l.learned = set;
+    l.learnedThreshold = threshold;
+    for (SupportClass& k : l.islandClasses) k.size = size;
+    c.presets.push_back(l);
+  }
   return c;
 }
 
@@ -820,6 +848,16 @@ std::vector<SupportPoint> findSupportPoints(const Mesh& model, const AutoSupport
                                             const SupportCatalog& cat, double layerHeight, SupportControl* ctl) {
   std::vector<SupportPoint> pts;
   if (model.empty()) return pts;
+  if (!preset.learned.empty()) {
+    LearnedOptions o;
+    o.set = preset.learned == "wheels" ? LearnedSet::Wheels : LearnedSet::Other;
+    o.threshold = preset.learnedThreshold;
+    o.spacing = preset.learnedSpacing;
+    o.size = sizeOf(cat, preset.islandClasses[0].size);
+    AutoSupportPreset islands = preset;
+    islands.learned.clear();
+    return learnedSupportPoints(model, o, islands, cat, layerHeight, ctl);
+  }
   const TriGrid grid(model, 2.0);
   PointSet taken(2.0);
 
@@ -1637,6 +1675,159 @@ std::vector<Support> autoSupport(const Mesh& model, const AutoSupportPreset& pre
   const std::vector<SupportPoint> pts = findSupportPoints(model, preset, cat, layerHeight, ctl);
   if (ctl && ctl->cancel) return {};
   return buildSupports(model, pts, preset, report);
+}
+
+std::vector<SupportCandidate> supportCandidates(const Mesh& model) {
+  constexpr double kCell = 0.3;               // one surface sample per cube of this side, mm
+  constexpr double kRadii[3] = {0.5, 1, 2};   // the neighbourhoods looked at, mm
+  constexpr double kHash = 2;                 // side of the lookup cells: the largest radius
+  constexpr double kNoCeiling = 50;           // "material above" when nothing is above, mm
+  std::vector<SupportCandidate> out;
+  if (model.empty()) return out;
+  const TriGrid grid(model, 2.0);
+  const Box box = model.bounds();
+  const double height = std::max(box.mx.z - box.mn.z, 1e-6);
+  // samples of the whole surface: a big triangle gets several, then one is kept per cube
+  struct Sample {
+    Vec3 p, n;
+  };
+  std::vector<Sample> all;
+  {
+    std::unordered_map<int64_t, uint32_t> cube;
+    auto key = [](const Vec3& p, double c) {
+      return (static_cast<int64_t>(std::floor(p.x / c)) & 0x1FFFFF) << 42 |
+             (static_cast<int64_t>(std::floor(p.y / c)) & 0x1FFFFF) << 21 | (static_cast<int64_t>(std::floor(p.z / c)) & 0x1FFFFF);
+    };
+    for (size_t i = 0; i < model.t.size(); ++i) {
+      const Vec3 &a = model.v[model.t[i].a], &b = model.v[model.t[i].b], &c = model.v[model.t[i].c];
+      const Vec3 n = grid.normal(static_cast<int>(i));
+      const int k = std::max(1, static_cast<int>(std::ceil(std::sqrt(triArea(model, static_cast<int>(i)) / (kCell * kCell)))));
+      for (int u = 0; u < k; ++u)
+        for (int v = 0; u + v < k; ++v) {
+          const double s = (u + 1.0 / 3) / k, t = (v + 1.0 / 3) / k;
+          const Vec3 p = a + (b - a) * s + (c - a) * t;
+          if (cube.emplace(key(p, kCell), static_cast<uint32_t>(all.size())).second) all.push_back({p, n});
+        }
+    }
+  }
+  // the samples sorted by lookup cell, to find the neighbours of a point
+  auto cellOf = [&](const Vec3& p) {
+    return std::array<int, 3>{static_cast<int>(std::floor((p.x - box.mn.x) / kHash)),
+                              static_cast<int>(std::floor((p.y - box.mn.y) / kHash)),
+                              static_cast<int>(std::floor((p.z - box.mn.z) / kHash))};
+  };
+  const int nx = static_cast<int>((box.mx.x - box.mn.x) / kHash) + 2, ny = static_cast<int>((box.mx.y - box.mn.y) / kHash) + 2;
+  auto flat = [&](const std::array<int, 3>& c) { return (static_cast<int64_t>(c[2]) * ny + c[1]) * nx + c[0]; };
+  std::vector<std::pair<int64_t, uint32_t>> byCell(all.size());
+  for (uint32_t i = 0; i < all.size(); ++i) byCell[i] = {flat(cellOf(all[i].p)), i};
+  std::sort(byCell.begin(), byCell.end());
+
+  std::vector<uint32_t> cands;
+  for (uint32_t i = 0; i < all.size(); ++i)
+    if (-all[i].n.z >= std::cos(kCandidateMaxAngle * kDeg) && all[i].p.z >= kPlateClearance) cands.push_back(i);
+  out.resize(cands.size());
+  parallelFor(cands.size(), 256, [&](size_t lo, size_t hi) {
+    for (size_t k = lo; k < hi; ++k) {
+      const Sample& s = all[cands[k]];
+      double lowest[3] = {s.p.z, s.p.z, s.p.z}, highest1 = s.p.z, agree[2] = {0, 0}, sumZ1 = 0;
+      int count[3] = {0, 0, 0}, down1 = 0;
+      const auto c = cellOf(s.p);
+      for (int dz = -1; dz <= 1; ++dz)
+        for (int dy = -1; dy <= 1; ++dy)
+          for (int dx = -1; dx <= 1; ++dx) {
+            const int64_t f = flat({c[0] + dx, c[1] + dy, c[2] + dz});
+            auto it = std::lower_bound(byCell.begin(), byCell.end(), std::make_pair(f, uint32_t{0}));
+            for (; it != byCell.end() && it->first == f; ++it) {
+              const Sample& q = all[it->second];
+              const double d = length(q.p - s.p);
+              for (int r = 0; r < 3; ++r)
+                if (d <= kRadii[r]) {
+                  lowest[r] = std::min(lowest[r], q.p.z);
+                  ++count[r];
+                  if (r < 2) agree[r] += dot(q.n, s.n);
+                }
+              if (d <= kRadii[1]) {
+                highest1 = std::max(highest1, q.p.z);
+                sumZ1 += q.p.z;
+                down1 += -q.n.z >= std::cos(kCandidateMaxAngle * kDeg);
+              }
+            }
+          }
+      double below = s.p.z, above = kNoCeiling, hz = 0;
+      if (grid.vertical(s.p.x, s.p.y, s.p.z - 1e-4, -1, hz)) below = s.p.z - hz;
+      if (grid.vertical(s.p.x, s.p.y, s.p.z + 1e-4, +1, hz)) above = hz - s.p.z;
+      SupportCandidate& o = out[k];
+      o.p = s.p;
+      o.n = s.n;
+      const double n1 = std::max(1, count[1]);
+      o.f = {static_cast<float>(std::acos(std::clamp(-s.n.z, -1.0, 1.0)) / kDeg),
+             static_cast<float>(s.p.z - box.mn.z),
+             static_cast<float>((s.p.z - box.mn.z) / height),
+             static_cast<float>(s.p.z - lowest[0]),
+             static_cast<float>(s.p.z - lowest[1]),
+             static_cast<float>(s.p.z - lowest[2]),
+             static_cast<float>(highest1 - s.p.z),
+             static_cast<float>(agree[0] / std::max(1, count[0])),
+             static_cast<float>(agree[1] / n1),
+             static_cast<float>(down1 / n1),
+             static_cast<float>(count[1]),
+             static_cast<float>(below),
+             static_cast<float>(above),
+             static_cast<float>(s.p.z - sumZ1 / n1)};
+    }
+  });
+  return out;
+}
+
+namespace {
+struct LearnedNode {
+  int feature;  // -1: a leaf
+  float threshold;
+  uint32_t left, right;  // a feature at most the threshold goes left
+  float value;
+};
+#include "learned_supports_model.inc"
+
+template <size_t R, size_t N>
+double treesScore(double base, const uint32_t (&roots)[R], const LearnedNode (&nodes)[N], const std::array<float, kCandidateFeatures>& f) {
+  double raw = base;
+  for (uint32_t r : roots) {
+    uint32_t k = r;
+    while (nodes[k].feature >= 0) k = f[static_cast<size_t>(nodes[k].feature)] <= nodes[k].threshold ? nodes[k].left : nodes[k].right;
+    raw += nodes[k].value;
+  }
+  return 1 / (1 + std::exp(-raw));
+}
+}  // namespace
+
+double learnedScore(LearnedSet set, const std::array<float, kCandidateFeatures>& f) {
+  return set == LearnedSet::Wheels ? treesScore(kWheelsBase, kWheelsRoots, kWheelsNodes, f)
+                                   : treesScore(kOtherBase, kOtherRoots, kOtherNodes, f);
+}
+
+std::vector<SupportPoint> learnedSupportPoints(const Mesh& model, const LearnedOptions& o, const AutoSupportPreset& preset,
+                                               const SupportCatalog& cat, double layerHeight, SupportControl* ctl) {
+  AutoSupportPreset islandsOnly = preset;
+  islandsOnly.overhangs = islandsOnly.stabilization = false;
+  std::vector<SupportPoint> pts = findSupportPoints(model, islandsOnly, cat, layerHeight, ctl);
+  if (ctl && ctl->cancel) return {};
+  const std::vector<SupportCandidate> cs = supportCandidates(model);
+  std::vector<double> score(cs.size());
+  parallelFor(cs.size(), 1024, [&](size_t lo, size_t hi) {
+    for (size_t i = lo; i < hi; ++i) score[i] = learnedScore(o.set, cs[i].f);
+  });
+  std::vector<uint32_t> order;
+  for (uint32_t i = 0; i < cs.size(); ++i)
+    if (score[i] >= o.threshold) order.push_back(i);
+  std::stable_sort(order.begin(), order.end(), [&](uint32_t a, uint32_t b) { return score[a] > score[b]; });
+  PointSet taken(2.0);
+  for (const SupportPoint& p : pts) taken.add(p.p);
+  for (uint32_t i : order) {
+    if (taken.near(cs[i].p, o.spacing)) continue;
+    taken.add(cs[i].p);
+    pts.push_back({cs[i].p, cs[i].n, SupportKind::Overhang, o.size});
+  }
+  return pts;
 }
 
 }  // namespace rs

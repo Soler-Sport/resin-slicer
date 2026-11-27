@@ -444,6 +444,12 @@ QWidget* PrinterDialog::buildPrinterTab() {
   pixelInfo_ = new QLabel;
   pixelInfo_->setObjectName("muted");
   pixelInfo_->setWordWrap(true);
+  film_ = new QComboBox;
+  film_->addItem("NFEP", static_cast<int>(rs::FilmType::Nfep));
+  film_->addItem("ACF", static_cast<int>(rs::FilmType::Acf));
+  film_->setToolTip(u8("Плёнка ванны: от неё зависит, с какой силой слой отрывается при подъёме"));
+  filmLimit_ = dspin(0.5, 200, 0.5, 1, u8(" кгс"));
+  filmLimit_->setToolTip(u8("Если самый тяжёлый слой тянет плёнку сильнее, нарезка предупредит"));
 
   auto* w = new QWidget;
   auto* f = new QFormLayout(w);
@@ -462,6 +468,8 @@ QWidget* PrinterDialog::buildPrinterTab() {
   f->addRow(flipX_);
   f->addRow(flipY_);
   f->addRow(pixelInfo_);
+  f->addRow(u8("Плёнка"), film_);
+  f->addRow(u8("Допустимая нагрузка на плёнку"), filmLimit_);
   auto* factory = new QPushButton(u8("Вернуть заводские значения принтера"));
   connect(factory, &QPushButton::clicked, this, [this] {
     if (!state_.isBuiltIn(state_.printerId)) {
@@ -794,6 +802,8 @@ void PrinterDialog::push() {
   originY_->setValue(p.originShiftY);
   layerOverhead_->setValue(p.layerOverheadSec);
   ignoreMotion_->setChecked(p.estimateIgnoresMotion);
+  film_->setCurrentIndex(film_->findData(static_cast<int>(p.film)));
+  filmLimit_->setValue(p.filmLimitKgf);
   partitions_->setValue(p.partitions);
   bits_->setValue(p.pixelBitWidth);
   previewW_->setValue(p.ctb.previewWidth);
@@ -833,6 +843,8 @@ void PrinterDialog::pull() {
   p.originShiftY = originY_->value();
   p.layerOverheadSec = layerOverhead_->value();
   p.estimateIgnoresMotion = ignoreMotion_->isChecked();
+  p.film = static_cast<rs::FilmType>(film_->currentData().toInt());
+  p.filmLimitKgf = filmLimit_->value();
   p.partitions = partitions_->value();
   p.pixelBitWidth = bits_->value();
   p.ctb.previewWidth = previewW_->value();

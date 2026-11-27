@@ -181,7 +181,9 @@ QJsonObject entryToJson(const rs::CatalogEntry& e) {
                                           {"offsets", QJsonArray{p.area.left, p.area.right, p.area.back, p.area.front}}}},
                 {"partitions", p.partitions}, {"pixelBits", p.pixelBitWidth},
                 {"originShift", pair(p.originShiftX, p.originShiftY)}, {"layerOverhead", p.layerOverheadSec},
-                {"estimateIgnoresMotion", p.estimateIgnoresMotion}, {"ctb", ctb}, {"print", print},
+                {"estimateIgnoresMotion", p.estimateIgnoresMotion},
+                {"film", p.film == rs::FilmType::Acf ? "acf" : "nfep"}, {"filmLimit", p.filmLimitKgf},
+                {"ctb", ctb}, {"print", print},
                 {"resin", QJsonObject{{"name", QString::fromStdString(e.resin.name)},
                                       {"type", QString::fromStdString(e.resin.type)}, {"density", e.resin.density}}}};
   return o;

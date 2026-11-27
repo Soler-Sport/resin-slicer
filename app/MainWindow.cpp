@@ -571,6 +571,12 @@ QWidget* MainWindow::buildTopBar() {
     h->addWidget(b);
     return b;
   };
+  // feedback and the language beside the window buttons, as in CHITUBOX (the language menu is filled with the commands)
+  auto* feedbackB = winBtn(Ico::Feedback, "Обратная связь", "winBtn");
+  connect(feedbackB, &QToolButton::clicked, this, &MainWindow::sendFeedback);
+  langBtn_ = winBtn(Ico::Language, "Язык / Language", "winBtn");
+  langBtn_->setPopupMode(QToolButton::InstantPopup);
+  langBtn_->setStyleSheet("QToolButton::menu-indicator { image: none; }");
   auto* minB = winBtn(Ico::Minimize, "Свернуть", "winBtn");
   maxBtn_ = winBtn(Ico::Maximize, "Развернуть", "winBtn");
   auto* closeB = winBtn(Ico::Close, "Закрыть", "winClose");
@@ -1105,7 +1111,8 @@ void MainWindow::buildOverlays() {
     QLabel** out;
   };
   const Row rows[] = {{"Проект:", &ovProject_},   {"Смола:", &ovResin_},        {"Толщина слоя:", &ovLayerH_},
-                      {"Слоёв:", &ovLayers_},     {"Экспозиция:", &ovExposure_}, {"Время печати:", &ovTime_}};
+                      {"Слоёв:", &ovLayers_},     {"Экспозиция:", &ovExposure_}, {"Время печати:", &ovTime_},
+                      {"Нагрузка на плёнку:", &ovLoad_}};
   int r = 0;
   for (const Row& row : rows) {
     auto* l = new QLabel(u8(row.label));
@@ -1243,6 +1250,14 @@ void MainWindow::buildUi() {
 
   slicePage_ = new SlicePage(&scene_, &state_);
   stack_->addWidget(slicePage_);
+  connect(slicePage_, &SlicePage::finished, this, [this] { refreshStatus(); });  // the film load of the new slice
+  loadTimer_ = new QTimer(this);
+  loadTimer_->setSingleShot(true);
+  loadTimer_->setInterval(kLoadDelayMs);
+  connect(loadTimer_, &QTimer::timeout, this, &MainWindow::startLoadEstimate);
+  connect(qApp, &QCoreApplication::aboutToQuit, this, [this] {  // a running estimate stops instead of being waited for
+    if (loadCancel_) *loadCancel_ = true;
+  });
 
   buildOverlays();
 
@@ -1287,8 +1302,12 @@ void MainWindow::buildUi() {
     view_->setSupportEdit(i == kModeSupports);
     prepareSupportTarget();
     if (i != kModePrepare && panel_ != ToolPanel::None) setPanel(ToolPanel::None);
-    if (i == kModeSlice) showSlicePage();
-    else stack_->setCurrentIndex(0);
+    if (i == kModeSlice) {
+      showSlicePage();
+      if (!scripted_) slicePage_->sliceIfStale();  // opening the tab slices what changed, without saving
+    } else {
+      stack_->setCurrentIndex(0);
+    }
     refreshRepairPanel();
   });
   connect(stack_, &QStackedWidget::currentChanged, this, [this](int) { updatePrepareActions(); });
@@ -1965,7 +1984,8 @@ void MainWindow::buildCommands() {
   addCmd(mSettings, gSettings, "help.shortcuts", u8("Горячие клавиши…"), "F1", [this] { editShortcuts(); }, false);
   addCmd(mSettings, gSettings, "setup.wizard", u8("Мастер настройки…"), "", [this] { runSetupWizard(); }, false);
   // the language takes effect on the next start (every window builds its texts once); both names stay readable
-  QMenu* mLang = mHelp->addMenu(QString::fromUtf8("Язык / Language"));
+  auto* mLang = new QMenu(this);  // opens from the globe button of the title bar
+  langBtn_->setMenu(mLang);
   auto* langGroup = new QActionGroup(mLang);
   for (const auto& [code, name] : {std::pair{"ru", "Русский"}, std::pair{"en", "English"}}) {
     QAction* a = mLang->addAction(QString::fromUtf8(name));
@@ -1987,8 +2007,8 @@ void MainWindow::buildCommands() {
       close();
     });
   }
-  mHelp->addSeparator();
-  addCmd(mHelp, gHelp, "help.feedback", u8("Обратная связь…"), "", [this] { sendFeedback(); }, false);
+  // on the title bar now; the command stays for a shortcut
+  addCmd(nullptr, gHelp, "help.feedback", u8("Обратная связь…"), "", [this] { sendFeedback(); }, false);
   addCmd(mHelp, gHelp, "help.about", u8("О программе…"), "", [this] { showAbout(); }, false);
 
   // Buttons run the command they are named after.
@@ -2249,11 +2269,26 @@ void MainWindow::copyDialog() {
   double ax0, ay0, ax1, ay1;  // the usable part of the plate
   state_.printer.usableArea(ax0, ay0, ax1, ay1);
   const double platX = ax1 - ax0, platY = ay1 - ay0, platCx = (ax0 + ax1) / 2, platCy = (ay0 + ay1) / 2;
+  // the film takes only so many: worked out once, when filling is first asked for (it slices the selection)
+  int byLoad = -2;
+  auto* loadNote = new QLabel;
+  loadNote->setObjectName("muted");
+  loadNote->setWordWrap(true);
+  ff->addRow(loadNote);
   bool sumEdited = false;
   auto syncSum = [&] {
     if (mode->currentIndex() == 1) {
+      if (byLoad == -2) byLoad = copiesWithinFilmLimit();
+      const int room = scene_.fillCount(platX, platY, fgap->value(), fmargin->value());
+      const bool limited = byLoad >= 0 && byLoad < room;
+      // what filling makes: a whole rectangle of copies within what the film takes
+      const int made = limited ? scene_.fillCount(platX, platY, fgap->value(), fmargin->value(), byLoad) : room;
+      loadNote->setText(limited ? u8("Нагрузка на плёнку позволяет %1 из %2 копий (предел %3 кгс), прямоугольником: %4")
+                                      .arg(byLoad).arg(room).arg(state_.printer.filmLimitKgf, 0, 'f', 1).arg(made)
+                                : QString());
+      loadNote->setVisible(limited);
       sum->setEnabled(false);
-      sum->setValue(std::max(1, scene_.fillCount(platX, platY, fgap->value(), fmargin->value())));
+      sum->setValue(std::max(1, made));
     } else {
       sum->setEnabled(true);
       if (!sumEdited) sum->setValue(std::max(1, nx->value() * ny->value() - 1));
@@ -2287,7 +2322,8 @@ void MainWindow::copyDialog() {
   s.setValue("copy/fgap", fgap->value());
   s.setValue("copy/fmargin", fmargin->value());
   const int made = mode->currentIndex() == 1
-                       ? scene_.fillPlatform(platX, platY, fgap->value(), fmargin->value(), platCx, platCy)
+                       ? scene_.fillPlatform(platX, platY, fgap->value(), fmargin->value(), platCx, platCy,
+                                             byLoad >= 0 ? byLoad : std::numeric_limits<int>::max())
                        : scene_.copyArray(nx->value(), ny->value(), dx->value(), dy->value(), sum->value());
   statusBar()->showMessage(made > 0 ? u8("Создано копий: %1").arg(made) : u8("Копии не созданы: модель не помещается или сетка пуста"), 6000);
 }
@@ -2482,7 +2518,7 @@ void MainWindow::cutDialog() {
   const rs::Vec3 point = normal * pos->value();
   QString why;
   rs::CutResult cut;
-  const rs::Mesh& world = scene_.at(row).world;
+  const rs::Mesh& world = scene_.at(row).world();
   runBusy(u8("Разрез…"), [&] { cut = rs::cutMesh(world, point, normal); });
   const int made = scene_.applyCut(row, std::move(cut), static_cast<Scene::CutKeep>(keep->currentData().toInt()), &why);
   const QString line = made ? u8("Разрез: моделей %1").arg(made) : why;
@@ -2811,11 +2847,16 @@ void MainWindow::runQuickActions() {
         scene_.setSelection(ctx->targets);
         double ax0, ay0, ax1, ay1;
         state_.printer.usableArea(ax0, ay0, ax1, ay1);
-        const int made = scene_.fillPlatform(ax1 - ax0, ay1 - ay0, p.fillGap, p.fillMargin, (ax0 + ax1) / 2, (ay0 + ay1) / 2);
+        const int byLoad = copiesWithinFilmLimit();  // no more than the film takes
+        const int made = scene_.fillPlatform(ax1 - ax0, ay1 - ay0, p.fillGap, p.fillMargin, (ax0 + ax1) / 2, (ay0 + ay1) / 2,
+                                             byLoad >= 0 ? byLoad : std::numeric_limits<int>::max());
         if (made > 0) {
           ctx->targets = scene_.selection();  // the copies take part in the next steps
           ctx->journal << okMark + title + u8(": создано копий %1").arg(made);
           ++ctx->done;
+        } else if (byLoad == 0) {
+          ctx->journal << badMark + title + u8(": нагрузка на плёнку не позволяет ни одной копии");
+          ++ctx->failed;
         } else {
           ctx->journal << badMark + title + u8(": модель не помещается на плиту дважды");
           ++ctx->failed;
@@ -3135,20 +3176,139 @@ void MainWindow::updateLayerSlider(int layers) {
   emit layerSlider_->valueChanged(layerSlider_->value());
 }
 
+// The volume of a model: that of its mesh (worked out once per mesh, copies share it) times its scale, which is all a
+// placement changes about it. Going over every triangle of every model at each change made big plates lag.
+double MainWindow::itemVolume(const ModelItem& it) const {
+  if (!it.base) return 0;
+  auto [entry, fresh] = baseVolume_.try_emplace(it.base.get());
+  if (fresh || entry->second.first.expired()) entry->second = {it.base, std::fabs(it.base->volume())};
+  return entry->second.second * std::fabs(it.pl.scale.x * it.pl.scale.y * it.pl.scale.z);
+}
+
+namespace {
+
+// Models with the same layers: copies (the same mesh, turn, scale and height, the same supports) have them wherever
+// they stand, so one of them is sliced and counted as many times.
+struct LoadGroup {
+  rs::Mesh mesh;  // one of the copies with its supports
+  int count = 0;
+};
+
+std::vector<LoadGroup> loadGroups(const Scene& scene, const std::function<bool(const ModelItem&)>& take) {
+  std::vector<LoadGroup> groups;
+  std::vector<QString> keys;
+  for (int i = 0; i < scene.count(); ++i) {
+    const ModelItem& it = scene.at(i);
+    if (!it.visible || !take(it)) continue;
+    const rs::Placement& pl = it.pl;
+    // the mesh by what it is (one file loaded 18 times gives 18 meshes, all the same), the supports by their set
+    const rs::Box mb = it.base ? it.base->bounds() : rs::Box{};
+    const QString k = QString("%1 %2 %3 %4 | %5 %6 %7 %8 %9 %10 %11 | %12")
+                          .arg(it.base ? it.base->t.size() : 0).arg(mb.mx.x - mb.mn.x).arg(mb.mx.y - mb.mn.y)
+                          .arg(mb.mx.z - mb.mn.z).arg(pl.rotationDeg.x).arg(pl.rotationDeg.y).arg(pl.rotationDeg.z)
+                          .arg(pl.scale.x).arg(pl.scale.y).arg(pl.scale.z).arg(it.lift)
+                          .arg(reinterpret_cast<quintptr>(it.supports.get()));
+    const auto at = std::find(keys.begin(), keys.end(), k);
+    if (at != keys.end()) {
+      ++groups[static_cast<size_t>(at - keys.begin())].count;
+      continue;
+    }
+    keys.push_back(k);
+    LoadGroup g{placedCopy(it), 1};
+    g.mesh.append(scene.supportWorld(i));
+    groups.push_back(std::move(g));
+  }
+  return groups;
+}
+
+// The cured area of every layer of the groups together, mm²; nothing when cancelled.
+// shortcut: models standing in one another count twice there, as overlapping shells do
+std::vector<float> groupAreas(const std::vector<LoadGroup>& groups, double h, const std::atomic<bool>* cancel) {
+  std::vector<float> areas;
+  for (const LoadGroup& g : groups) {
+    const std::vector<float> a = rs::layerAreas(g.mesh, h, cancel);
+    if (cancel && *cancel) return {};
+    if (a.size() > areas.size()) areas.resize(a.size(), 0.f);
+    for (size_t k = 0; k < a.size(); ++k) areas[k] += a[k] * static_cast<float>(g.count);
+  }
+  return areas;
+}
+
+}  // namespace
+
+// How many copies of the selection the film still takes: the most with which the heaviest layer of the plate (the
+// other models, the selection and its copies) stays within the printer's limit. -1 when it cannot tell (nothing
+// selected or nothing to slice); 0 when even the plate as it is goes over.
+int MainWindow::copiesWithinFilmLimit() const {
+  constexpr int kMostCopies = 100000;
+  const double h = state_.print.layerHeight;
+  const std::vector<float> sel = groupAreas(loadGroups(scene_, [](const ModelItem& m) { return m.selected; }), h, nullptr);
+  if (sel.empty()) return -1;
+  const std::vector<float> rest = groupAreas(loadGroups(scene_, [](const ModelItem& m) { return !m.selected; }), h, nullptr);
+  auto fits = [&](int copies) {  // the selection and `copies` more of it, with the rest of the plate
+    float peak = 0;
+    for (size_t k = 0; k < std::max(sel.size(), rest.size()); ++k)
+      peak = std::max(peak, (k < rest.size() ? rest[k] : 0.f) + (k < sel.size() ? sel[k] : 0.f) * (copies + 1));
+    return rs::filmPeelKgf(state_.printer.film, peak) <= state_.printer.filmLimitKgf;
+  };
+  if (!fits(0)) return 0;
+  int lo = 0, hi = 1;  // fits(lo), and the search widens until hi does not fit
+  while (hi < kMostCopies && fits(hi)) lo = hi, hi *= 2;
+  if (hi >= kMostCopies) {
+    if (fits(kMostCopies)) return kMostCopies;
+    hi = kMostCopies;
+  }
+  while (hi - lo > 1) {  // fits(lo), not fits(hi)
+    const int mid = lo + (hi - lo) / 2;
+    (fits(mid) ? lo : hi) = mid;
+  }
+  return lo;
+}
+
+// The area of every layer of the scene, worked out in the background; the heaviest layer's force on the film shows in
+// the info panel. A newer scene cancels the run before it.
+void MainWindow::startLoadEstimate() {
+  // forget the runs that ended; a cancelled one still running is kept (its future would wait for it when dropped)
+  loadJobs_.erase(std::remove_if(loadJobs_.begin(), loadJobs_.end(),
+                                 [](std::future<void>& f) { return f.wait_for(std::chrono::seconds(0)) == std::future_status::ready; }),
+                  loadJobs_.end());
+  if (loadCancel_) *loadCancel_ = true;
+  auto cancel = std::make_shared<std::atomic<bool>>(false);
+  loadCancel_ = cancel;
+  const QString key = loadKey_;
+  const double h = state_.print.layerHeight;
+  const rs::FilmType film = state_.printer.film;
+  std::vector<LoadGroup> groups = loadGroups(scene_, [](const ModelItem&) { return true; });
+  loadJobs_.push_back(std::async(std::launch::async, [this, groups = std::move(groups), h, film, cancel, key] {
+    const std::vector<float> areas = groupAreas(groups, h, cancel.get());
+    if (areas.empty()) return;
+    const auto peak = std::max_element(areas.begin(), areas.end());
+    const int layer = static_cast<int>(peak - areas.begin());
+    const double kgf = rs::filmPeelKgf(film, *peak);
+    QMetaObject::invokeMethod(this, [this, key, kgf, layer] {
+      if (key != loadKey_) return;  // the scene changed again meanwhile
+      liveKgf_ = kgf;
+      liveLayer_ = layer;
+      refreshStatus();
+    }, Qt::QueuedConnection);
+  }));
+}
+
 void MainWindow::refreshStatus() {
   const rs::PrintProfile& p = state_.print;
   const rs::Box b = scene_.combinedBox();
   int layers = 0;
   double secs = 0, volume = 0;
-  size_t verts = 0, tris = 0;
+  size_t verts = 0, tris = 0, supportTris = 0;
   if (b.valid()) {
     layers = rs::MeshSlicer::layerCountFor(b.mx.z, p.layerHeight);
     secs = rs::estimateJobSeconds(p, state_.printer, layers);
     for (int i = 0; i < scene_.count(); ++i)
       if (scene_.at(i).visible) {
-        volume += std::fabs(scene_.at(i).world.volume());
-        verts += scene_.at(i).world.v.size();
-        tris += scene_.at(i).world.t.size();
+        volume += itemVolume(scene_.at(i));
+        verts += scene_.at(i).local ? scene_.at(i).local->v.size() : 0;
+        tris += scene_.at(i).local ? scene_.at(i).local->t.size() : 0;
+        if (const auto& s = scene_.at(i).supports; s && s->mesh) supportTris += s->mesh->t.size();
       }
   }
   const int m = static_cast<int>(secs / 60.0 + 0.5);
@@ -3160,6 +3320,28 @@ void MainWindow::refreshStatus() {
   ovExposure_->setText(u8("%1 с").arg(p.exposure, 0, 'f', 1));
   ovTime_->setText(layers ? u8("%1 ч %2 мин").arg(m / 60).arg(m % 60) : u8("0 ч 0 мин"));
   ovProject_->setText(shownProjectName());
+  // the film load: exact from a slice of this very scene, otherwise estimated from the contours in the background a
+  // moment after the scene stops changing (a model being dragged is not sliced at every step)
+  const QString key = QString("%1 %2 %3 %4 %5 %6 %7 %8 %9")
+                          .arg(b.mn.x).arg(b.mn.y).arg(b.mn.z).arg(b.mx.x).arg(b.mx.y).arg(b.mx.z)
+                          .arg(tris + supportTris).arg(p.layerHeight).arg(static_cast<int>(state_.printer.film));
+  if (key != loadKey_) {
+    loadKey_ = key;
+    liveKgf_ = -1;
+    if (loadCancel_) *loadCancel_ = true;
+    if (b.valid() && loadTimer_) loadTimer_->start();
+  }
+  double shownKgf = -1;
+  if (const rs::SliceReport* load = slicePage_ ? slicePage_->filmLoad() : nullptr) {
+    shownKgf = load->peakKgf;
+    ovLoad_->setText(u8("%1 кгс · слой %2").arg(load->peakKgf, 0, 'f', 1).arg(load->peakLayer + 1));
+  } else if (liveKgf_ >= 0) {
+    shownKgf = liveKgf_;
+    ovLoad_->setText(u8("≈%1 кгс · слой %2").arg(liveKgf_, 0, 'f', 1).arg(liveLayer_ + 1));
+  } else {
+    ovLoad_->setText(b.valid() ? u8("считается…") : u8("—"));
+  }
+  ovLoad_->setStyleSheet(shownKgf > state_.printer.filmLimitKgf ? "color: #e5534b;" : "");  // over the film's limit
   layoutOverlays();
   if (!overlayPending_) {  // once the labels have their final fonts and sizes: measure the panel again
     overlayPending_ = true;
@@ -4087,7 +4269,7 @@ void MainWindow::runAutoSupports() {
     set->lift = m.lift;
     set->x = m.pl.position.x;
     set->y = m.pl.position.y;
-    job->tasks.push_back({i, m.base, m.world, set});
+    job->tasks.push_back({i, m.base, placedCopy(m), set});
   }
   SupportJob* j = job.get();
   job->ctl.progress = [j](int done, int total) {
@@ -4499,7 +4681,7 @@ void MainWindow::moveSupportTip(int i, int k, int point, const QVector3D& pos, i
     return;
   }
   rs::Vec3 hit, n;
-  if (!rs::nearestSurface(scene_.at(i).world, {pos.x(), pos.y(), pos.z()}, 8.0, 0.2, hit, n)) {
+  if (!rs::nearestSurface(scene_.at(i).world(), {pos.x(), pos.y(), pos.z()}, 8.0, 0.2, hit, n)) {
     view_->setSupportPreview({});
     if (commit) statusBar()->showMessage(u8("Здесь нет поверхности, на которую можно опереть поддержку"), 4000);
     return;
@@ -4826,7 +5008,7 @@ void MainWindow::addManualSupport(int i, const QVector3D& point, const QVector3D
         const QVector3D p = rowFrom_ + d * (static_cast<float>(k) / n);
         rs::Vec3 hit, hn;
         rs::Support r;
-        if (!rs::nearestSurface(scene_.at(i).world, {p.x(), p.y(), p.z()}, 8.0, 1.0, hit, hn)) continue;
+        if (!rs::nearestSurface(scene_.at(i).world(), {p.x(), p.y(), p.z()}, 8.0, 1.0, hit, hn)) continue;
         if (!buildManualSupport(i, QVector3D(hit.x, hit.y, hit.z), QVector3D(hn.x, hn.y, hn.z), rowThin_, true, r, true)) continue;
         scene_.addSupport(i, r);
         ++put;
@@ -5026,7 +5208,7 @@ void MainWindow::refreshToolPanels() {
       int hollow = 0;
       for (int i : rows) {
         const ModelItem& m = scene_.at(i);
-        const double v = std::fabs(m.world.volume());
+        const double v = m.local ? std::fabs(m.local->volume()) : 0;
         now += v;
         if (m.solid) {
           ++hollow;
@@ -5138,23 +5320,23 @@ void MainWindow::runBooleanJob(rs::BoolOp op) {
   }
   size_t triangles = 0;
   for (int r : scene_.selection()) {
-    const rs::MeshCheck c = rs::checkMesh(scene_.at(r).world);
+    const rs::MeshCheck c = rs::checkMesh(scene_.at(r).world());
     if (c.openEdges > 0 || c.flippedEdges > 0) {  // the result of a boolean on such a model is garbage
       showToast({u8("«%1»: модель не замкнута или с вывернутыми гранями. Сначала «Ремонт»").arg(scene_.at(r).name)}, false);
       return;
     }
-    triangles += scene_.at(r).world.t.size();
+    triangles += scene_.at(r).local ? scene_.at(r).local->t.size() : 0;
   }
   auto job = std::make_shared<BoolJob>();
   job->big = triangles > 60000;
   job->rows = scene_.selection();
   job->primary = scene_.selected();
   job->op = op;
-  job->operands.push_back(scene_.at(job->primary).world);
+  job->operands.push_back(placedCopy(scene_.at(job->primary)));
   for (int r : job->rows) {
     job->bases.push_back(scene_.at(r).base);
     job->places.push_back(scene_.at(r).pl);
-    if (r != job->primary) job->operands.push_back(scene_.at(r).world);
+    if (r != job->primary) job->operands.push_back(placedCopy(scene_.at(r)));
   }
   job->fut = std::async(std::launch::async, [j = job.get()] {
     try {

@@ -3,13 +3,17 @@
 //   rs_cli info  <file.goo>
 //   rs_cli layer <file.goo> <index> <out.pgm>
 //   rs_cli box   <sx> <sy> <sz> <out.stl>
+#include <algorithm>
+#include <array>
 #include <cctype>
+#include <cmath>
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <sstream>
 #include <string>
 #include <vector>
 
@@ -18,6 +22,8 @@
 #include "rs/ctb.h"
 #include "rs/goo_reader.h"
 #include "rs/job.h"
+#include "rs/lychee_project.h"
+#include "rs/supports.h"
 #include "rs/mesh_io.h"
 
 using namespace rs;
@@ -64,6 +70,11 @@ void usage() {
       "      --threads <n>\n"
       "  rs_cli calib -o out.goo|out.ctb [--printer <id>] [--cols n] [--rows n] [--first <s>] [--step <s>]\n"
       "      [--size <mm>] [--gap <mm>] [--height <mm>]   exposure matrix: a brick per time, one print\n"
+      "  rs_cli lys   <file.lys>         objects of a Lychee project and their supports\n"
+      "  rs_cli lyseval <list.txt> <out.csv> [<supports.json> <preset id> | learned wheels|other <threshold> <spacing>]\n"
+      "      our auto-support points against the supports in Lychee projects (list: one .lys path a line, UTF-8)\n"
+      "  rs_cli lysdump <list.txt> <out prefix>   face areas and tips by angle, for fitting presets\n"
+      "  rs_cli lyscand <list.txt> <out prefix>   labelled support candidates, for training the learned placement\n"
       "  rs_cli info  <file.goo>\n"
       "  rs_cli layer <file.goo> <index> <out.pgm>\n"
       "  rs_cli box   <sx> <sy> <sz> <out.stl>");
@@ -305,6 +316,243 @@ int cmdCalib(int argc, char** argv) {
   return 0;
 }
 
+std::filesystem::path u8Path(const std::string& utf8) { return std::filesystem::u8path(utf8); }
+
+// The models with supports of every Lychee project in `list` (one UTF-8 path a line), placed as the program places
+// them (see the lychee test in test_core.cpp). Projects whose path starts a line of `doneCsv` are skipped (a long run
+// goes on where it stopped), as are models under kMinTris triangles (logos, test cylinders) and further copies of a
+// mesh in the same project.
+template <class Visit>
+bool forEachLycheeModel(const char* list, const char* doneCsv, Visit visit) {
+  constexpr size_t kMinTris = 5000;
+  std::ifstream in(u8Path(list));
+  if (!in) {
+    std::fprintf(stderr, "error: cannot open %s\n", list);
+    return false;
+  }
+  std::vector<std::string> done;
+  {
+    std::ifstream d(u8Path(doneCsv));
+    for (std::string l; std::getline(d, l);)
+      if (l.size() > 1 && l[0] == '"') done.push_back(l.substr(1, l.find('"', 1) - 1));
+    std::sort(done.begin(), done.end());
+  }
+  std::string path;
+  while (std::getline(in, path)) {
+    if (path.rfind("\xEF\xBB\xBF", 0) == 0) path.erase(0, 3);
+    if (!path.empty() && path.back() == '\r') path.pop_back();
+    if (path.empty() || std::binary_search(done.begin(), done.end(), path)) continue;
+    LycheeProject p;
+    std::string err;
+    if (!loadLycheeProject(path, p, err)) {
+      std::fprintf(stderr, "skip %s: %s\n", path.c_str(), err.c_str());
+      continue;
+    }
+    std::vector<int> seen;
+    for (const LycheeObject& o : p.objects) {
+      if (o.supports.empty() || o.mesh < 0 || o.mesh >= static_cast<int>(p.meshes.size()) ||
+          p.meshes[static_cast<size_t>(o.mesh)].t.size() < kMinTris ||
+          std::find(seen.begin(), seen.end(), o.mesh) != seen.end())
+        continue;
+      seen.push_back(o.mesh);
+      Placement pl;
+      pl.rotationDeg = o.rotationDeg;
+      pl.scale = o.scale;
+      Mesh m = p.meshes[static_cast<size_t>(o.mesh)].placed(pl);
+      const Vec3 shift{o.position.x, o.position.y, o.position.z - m.bounds().mn.z};
+      m.translate(shift);
+      visit(path, o, m, lycheeSupports(o, shift));
+    }
+  }
+  return true;
+}
+
+// What people do in Lychee, for fitting presets: per model (`<out>_models.csv`) the area of the faces in 5-degree
+// bins of their angle from straight down and the number of tips that leave the model in each bin; per tip
+// (`<out>_tips.csv`) that angle, its height, the distance to the nearest other tip and its size.
+int cmdLysDump(const char* list, const std::string& out) {
+  constexpr int kBins = 36;  // 5 degrees each, 0 = looking straight down, 180 = straight up
+  const std::string modelsCsv = out + "_models.csv", tipsCsv = out + "_tips.csv";
+  const bool fresh = !std::filesystem::exists(u8Path(modelsCsv));
+  std::ofstream models(u8Path(modelsCsv), std::ios::app), tips(u8Path(tipsCsv), std::ios::app);
+  if (fresh) {
+    models << "file,object,tris,sx,sy,sz,lift,tips,braces,onModel,mini";
+    for (int b = 0; b < kBins; ++b) models << ",area" << b * 5;
+    for (int b = 0; b < kBins; ++b) models << ",tips" << b * 5;
+    models << "\n";
+    tips << "file,object,angle,z,nearest,contactD,tipD,tipLength,onModel\n";
+  }
+  auto bin = [](const Vec3& dir) {  // dir: unit, the way the surface looks
+    const double a = std::acos(std::clamp(-dir.z, -1.0, 1.0)) * 180 / 3.14159265358979323846;
+    return std::clamp(static_cast<int>(a / 5), 0, kBins - 1);
+  };
+  return forEachLycheeModel(list, modelsCsv.c_str(), [&](const std::string& path, const LycheeObject& o, const Mesh& m,
+                                                           const std::vector<Support>& sup) {
+    std::array<double, kBins> area{};
+    for (const Tri& t : m.t) {
+      const Vec3 &a = m.v[t.a], &b = m.v[t.b], &c = m.v[t.c];
+      const Vec3 u{b.x - a.x, b.y - a.y, b.z - a.z}, v{c.x - a.x, c.y - a.y, c.z - a.z};
+      const Vec3 n{u.y * v.z - u.z * v.y, u.z * v.x - u.x * v.z, u.x * v.y - u.y * v.x};
+      const double l = std::sqrt(n.x * n.x + n.y * n.y + n.z * n.z);
+      if (l > 1e-12) area[static_cast<size_t>(bin({n.x / l, n.y / l, n.z / l}))] += l / 2;
+    }
+    std::array<int, kBins> count{};
+    std::vector<const Support*> ts;
+    int braces = 0, onModel = 0, mini = 0;
+    for (const Support& s : sup) {
+      braces += s.brace;
+      if (s.brace) continue;
+      ts.push_back(&s);
+      onModel += s.onModel;
+    }
+    for (const LycheeSupport& l : o.supports) mini += l.mini;
+    const Box bb = m.bounds();
+    std::string name = o.name;
+    std::replace(name.begin(), name.end(), '"', '\'');
+    const std::string key = "\"" + path + "\",\"" + name + "\"";
+    for (const Support* s : ts) {
+      // the tip leaves the model along the surface normal: its direction is the way the face looks
+      const Vec3 d{s->tipJoin.x - s->tip.x, s->tipJoin.y - s->tip.y, s->tipJoin.z - s->tip.z};
+      const double l = std::sqrt(d.x * d.x + d.y * d.y + d.z * d.z);
+      const int b = l > 1e-9 ? bin({d.x / l, d.y / l, d.z / l}) : 0;
+      ++count[static_cast<size_t>(b)];
+      double nearest = 1e9;
+      for (const Support* q : ts)
+        if (q != s)
+          nearest = std::min(nearest, std::sqrt((s->tip.x - q->tip.x) * (s->tip.x - q->tip.x) +
+                                                (s->tip.y - q->tip.y) * (s->tip.y - q->tip.y) +
+                                                (s->tip.z - q->tip.z) * (s->tip.z - q->tip.z)));
+      char row[256];
+      std::snprintf(row, sizeof row, ",%d,%.3f,%.3f,%.3f,%.3f,%.3f,%d\n", b * 5, s->tip.z - bb.mn.z, nearest,
+                    s->size.contactD, s->size.tipD, s->size.tipLength, s->onModel ? 1 : 0);
+      tips << key << row;
+    }
+    char head[256];
+    std::snprintf(head, sizeof head, ",%zu,%.2f,%.2f,%.2f,%.2f,%zu,%d,%d,%d", m.t.size(), bb.mx.x - bb.mn.x,
+                  bb.mx.y - bb.mn.y, bb.mx.z - bb.mn.z, bb.mn.z, ts.size(), braces, onModel, mini);
+    models << key << head;
+    for (double a : area) models << ',' << a;
+    for (int c : count) models << ',' << c;
+    models << "\n";
+    models.flush();
+    tips.flush();
+  }) ? 0 : 1;
+}
+
+// Training data for the learned placement: the candidate points of every model with their features and whether a
+// tip of the people's supports stands within kLabelR of them (`<out>_cand.csv`; negatives are kept one in
+// kKeepNegative, so the file stays small), and which model is which (`<out>_cmodels.csv`).
+int cmdLysCand(const char* list, const std::string& out) {
+  constexpr double kLabelR = 0.5;
+  constexpr uint32_t kKeepNegative = 10;
+  const std::string candCsv = out + "_cand.csv", modelsCsv = out + "_cmodels.csv";
+  const bool fresh = !std::filesystem::exists(u8Path(modelsCsv));
+  std::ofstream cand(u8Path(candCsv), std::ios::app), models(u8Path(modelsCsv), std::ios::app);
+  int id = 0;
+  if (fresh) {
+    cand << "model,label";
+    for (int i = 0; i < kCandidateFeatures; ++i) cand << ",f" << i;
+    cand << "\n";
+    models << "file,object,model,tris,tips,candidates,positives\n";
+  } else {
+    std::ifstream d(u8Path(modelsCsv));
+    for (std::string l; std::getline(d, l);) ++id;
+    --id;  // the header
+  }
+  return forEachLycheeModel(list, modelsCsv.c_str(), [&](const std::string& path, const LycheeObject& o, const Mesh& m,
+                                                          const std::vector<Support>& sup) {
+    std::vector<Vec3> tips;
+    for (const Support& s : sup)
+      if (!s.brace) tips.push_back(s.tip);
+    std::sort(tips.begin(), tips.end(), [](const Vec3& a, const Vec3& b) { return a.x < b.x; });
+    const std::vector<SupportCandidate> cs = supportCandidates(m);
+    size_t positives = 0;
+    std::ostringstream rows;
+    for (size_t i = 0; i < cs.size(); ++i) {
+      const Vec3& p = cs[i].p;
+      bool label = false;
+      auto it = std::lower_bound(tips.begin(), tips.end(), p.x - kLabelR, [](const Vec3& a, double x) { return a.x < x; });
+      for (; it != tips.end() && it->x <= p.x + kLabelR && !label; ++it)
+        label = length(*it - p) <= kLabelR;
+      positives += label;
+      if (!label && (i * 2654435761u) % kKeepNegative != 0) continue;
+      rows << id << ',' << (label ? 1 : 0);
+      for (float f : cs[i].f) rows << ',' << f;
+      rows << '\n';
+    }
+    cand << rows.str();
+    std::string name = o.name;
+    std::replace(name.begin(), name.end(), '"', '\'');
+    models << '"' << path << "\",\"" << name << "\"," << id << ',' << m.t.size() << ',' << tips.size() << ','
+           << cs.size() << ',' << positives << '\n';
+    cand.flush();
+    models.flush();
+    std::fprintf(stderr, "%d %s | %s: %zu candidates, %zu by a tip of %zu\n", id, path.c_str(), o.name.c_str(), cs.size(),
+                 positives, tips.size());
+    ++id;
+  }) ? 0 : 1;
+}
+
+// Our auto-support points against the supports people placed in Lychee projects: for every model, how many of their
+// tips have one of our points within 1 and 2 mm (recall) and how many of ours have one of theirs (precision). The
+// preset is Default, or `presetId` from the supports file `catalog`; with `learned`, the learned placement (islands
+// by the preset). Appends to `csv`.
+int cmdLysEval(const char* list, const char* csv, const char* catalog, const char* presetId,
+               const LearnedOptions* learned = nullptr) {
+  constexpr double kLayer = 0.05;
+  SupportCatalog cat = defaultSupportCatalog();
+  std::string err;
+  if (catalog && !loadSupportCatalog(catalog, cat, err)) {
+    std::fprintf(stderr, "error: %s\n", err.c_str());
+    return 1;
+  }
+  const AutoSupportPreset* found = presetId ? cat.preset(presetId) : &cat.presets.front();
+  if (!found) {
+    std::fprintf(stderr, "error: no preset %s\n", presetId);
+    return 1;
+  }
+  const AutoSupportPreset preset = *found;
+  const bool fresh = !std::filesystem::exists(u8Path(csv));
+  std::ofstream out(u8Path(csv), std::ios::app);
+  if (fresh) out << "file,object,tris,height,theirs,ours,recall1,precision1,recall2,precision2,contactD,seconds\n";
+  return forEachLycheeModel(list, csv, [&](const std::string& path, const LycheeObject& o, const Mesh& m,
+                                           const std::vector<Support>& sup) {
+      const auto t0 = std::chrono::steady_clock::now();
+      std::vector<Vec3> theirs;
+      double contact = 0;
+      for (const Support& s : sup)
+        if (!s.brace) {
+          theirs.push_back(s.tip);
+          contact += s.size.contactD;
+        }
+      std::vector<Vec3> ours;
+      for (const SupportPoint& q : learned ? learnedSupportPoints(m, *learned, preset, cat, kLayer)
+                                           : findSupportPoints(m, preset, cat, kLayer))
+        ours.push_back(q.p);
+      auto near = [](const Vec3& a, const std::vector<Vec3>& b, double r) {
+        for (const Vec3& q : b)
+          if ((a.x - q.x) * (a.x - q.x) + (a.y - q.y) * (a.y - q.y) + (a.z - q.z) * (a.z - q.z) <= r * r) return true;
+        return false;
+      };
+      auto share = [&](const std::vector<Vec3>& a, const std::vector<Vec3>& b, double r) {
+        size_t k = 0;
+        for (const Vec3& q : a) k += near(q, b, r);
+        return a.empty() ? 0.0 : static_cast<double>(k) / static_cast<double>(a.size());
+      };
+      const double secs = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+      std::string name = o.name;
+      std::replace(name.begin(), name.end(), '"', '\'');
+      char row[512];
+      std::snprintf(row, sizeof row, ",\"%s\",%zu,%.2f,%zu,%zu,%.3f,%.3f,%.3f,%.3f,%.3f,%.1f\n", name.c_str(), m.t.size(),
+                    m.bounds().mx.z, theirs.size(), ours.size(), share(theirs, ours, 1), share(ours, theirs, 1),
+                    share(theirs, ours, 2), share(ours, theirs, 2), theirs.empty() ? 0.0 : contact / theirs.size(), secs);
+      out << '"' << path << '"' << row;
+      out.flush();
+      std::fprintf(stderr, "%s | %s: theirs %zu ours %zu, %.1f s\n", path.c_str(), o.name.c_str(), theirs.size(),
+                   ours.size(), secs);
+  }) ? 0 : 1;
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -327,6 +575,42 @@ int main(int argc, char** argv) {
       std::printf("%-26s %-24s %-5s %5d x %-5d %6.1f x %.1f x %.0f mm\n", e.printer.id.c_str(), e.printer.name.c_str(),
                   e.printer.fileExtension() + 1, e.printer.xres, e.printer.yres, e.printer.sizeX, e.printer.sizeY,
                   e.printer.sizeZ);
+    return 0;
+  }
+  if (cmd == "lyseval" && argc >= 8 && std::string(argv[4]) == "learned") {
+    LearnedOptions o;
+    o.set = std::string(argv[5]) == "wheels" ? LearnedSet::Wheels : LearnedSet::Other;
+    o.threshold = std::atof(argv[6]);
+    o.spacing = std::atof(argv[7]);
+    return cmdLysEval(argv[2], argv[3], nullptr, nullptr, &o);
+  }
+  if (cmd == "lyseval" && argc >= 4)
+    return cmdLysEval(argv[2], argv[3], argc >= 6 ? argv[4] : nullptr, argc >= 6 ? argv[5] : nullptr);
+  if (cmd == "lysdump" && argc >= 4) return cmdLysDump(argv[2], argv[3]);
+  if (cmd == "lyscand" && argc >= 4) return cmdLysCand(argv[2], argv[3]);
+  if (cmd == "lys" && argc >= 3) {  // what a Lychee project holds: per object its triangles and supports
+    LycheeProject p;
+    std::string err;
+    if (!loadLycheeProject(argv[2], p, err)) {
+      std::fprintf(stderr, "error: %s\n", err.c_str());
+      return 1;
+    }
+    if (!p.sceneError.empty()) std::printf("scene: %s\n", p.sceneError.c_str());
+    for (const LycheeObject& o : p.objects) {
+      int braces = 0, onModel = 0, mini = 0;
+      double contact = 0, tip = 0;
+      for (const LycheeSupport& s : o.supports) {
+        braces += s.brace;
+        onModel += s.onModel;
+        mini += s.mini;
+        contact += s.contactD;
+        tip += s.tipD;
+      }
+      const double n = static_cast<double>(std::max<size_t>(1, o.supports.size()));
+      const size_t tris = o.mesh >= 0 && o.mesh < static_cast<int>(p.meshes.size()) ? p.meshes[o.mesh].t.size() : 0;
+      std::printf("%s\ttris %zu\tsupports %zu\tbraces %d\tonModel %d\tmini %d\tcontactD %.2f\ttipD %.2f\n", o.name.c_str(),
+                  tris, o.supports.size(), braces, onModel, mini, contact / n, tip / n);
+    }
     return 0;
   }
   if (cmd == "info" && argc >= 3) return cmdInfo(argv[2]);

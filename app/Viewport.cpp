@@ -670,27 +670,48 @@ void Viewport::rebuild() {
   }
   baseGpu_ = std::move(next);
 
-  // The faces of each model that lie on the plate (all three corners at z ~ 0, looking down), in world coordinates.
-  bottomGpu_.clear();
+  // The faces of each model that lie on the plate (all three corners at z ~ 0, looking down), relative to its
+  // position. Going over every triangle of every model after each change made a plate of copies lag: a copy takes
+  // the buffer of the one it copies, and one that only moved keeps its own.
+  std::map<QString, BottomGpu> nextBottom;
+  std::vector<QString> keys(static_cast<size_t>(scene_->count()));
   for (int i = 0; i < scene_->count(); ++i) {
     const ModelItem& it = scene_->at(i);
-    std::vector<float> v;
-    if (it.box.valid() && it.box.mn.z < 0.02) {
-      const rs::Mesh& w = it.world;
-      std::vector<uint8_t> down(w.t.size());  // found on all cores, gathered in order
-      rs::parallelFor(w.t.size(), 50000, [&](size_t lo, size_t hi) {
-        for (size_t j = lo; j < hi; ++j) {
-          const rs::Vec3 &a = w.v[w.t[j].a], &b = w.v[w.t[j].b], &c = w.v[w.t[j].c];
-          down[j] = a.z <= 0.02 && b.z <= 0.02 && c.z <= 0.02 && rs::cross(b - a, c - a).z < 0;
-        }
-      });
-      for (size_t j = 0; j < w.t.size(); ++j)
-        if (down[j])
-          for (uint32_t k : {w.t[j].a, w.t[j].b, w.t[j].c})
-            pushV(v, static_cast<float>(w.v[k].x), static_cast<float>(w.v[k].y), static_cast<float>(w.v[k].z), 0, 0, -1);
+    if (!it.base || !it.box.valid() || it.box.mn.z >= 0.02) continue;
+    const rs::Placement& pl = it.pl;
+    const QString key = QString("%1 %2 %3 %4 %5 %6 %7 %8")
+                            .arg(reinterpret_cast<quintptr>(it.base.get())).arg(pl.rotationDeg.x).arg(pl.rotationDeg.y)
+                            .arg(pl.rotationDeg.z).arg(pl.scale.x).arg(pl.scale.y).arg(pl.scale.z).arg(pl.position.z, 0, 'g', 12);
+    keys[static_cast<size_t>(i)] = key;
+    if (nextBottom.count(key)) continue;
+    if (auto old = bottomCache_.find(key); old != bottomCache_.end() && !old->second.owner.expired()) {
+      nextBottom[key] = std::move(old->second);
+      continue;
     }
-    bottomGpu_.push_back(v.empty() ? Gpu() : upload(v));
+    const rs::Mesh& w = *it.local;  // the shared mesh: its coordinates are the model's own, the plate at -position.z
+    const double floor = 0.02 - pl.position.z;
+    std::vector<uint8_t> down(w.t.size());  // found on all cores, gathered in order
+    rs::parallelFor(w.t.size(), 50000, [&](size_t lo, size_t hi) {
+      for (size_t j = lo; j < hi; ++j) {
+        const rs::Vec3 &a = w.v[w.t[j].a], &b = w.v[w.t[j].b], &c = w.v[w.t[j].c];
+        down[j] = a.z <= floor && b.z <= floor && c.z <= floor && rs::cross(b - a, c - a).z < 0;
+      }
+    });
+    std::vector<float> v;
+    for (size_t j = 0; j < w.t.size(); ++j)
+      if (down[j])
+        for (uint32_t k : {w.t[j].a, w.t[j].b, w.t[j].c})
+          pushV(v, static_cast<float>(w.v[k].x), static_cast<float>(w.v[k].y), static_cast<float>(w.v[k].z), 0, 0, -1);
+    BottomGpu b;
+    b.owner = it.base;
+    if (!v.empty()) b.gpu = upload(v);
+    nextBottom[key] = std::move(b);
   }
+  bottomCache_ = std::move(nextBottom);
+  bottomGpu_.assign(static_cast<size_t>(scene_->count()), nullptr);
+  for (size_t i = 0; i < keys.size(); ++i)
+    if (!keys[i].isEmpty())
+      if (const auto f = bottomCache_.find(keys[i]); f != bottomCache_.end() && f->second.gpu.vbo) bottomGpu_[i] = &f->second.gpu;
 }
 
 namespace {
@@ -1034,10 +1055,14 @@ void Viewport::paintGL() {
   glPolygonOffset(-1.f, -2.f);
   for (int i = 0; i < scene_->count() && i < static_cast<int>(bottomGpu_.size()); ++i) {
     const ModelItem& it = scene_->at(i);
-    if (!it.visible || !bottomGpu_[static_cast<size_t>(i)].vbo) continue;
+    const Gpu* bottom = bottomGpu_[static_cast<size_t>(i)];
+    if (!it.visible || !bottom) continue;
     const bool moving = previewOn() && it.selected && !(drag_.active && drag_.tool == Tool::Scale);
-    setModel(moving ? preview_ : QMatrix4x4());
-    draw(bottomGpu_[static_cast<size_t>(i)], GL_TRIANGLES, QVector4D(0.0f, 0.40f, 0.16f, 1.f), true);
+    QMatrix4x4 at = moving ? preview_ : QMatrix4x4();
+    at.translate(static_cast<float>(it.pl.position.x), static_cast<float>(it.pl.position.y),
+                 static_cast<float>(it.pl.position.z));
+    setModel(at);
+    draw(*bottom, GL_TRIANGLES, QVector4D(0.0f, 0.40f, 0.16f, 1.f), true);
   }
   glDisable(GL_POLYGON_OFFSET_FILL);
 
@@ -1455,11 +1480,11 @@ bool Viewport::measureTarget(const QPoint& pos, MeasureEnd& end, rs::Vec3& w) co
     w = {hit.x(), hit.y(), hit.z()};
     if (tri >= 0) {  // a corner of the triangle under the cursor, when it is within a few pixels
       const ModelItem& it = scene_->at(i);
-      const rs::Tri& t = it.world.t[static_cast<size_t>(tri)];
+      const rs::Tri& t = it.world().t[static_cast<size_t>(tri)];
       const QMatrix4x4 vp = projMatrix() * viewMatrix();
       double nearest = 12;
       for (uint32_t k : {t.a, t.b, t.c}) {
-        const rs::Vec3& c = it.world.v[k];
+        const rs::Vec3& c = it.world().v[k];
         const QPointF q = project(vp, V3(static_cast<float>(c.x), static_cast<float>(c.y), static_cast<float>(c.z)));
         const double d = std::hypot(q.x() - pos.x(), q.y() - pos.y());
         if (d < nearest) {
@@ -1562,13 +1587,14 @@ bool Viewport::pickSupport(const QPoint& p, int& model, int& index, std::pair<in
 constexpr size_t kPickChunk = 1024;  // triangles under one box
 
 const std::vector<rs::Box>& Viewport::pickChunksOf(const ModelItem& it) const {
-  pickChunks_.erase(std::remove_if(pickChunks_.begin(), pickChunks_.end(), [](const PickChunks& c) { return c.base.expired(); }),
+  // in the model's own coordinates: copies share the boxes, and a model that moves keeps them
+  pickChunks_.erase(std::remove_if(pickChunks_.begin(), pickChunks_.end(), [](const PickChunks& c) { return c.local.expired(); }),
                     pickChunks_.end());
   for (const PickChunks& c : pickChunks_)
-    if (c.base.lock() == it.base && std::memcmp(&c.pl, &it.pl, sizeof(rs::Placement)) == 0) return c.boxes;
+    if (c.local.lock() == it.local) return c.boxes;
   if (pickChunks_.size() >= 16) pickChunks_.erase(pickChunks_.begin());
-  PickChunks c{it.base, it.pl, {}};
-  const rs::Mesh& m = it.world;
+  PickChunks c{it.local, {}};
+  const rs::Mesh& m = *it.local;
   c.boxes.resize((m.t.size() + kPickChunk - 1) / kPickChunk);
   rs::parallelFor(c.boxes.size(), 16, [&](size_t lo, size_t hi) {
     for (size_t b = lo; b < hi; ++b)
@@ -1645,7 +1671,8 @@ int Viewport::pickHit(const QPoint& p, QVector3D* hit, QVector3D* normal, int* t
     double modelT = bestT;
     int modelTri = -1;
     rs::Vec3 modelN;
-    if (boxHit) scan(it.world, o, modelT, modelN, modelTri, it.base ? &pickChunksOf(it) : nullptr);
+    // the shared mesh with the ray moved into its coordinates: the same hit, no moved copy of the model made
+    if (boxHit && it.local) scan(*it.local, o - it.pl.position, modelT, modelN, modelTri, &pickChunksOf(it));
     if (sup) scan(*it.supports->mesh, o - Scene::supportShift(it), modelT, modelN, modelTri, nullptr);
     if (modelT < bestT) {
       bestT = modelT;

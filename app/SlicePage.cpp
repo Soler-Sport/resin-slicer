@@ -16,6 +16,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <cstdio>
 #include <cstring>
 
 #include <QFile>
@@ -28,6 +29,84 @@
 #include "Settings.h"
 #include "ScaleXSendWindow.h"
 #include "rs/raster.h"
+
+#include <QPainter>
+#include <QPainterPath>
+
+// The film load of every layer of the last slice: a line over the layers (bottom to top, left to right), the limit
+// of the film dashed, the layer shown by the slider marked with its load.
+class FilmLoadChart : public QWidget {
+ public:
+  FilmLoadChart() {
+    setMinimumHeight(kHeight);
+    setToolTip(lang::tr("Сила отрыва слоя от плёнки по высоте модели; пунктир — допустимая нагрузка принтера"));
+  }
+  void set(std::vector<float> kgf, double limit) {
+    kgf_ = std::move(kgf);
+    limit_ = limit;
+    update();
+  }
+  void setCurrent(int layer) {  // 0-based, the layer the preview shows
+    current_ = layer;
+    update();
+  }
+
+ protected:
+  void paintEvent(QPaintEvent*) override {
+    if (kgf_.empty()) return;
+    QPainter g(this);
+    g.setRenderHint(QPainter::Antialiasing);
+    const QRectF r = QRectF(rect()).adjusted(kMargin, kMargin, -kMargin, -kMargin - kLabel);
+    // scaled to the peak, so the shape shows; the limit joins in once the peak comes near it
+    const float peak = *std::max_element(kgf_.begin(), kgf_.end());
+    const bool showLimit = limit_ > 0 && peak >= kLimitShare * limit_;
+    const float top = std::max(showLimit ? std::max(peak, static_cast<float>(limit_)) : peak, 1e-3f) * 1.15f;
+    auto at = [&](size_t i, float v) {
+      const double x = r.left() + r.width() * (kgf_.size() > 1 ? static_cast<double>(i) / (kgf_.size() - 1) : 0.5);
+      return QPointF(x, r.bottom() - r.height() * v / std::max(top, 1e-6f));
+    };
+    g.fillRect(r, QColor(0x26, 0x28, 0x2c));
+    QPainterPath line;
+    // one point per pixel column at most: the heaviest layer in it, so a thin spike is never lost
+    const size_t step = std::max<size_t>(1, kgf_.size() / static_cast<size_t>(std::max(1.0, r.width())));
+    for (size_t i = 0; i < kgf_.size(); i += step) {
+      float v = 0;
+      for (size_t k = i; k < std::min(kgf_.size(), i + step); ++k) v = std::max(v, kgf_[k]);
+      i == 0 ? line.moveTo(at(i, v)) : line.lineTo(at(i, v));
+    }
+    g.setPen(QPen(QColor(0x4a, 0xa3, 0xff), 1.5));
+    g.drawPath(line);
+    if (showLimit) {
+      g.setPen(QPen(QColor(0xe5, 0x53, 0x4b), 1, Qt::DashLine));
+      const double ly = at(0, static_cast<float>(limit_)).y();
+      g.drawLine(QPointF(r.left(), ly), QPointF(r.right(), ly));
+    }
+    g.setPen(QColor(0x9a, 0xa0, 0xa8));
+    if (current_ >= 0 && static_cast<size_t>(current_) < kgf_.size()) {
+      const float v = kgf_[static_cast<size_t>(current_)];
+      const QPointF p = at(static_cast<size_t>(current_), v);
+      g.setPen(QPen(QColor(0x9a, 0xa0, 0xa8), 1, Qt::DotLine));
+      g.drawLine(QPointF(p.x(), r.top()), QPointF(p.x(), r.bottom()));
+      g.setPen(Qt::NoPen);
+      g.setBrush(v > limit_ ? QColor(0xe5, 0x53, 0x4b) : QColor(0xf3, 0xf5, 0xf8));
+      g.drawEllipse(p, 3.5, 3.5);
+      g.setPen(QColor(0x9a, 0xa0, 0xa8));
+      g.drawText(r.adjusted(4, 2, 0, 0), Qt::AlignLeft | Qt::AlignTop,
+                 lang::tr("слой %1: %2 кгс").arg(current_ + 1).arg(v, 0, 'f', 2));
+    }
+    const QRectF labels(r.left(), r.bottom() + 2, r.width(), kLabel);
+    g.drawText(labels, Qt::AlignLeft | Qt::AlignVCenter, lang::tr("слой 1"));
+    g.drawText(labels, Qt::AlignRight | Qt::AlignVCenter, lang::tr("слой %1").arg(kgf_.size()));
+    g.drawText(r.adjusted(0, 2, -4, 0), Qt::AlignRight | Qt::AlignTop, lang::tr("%1 кгс").arg(top, 0, 'f', 1));
+  }
+
+ private:
+  static constexpr int kHeight = 120, kMargin = 2, kLabel = 16;
+  static constexpr double kLimitShare = 0.5;  // the peak at half the limit or more: the limit is drawn too
+  std::vector<float> kgf_;
+  double limit_ = 0;
+  int current_ = -1;
+};
 
 namespace {
 
@@ -209,6 +288,12 @@ void SlicePage::buildUi() {
   grid->addWidget(volumeCard_, 1, 0);
   grid->addWidget(layersCard_, 1, 1);
   rv->addLayout(grid);
+  rv->addWidget(caption(lang::tr("Нагрузка на плёнку")));
+  loadInfo_ = new QLabel(lang::tr("после нарезки"));
+  loadInfo_->setWordWrap(true);
+  rv->addWidget(loadInfo_);
+  loadChart_ = new FilmLoadChart;
+  rv->addWidget(loadChart_);
   modelsCap_ = caption(lang::tr("Модели"));
   rv->addWidget(modelsCap_);
   warnCap_ = caption(lang::tr("Предупреждения"));
@@ -241,6 +326,9 @@ void SlicePage::buildUi() {
   goBtn_ = new QPushButton(lang::tr("Нарезать и сохранить"));
   goBtn_->setObjectName("primary");
   goBtn_->setMinimumHeight(38);
+  previewBtn_ = new QPushButton(lang::tr("Нарезать"));
+  previewBtn_->setToolTip(lang::tr("Нарезка во временную папку: сводка, нагрузка на плёнку и отправка в ScaleX без "
+                                   "повторной нарезки"));
   cancelBtn_ = new QPushButton(lang::tr("Прервать"));
   cancelBtn_->setEnabled(false);
   sendBtn_ = new QPushButton(lang::tr("Отправить в ScaleX…"));
@@ -249,6 +337,7 @@ void SlicePage::buildUi() {
   allBtn_->setToolTip(lang::tr("Каждый стол в свой файл: имя_1, имя_2…"));
   rv->addWidget(goBtn_);
   rv->addWidget(allBtn_);
+  rv->addWidget(previewBtn_);  // one place for both: "slice without saving" while idle, "stop" while a job runs
   rv->addWidget(cancelBtn_);
   rv->addWidget(sendBtn_);
   root->addWidget(right);
@@ -266,11 +355,13 @@ void SlicePage::buildUi() {
     if (!running_ && layerCount_ > 0 && chooseOutput()) startSlice();
   });
   connect(cancelBtn_, &QPushButton::clicked, this, &SlicePage::cancelSlice);
+  connect(previewBtn_, &QPushButton::clicked, this, &SlicePage::sliceWithoutSaving);
   connect(allBtn_, &QPushButton::clicked, this, &SlicePage::sliceAllPlates);
   connect(plateBox_, qOverload<int>(&QComboBox::currentIndexChanged), this, [this](int i) {
     if (!updating_ && i >= 0 && !running_) scene_->setCurrentPlate(i);
   });
   connect(scene_, &Scene::platesChanged, this, [this] {
+    meshDirty_ = true;  // another plate shown
     fillPlateBox();
     if (isVisible()) refresh();
   });
@@ -300,6 +391,7 @@ void SlicePage::buildUi() {
   });
   connect(scene_, &Scene::changed, this, [this] {
     stale_ = true;
+    meshDirty_ = true;
     updateButtons();
   });
   progress_->setObjectName("bigProgress");
@@ -320,6 +412,9 @@ void SlicePage::updateButtons() {
   goBtn_->setEnabled(layerCount_ > 0 && !running_ && !chain);
   allBtn_->setEnabled(!running_ && !chain);
   cancelBtn_->setEnabled(running_);
+  cancelBtn_->setVisible(running_);
+  previewBtn_->setVisible(!running_);
+  previewBtn_->setEnabled(layerCount_ > 0 && !chain);
   sendBtn_->setEnabled(canSend() && !chain);
   profileBox_->setEnabled(!running_ && !chain);
   plateBox_->setEnabled(!running_ && !chain);
@@ -396,6 +491,16 @@ QString SlicePage::autoOutputPath() const {
   QString name = state_->outputName(model, scene_->plateModelNames(scene_->currentPlate()).size());
   if (scene_->plateCount() > 1) name += QString("_%1").arg(scene_->currentPlate() + 1);  // one file per plate
   return QDir(state_->outputDir()).filePath(name + ext);
+}
+
+// A slice into a new temporary folder, nothing saved: the summary and the film load fill in, and sending to ScaleX
+// afterwards takes this file instead of slicing again.
+void SlicePage::sliceWithoutSaving() {
+  if (running_ || layerCount_ == 0) return;
+  const QString old = tempFolder_;
+  tempFolder_ = sx::newTempFolder();
+  releaseTempFolder(old);
+  runJob(tempFolder_ + "/" + QFileInfo(autoOutputPath()).fileName(), true);
 }
 
 // The send button works without a manual save: the last slice when nothing changed since, otherwise a new one
@@ -504,16 +609,22 @@ void SlicePage::refresh() {
   footFade_->setValue(p.footFade);
   updating_ = false;
 
-  mesh_ = scene_->combinedWorld();
-  cuts_ = scene_->combinedCuts();
-  slicer_.reset();
-  cutSlicer_.reset();
-  layerCount_ = 0;
-  if (!mesh_.empty()) {
-    const rs::Box b = mesh_.bounds();
-    layerCount_ = rs::MeshSlicer::layerCountFor(b.mx.z, p.layerHeight);
-    slicer_ = std::make_unique<rs::MeshSlicer>(mesh_, p.layerHeight, layerCount_);
-    if (!cuts_.empty()) cutSlicer_ = std::make_unique<rs::MeshSlicer>(cuts_, p.layerHeight, layerCount_);
+  // the whole plate as one mesh and its slicer for the layer preview: made again only when the scene or the layer
+  // height changed (opening the tab of a big plate that was already sliced must not wait for it)
+  if (meshDirty_ || builtLayerH_ != p.layerHeight) {
+    mesh_ = scene_->combinedWorld();
+    cuts_ = scene_->combinedCuts();
+    slicer_.reset();
+    cutSlicer_.reset();
+    layerCount_ = 0;
+    if (!mesh_.empty()) {
+      const rs::Box b = mesh_.bounds();
+      layerCount_ = rs::MeshSlicer::layerCountFor(b.mx.z, p.layerHeight);
+      slicer_ = std::make_unique<rs::MeshSlicer>(mesh_, p.layerHeight, layerCount_);
+      if (!cuts_.empty()) cutSlicer_ = std::make_unique<rs::MeshSlicer>(cuts_, p.layerHeight, layerCount_);
+    }
+    meshDirty_ = false;
+    builtLayerH_ = p.layerHeight;
   }
   updating_ = true;
   const int cur = slider_->value();
@@ -529,7 +640,7 @@ void SlicePage::updateNumbers() {
   const double secs = rs::estimateJobSeconds(p, state_->printer, layerCount_);
   double volume = 0;
   for (int i = 0; i < scene_->count(); ++i)
-    if (scene_->at(i).visible) volume += std::fabs(scene_->at(i).world.volume());
+    if (scene_->at(i).visible) volume += scene_->at(i).local ? std::fabs(scene_->at(i).local->volume()) : 0;
   timeCard_->setText(layerCount_ ? duration(secs) : QStringLiteral("—"));
   resinCard_->setText(layerCount_ ? lang::tr("%1 г").arg(volume / 1000.0 * state_->resin.density, 0, 'f', 1)
                                   : QStringLiteral("—"));
@@ -574,6 +685,7 @@ void SlicePage::keyPressEvent(QKeyEvent* e) {
 }
 
 void SlicePage::renderLayer(int layer1) {
+  if (loadChart_) loadChart_->setCurrent(layer1 - 1);  // the load graph marks the layer shown
   if (updating_) return;
   const rs::PrinterProfile& pr = state_->printer;
   if (!slicer_ || layerCount_ == 0) {
@@ -640,6 +752,7 @@ void SlicePage::runJob(const QString& out, bool forSending) {
   rs::SliceJobInput in;
   in.mesh = mesh_;
   in.cuts = cuts_;
+  in.shapes = sliceShapes(*scene_);  // copies of a model are cut once
   in.printer = state_->printer;
   in.print = state_->print;
   in.resin = state_->resin;
@@ -676,8 +789,9 @@ void SlicePage::runJob(const QString& out, bool forSending) {
     for (const std::string& w : rep.warnings) warnings << QString::fromStdString(w);
     QMetaObject::invokeMethod(
         this,
-        [this, ok, secs, layers = rep.layerCount, grams = rep.grams, warnings, e = QString::fromStdString(err)] {
-          onDone(ok, secs, layers, grams, warnings, e);
+        [this, ok, secs, rep, warnings, e = QString::fromStdString(err)] {
+          if (ok) load_ = rep;
+          onDone(ok, secs, rep.layerCount, rep.grams, warnings, e);
         },
         Qt::QueuedConnection);
   });
@@ -713,6 +827,18 @@ void SlicePage::onDone(bool ok, double secs, int layers, double grams, const QSt
     lastMachine_ = QString::fromStdString(state_->printer.machineType.empty() ? state_->printer.name
                                                                              : state_->printer.machineType);
     stale_ = false;
+    const rs::PrinterProfile& pr = state_->printer;
+    std::vector<float> kgf;
+    kgf.reserve(load_.layerAreaMm2.size());
+    for (float a : load_.layerAreaMm2) kgf.push_back(static_cast<float>(rs::filmPeelKgf(pr.film, a)));
+    loadChart_->set(std::move(kgf), pr.filmLimitKgf);
+    loadChart_->setCurrent(slider_->value() - 1);
+    loadInfo_->setText(lang::tr("макс. %1 кгс · слой %2 · %3 см² · %4")
+                           .arg(load_.peakKgf, 0, 'f', 1)
+                           .arg(load_.peakLayer + 1)
+                           .arg(load_.peakAreaMm2 / 100, 0, 'f', 1)
+                           .arg(pr.film == rs::FilmType::Acf ? "ACF" : "NFEP"));
+    loadInfo_->setToolTip(lang::tr("Допустимая нагрузка принтера: %1 кгс").arg(pr.filmLimitKgf, 0, 'f', 1));
   } else {
     progress_->setValue(0);
     msg = err == "cancelled" ? lang::tr("Нарезка прервана") : lang::tr("✖ Ошибка: ") + err;

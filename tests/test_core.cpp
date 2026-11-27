@@ -883,6 +883,67 @@ TEST(catalog_builtin_and_override) {
   CHECK(!cat.loadText("{ not json", err));
 }
 
+TEST(film_load_of_the_heaviest_layer) {
+  CHECK(filmPeelKgf(FilmType::Nfep, 0) == 0);
+  CHECK(std::fabs(filmPeelKgf(FilmType::Nfep, 2000) - 2 * filmPeelKgf(FilmType::Nfep, 1000)) < 1e-9);  // by area
+  CHECK(filmPeelKgf(FilmType::Acf, 1000) < filmPeelKgf(FilmType::Nfep, 1000));  // ACF peels off easier
+
+  Catalog cat = shippedCatalog();
+  std::string err;
+  CHECK(cat.loadText(R"({"printers":[{"id":"acf-printer","name":"A","format":"goo5.1","resolution":[1000,500],
+                         "size":[100,50,80],"partitions":2,"pixelBits":3,"film":"acf","filmLimit":7.5}]})", err));
+  const CatalogEntry* acf = cat.find("acf-printer");
+  CHECK(acf && acf->printer.film == FilmType::Acf && std::fabs(acf->printer.filmLimitKgf - 7.5) < 1e-9);
+  CHECK(cat.find("elegoo-jupiter-2")->printer.film == FilmType::Nfep);  // what a file does not say
+
+  // a 20 x 20 mm slab under a 10 x 10 mm post: the slab's layers are the heaviest, the lowest of them reported
+  SliceJobInput in;
+  in.mesh = Mesh::makeBox(20, 20, 1);
+  Mesh post = Mesh::makeBox(10, 10, 2);
+  post.translate({0, 0, 1});
+  in.mesh.append(post);
+  in.printer = acf->printer;
+  in.print = cat.find("elegoo-jupiter-2")->print;
+  in.print.layerHeight = 0.1;
+  in.resin = cat.find("elegoo-jupiter-2")->resin;
+  SliceReport rep;
+  CHECK(sliceToFile(in, tempPath("load.goo"), nullptr, &rep, err));
+  CHECK(rep.peakLayer == 0 && static_cast<int>(rep.layerAreaMm2.size()) == rep.layerCount);
+  CHECK(std::fabs(rep.peakAreaMm2 - 400) < 8 && std::fabs(rep.layerAreaMm2.back() - 100) < 4);
+  CHECK(std::fabs(rep.peakKgf - filmPeelKgf(FilmType::Acf, rep.peakAreaMm2)) < 1e-9);
+
+  // the live estimate from the contours: the same layers, the same areas as the raster within a pixel's edge
+  const std::vector<float> live = layerAreas(in.mesh, 0.1);
+  CHECK(static_cast<int>(live.size()) == rep.layerCount);
+  CHECK(std::fabs(live.front() - 400) < 1e-6 && std::fabs(live.back() - 100) < 1e-6);
+  std::atomic<bool> stop{true};
+  CHECK(layerAreas(in.mesh, 0.1, &stop).empty());  // cancelled: nothing
+}
+
+TEST(copies_sliced_once_give_the_same_layers) {
+  Catalog cat = shippedCatalog();
+  SliceJobInput in;
+  in.printer = cat.find("elegoo-jupiter-2")->printer;
+  in.printer.xres = 1512;  // a small image: quick
+  in.printer.yres = 624;
+  in.print = cat.find("elegoo-jupiter-2")->print;
+  in.print.layerHeight = 0.1;
+  in.resin = cat.find("elegoo-jupiter-2")->resin;
+  const Mesh one = Mesh::makeBox(10, 8, 3);
+  for (double x : {-30.0, 0.0, 25.0}) {  // three copies, as one mesh
+    Mesh m = one;
+    m.translate({x, 5, 0});
+    in.mesh.append(m);
+  }
+  std::string err;
+  SliceReport whole, shared;
+  CHECK(sliceToFile(in, tempPath("whole.goo"), nullptr, &whole, err));
+  in.shapes.push_back({one, {{-30, 5}, {0, 5}, {25, 5}}});  // the same, cut once and placed three times
+  CHECK(sliceToFile(in, tempPath("shared.goo"), nullptr, &shared, err));
+  CHECK(whole.layerCount == shared.layerCount && whole.layerAreaMm2 == shared.layerAreaMm2);
+  CHECK(std::fabs(whole.volumeMm3 - shared.volumeMm3) < 1e-9 && std::fabs(shared.volumeMm3 - 3 * 240) < 10);
+}
+
 // The rows of a Saturn image run the other way, the columns as they are: a cube printed on the 12K with the columns
 // flipped instead came out turned half round (both axes wrong), and one with neither flipped came out mirrored.
 TEST(saturn_rows_are_flipped) {
@@ -1628,6 +1689,8 @@ TEST(support_catalog_file_matches_builtin) {
   for (const AutoSupportPreset& p : def.presets) {
     const AutoSupportPreset* f = cat.preset(p.id);
     CHECK(f && f->name == p.name && f->stabilization == p.stabilization && f->autolift == p.autolift);
+    CHECK(f && f->learned == p.learned && std::fabs(f->learnedSpacing - p.learnedSpacing) < 1e-9 &&
+          std::fabs(f->learnedThreshold - p.learnedThreshold) < 1e-9);
     CHECK(f && std::fabs(f->ignoreOverhangUnder - p.ignoreOverhangUnder) < 1e-9 &&
           std::fabs(f->searchGround - p.searchGround) < 1e-9);
     for (size_t i = 0; f && i < 3; ++i)
@@ -1635,6 +1698,25 @@ TEST(support_catalog_file_matches_builtin) {
             std::fabs(f->overhangClasses[i].spacing - p.overhangClasses[i].spacing) < 1e-9);
   }
   CHECK(!loadSupportCatalog(std::string(RS_DATA_DIR) + "/supports/missing.json", cat, err));
+}
+
+TEST(learned_placement_covers_a_floating_box) {
+  Mesh box = Mesh::makeBox(10, 10, 5);  // a box hanging 5 mm over the plate: its bottom is an island
+  box.translate({0, 0, 5});
+  const SupportCatalog cat = defaultSupportCatalog();
+  for (const char* id : {"learned-wheels", "learned-other"}) {
+    const AutoSupportPreset* p = cat.preset(id);
+    CHECK(p && !p->learned.empty());
+    const std::vector<SupportPoint> pts = findSupportPoints(box, *p, cat, 0.05);
+    CHECK(!pts.empty());
+    for (const SupportPoint& q : pts) CHECK(std::fabs(q.p.z - 5) < 1e-6 && q.n.z < -0.99);  // on the bottom only
+    for (size_t i = 0; i < pts.size(); ++i)
+      for (size_t j = i + 1; j < pts.size(); ++j) CHECK(length(pts[i].p - pts[j].p) >= 0.3);
+  }
+  for (const SupportCandidate& c : supportCandidates(box)) {
+    const double s = learnedScore(LearnedSet::Other, c.f);
+    CHECK(s >= 0 && s <= 1);
+  }
 }
 
 TEST(support_geometry_is_closed) {

@@ -18,7 +18,7 @@ int addBox(Scene& s, double size = 20.0) { return s.add(name(s.count()), rs::Mes
 double dist(const rs::Vec3& a, const rs::Vec3& b) { return rs::length(a - b); }
 
 // World vertices of model i, in file order.
-const std::vector<rs::Vec3>& verts(const Scene& s, int i) { return s.at(i).world.v; }
+const std::vector<rs::Vec3>& verts(const Scene& s, int i) { return s.at(i).world().v; }
 
 }  // namespace
 
@@ -76,12 +76,12 @@ TEST(boolean_models_replace_the_operands_by_one) {
   const int c = addBox(s, 5);  // not in the operation
   s.at(c).pl.position.x = 100;
   s.touch(c);
-  const rs::Mesh diff = rs::booleanMesh(s.at(a).world, s.at(b).world, rs::BoolOp::Difference);
+  const rs::Mesh diff = rs::booleanMesh(s.at(a).world(), s.at(b).world(), rs::BoolOp::Difference);
   CHECK(!s.replaceByBoolean({a}, a, rs::BoolOp::Difference, diff));  // one model is not enough
   CHECK(s.replaceByBoolean({a, b}, a, rs::BoolOp::Difference, diff));
   CHECK(s.count() == 2 && s.selectedCount() == 1);
   const ModelItem& r = s.at(1);
-  CHECK(std::fabs(r.world.volume() - 4000) < 1e-3);
+  CHECK(std::fabs(r.world().volume() - 4000) < 1e-3);
   CHECK(std::fabs(r.box.mn.x + 10) < 1e-9 && std::fabs(r.box.mx.x) < 1e-9);  // the left half of a stays in place
   CHECK(std::fabs(s.at(0).box.size().x - 5) < 1e-9);                          // the third model is untouched
   s.undo();
@@ -250,8 +250,11 @@ TEST(copy_paste_duplicate_delete) {
   CHECK(s.paste() == 2 && s.count() == 4);
   CHECK(s.selectedCount() == 2 && !s.at(0).selected && s.at(2).selected && s.at(3).selected);
   CHECK(s.at(2).box.center().x > s.at(0).box.center().x);  // pasted copies are offset
+  const rs::Box before = s.selectionBox();
   s.duplicateSelected();
   CHECK(s.count() == 6 && s.selectedCount() == 2);
+  // the copies stand next to the whole selection, none on a model that was there
+  CHECK(s.selectionBox().mn.x > before.mx.x);
   s.undo();
   CHECK(s.count() == 4);
   s.selectAll();
@@ -299,6 +302,14 @@ TEST(fill_platform_with_copies) {
   CHECK(t.fillPlatform(218.88, 122.88, 2, 5) == 0 && t.count() == 1);
   s.undo();
   CHECK(s.count() == 1);  // one undo step for the whole fill
+
+  // the film takes only 20 more: of the 9 x 5 grid the largest whole rectangle within 21 models, 7 x 3
+  CHECK(s.fillCount(218.88, 122.88, 2, 5, 20) == 20);
+  CHECK(s.fillPlatform(218.88, 122.88, 2, 5, 0, 0, 20) == 20 && s.count() == 21);
+  const rs::Box rect = s.combinedBox();
+  CHECK(std::fabs(rect.size().x - (7 * 20 + 6 * 2)) < 1e-6 && std::fabs(rect.size().y - (3 * 20 + 2 * 2)) < 1e-6);
+  s.undo();
+  CHECK(s.fillCount(218.88, 122.88, 2, 5, 0) == 0);  // none allowed: none made
 }
 
 TEST(hide_show_mirror_drop) {
@@ -313,7 +324,7 @@ TEST(hide_show_mirror_drop) {
   CHECK(s.at(1).visible);
 
   s.mirrorSelected();
-  CHECK(s.at(1).pl.scale.x < 0 && s.at(1).world.volume() > 0);
+  CHECK(s.at(1).pl.scale.x < 0 && s.at(1).world().volume() > 0);
 
   s.translateSelected({0, 0, 9});
   s.dropSelectedToPlatform();
@@ -398,7 +409,7 @@ TEST(supports_follow_their_model) {
   s.touch(i);
   const rs::SupportCatalog cat = rs::defaultSupportCatalog();
   auto set = std::make_shared<SupportSet>();
-  set->supports = rs::autoSupport(s.at(i).world, *cat.preset("asp0"), cat, 0.05, &set->report);
+  set->supports = rs::autoSupport(s.at(i).world(), *cat.preset("asp0"), cat, 0.05, &set->report);
   set->mesh = std::make_shared<rs::Mesh>(rs::supportMesh(set->supports));
   set->rotationDeg = s.at(i).pl.rotationDeg;
   set->scale = s.at(i).pl.scale;
@@ -408,7 +419,7 @@ TEST(supports_follow_their_model) {
   CHECK(!set->supports.empty());
   s.pushUndo();
   s.setSupports(i, set);
-  const size_t modelTris = s.at(i).world.t.size();
+  const size_t modelTris = s.at(i).world().t.size();
   CHECK(s.combinedWorld().t.size() == modelTris + set->mesh->t.size());
   CHECK(std::fabs(s.combinedWorld().bounds().mn.z) < 1e-9);  // the bases stand on the plate
 
@@ -487,7 +498,7 @@ TEST(supports_by_hand) {
   pt.kind = rs::SupportKind::Manual;
   pt.size = *cat.size("spl1");
   rs::Support sup;
-  CHECK(rs::buildSupport(s.at(i).world, pt, *cat.preset("asp0"), sup));
+  CHECK(rs::buildSupport(s.at(i).world(), pt, *cat.preset("asp0"), sup));
   CHECK(sup.base.z == 0 && !sup.onModel);
   s.addSupport(i, sup);
   CHECK(s.at(i).supports && s.at(i).supports->supports.size() == 1);
@@ -497,7 +508,7 @@ TEST(supports_by_hand) {
   s.select(i);
   s.translateSelected({4, 0, 0});
   pt.p = {5 + 2, 0, 5};
-  CHECK(rs::buildSupport(s.at(i).world, pt, *cat.preset("asp0"), sup));
+  CHECK(rs::buildSupport(s.at(i).world(), pt, *cat.preset("asp0"), sup));
   s.addSupport(i, sup);
   CHECK(s.at(i).supports->supports.size() == 2);
   CHECK(std::fabs(s.at(i).supports->supports[1].tip.x - 3) < 1e-9);  // 7 now, 3 in the set
@@ -546,7 +557,7 @@ TEST(support_list_is_replaced_in_world_coordinates) {
   for (double x : {-2.0, 0.0, 2.0}) {
     pt.p = {x, 0, 5};
     rs::Support sup;
-    CHECK(rs::buildSupport(s.at(i).world, pt, *cat.preset("asp0"), sup));
+    CHECK(rs::buildSupport(s.at(i).world(), pt, *cat.preset("asp0"), sup));
     list.push_back(sup);
   }
   s.setSupportList(i, list);
@@ -562,7 +573,7 @@ TEST(support_list_is_replaced_in_world_coordinates) {
   // move the middle one, drop the last: one step back brings all three
   pt.p = {7, 3, 5};
   rs::Support moved;
-  CHECK(rs::buildSupport(s.at(i).world, pt, *cat.preset("asp0"), moved));
+  CHECK(rs::buildSupport(s.at(i).world(), pt, *cat.preset("asp0"), moved));
   now[1] = moved;
   now.pop_back();
   s.setSupportList(i, now);
@@ -588,7 +599,7 @@ TEST(braces_and_raft_follow_the_supports) {
     pt.kind = rs::SupportKind::Manual;
     pt.size = *cat.size("spl1");
     rs::Support sup;
-    CHECK(rs::buildSupport(s.at(i).world, pt, *cat.preset("asp0"), sup));
+    CHECK(rs::buildSupport(s.at(i).world(), pt, *cat.preset("asp0"), sup));
     s.addSupport(i, sup);
   }
   auto bars = [&] {
@@ -701,14 +712,14 @@ TEST(hollowing_is_undone_and_copied_with_the_model) {
   hollow.append(rs::hollowShell(*solid, o));
   s.pushUndo();
   s.setBase(0, std::make_shared<rs::Mesh>(hollow), solid, o.wall);
-  CHECK(s.at(0).world.volume() < 8000 * 0.8);
+  CHECK(s.at(0).world().volume() < 8000 * 0.8);
   CHECK(s.at(0).solid == solid && s.at(0).wall == 2.0);
   const int copy = s.duplicate(0);
   CHECK(s.at(copy).base == s.at(0).base && s.at(copy).solid == solid);
   s.undo();
   s.undo();
   CHECK(s.count() == 1 && s.at(0).base == solid && !s.at(0).solid);
-  CHECK(std::fabs(s.at(0).world.volume() - 8000) < 1e-6);
+  CHECK(std::fabs(s.at(0).world().volume() - 8000) < 1e-6);
 }
 
 TEST(holes_stay_on_their_model) {
@@ -811,7 +822,7 @@ TEST(project_file_brings_everything_back) {
   CHECK(r.at(0).base == r.at(copy).base);  // copies share their mesh again
   CHECK(r.at(0).solid == r.at(copy).solid && r.at(0).solid && r.at(0).wall == 2.0);
   CHECK(r.at(0).base->t.size() == s.at(0).base->t.size());
-  CHECK(std::fabs(r.at(0).world.volume() - s.at(0).world.volume()) < 1e-6);
+  CHECK(std::fabs(r.at(0).world().volume() - s.at(0).world().volume()) < 1e-6);
   CHECK(r.at(0).holes.size() == 1 && r.at(0).holeMesh);
   CHECK(dist(r.holeCenterWorld(0, 0), s.holeCenterWorld(0, 0)) < 1e-9);
   CHECK(r.at(1).lift == 3 && r.at(1).pl.rotationDeg.z == 30 && r.at(1).pl.scale.x == 1.5);
@@ -832,6 +843,7 @@ TEST(project_file_brings_everything_back) {
 }
 
 int main() {
+  std::setvbuf(stdout, nullptr, _IONBF, 0);  // a crash must not take the name of the test it happened in with it
   int ran = 0;
   for (const TestCase& t : testRegistry()) {
     const int before = testFailures();

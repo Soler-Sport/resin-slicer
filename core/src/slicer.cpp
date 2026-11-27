@@ -144,6 +144,24 @@ double signedArea(const Contour& c) {
 
 }  // namespace
 
+std::vector<float> layerAreas(const Mesh& mesh, double layerHeight, const std::atomic<bool>* cancel) {
+  if (mesh.empty() || !(layerHeight > 0)) return {};
+  const int n = MeshSlicer::layerCountFor(mesh.bounds().mx.z, layerHeight);
+  const MeshSlicer slicer(mesh, layerHeight, n);
+  std::vector<float> out(static_cast<size_t>(n), 0.f);
+  parallelFor(static_cast<size_t>(n), 8, [&](size_t lo, size_t hi) {
+    std::vector<Contour> cs;
+    for (size_t i = lo; i < hi && !(cancel && *cancel); ++i) {
+      slicer.slice(static_cast<int>(i), cs);
+      double a = 0;  // outer boundaries one way, holes the other: their sum is what is cured
+      for (const Contour& c : cs) a += signedArea(c);
+      out[i] = static_cast<float>(std::fabs(a));
+    }
+  });
+  if (cancel && *cancel) return {};
+  return out;
+}
+
 void offsetContours(std::vector<Contour>& contours, double d) {
   if (contours.empty() || !(std::fabs(d) > 1e-9)) return;
   double widest = 0;

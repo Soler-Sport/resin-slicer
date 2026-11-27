@@ -54,6 +54,10 @@ struct AutoSupportPreset {
   bool onlyOnGround = false;
   bool autolift = true;
   double liftHeight = 5;
+  // "wheels" or "other": the points come from the placement learned on projects people supported (the islands as
+  // above, the rest by learnedSupportPoints; the overhang and stabilization settings are not used)
+  std::string learned;
+  double learnedThreshold = 0.5, learnedSpacing = 0.8;  // picked on projects kept out of the training
 };
 
 struct SupportCatalog {
@@ -115,6 +119,32 @@ struct SupportControl {
 std::vector<SupportPoint> findSupportPoints(const Mesh& model, const AutoSupportPreset& preset,
                                             const SupportCatalog& cat, double layerHeight,
                                             SupportControl* ctl = nullptr);
+
+// Learned placement: points spread over the faces that look down at most kCandidateMaxAngle from straight down, each
+// with what a model trained on projects people supported in Lychee looks at (tools/lychee_fit.py). The order of the
+// features is that of the training: change it only together with a new training.
+inline constexpr int kCandidateFeatures = 14;
+inline constexpr double kCandidateMaxAngle = 65;  // people put next to no tip on steeper faces
+struct SupportCandidate {
+  Vec3 p, n;
+  std::array<float, kCandidateFeatures> f;
+};
+std::vector<SupportCandidate> supportCandidates(const Mesh& model);
+
+enum class LearnedSet { Wheels, Other };  // trained apart: wheels are most of the projects and are supported otherwise
+struct LearnedOptions {
+  LearnedSet set = LearnedSet::Other;
+  double threshold = 0.5;  // the least likelihood of a tip there, 0..1
+  double spacing = 1.0;    // no two points closer, mm
+  SupportSize size;        // of the points placed
+};
+// How likely people put a tip at a candidate, 0..1.
+double learnedScore(LearnedSet set, const std::array<float, kCandidateFeatures>& f);
+// The islands as findSupportPoints finds them with `preset` (nothing else holds them), then the candidates the
+// learned model rates `threshold` or more, the likeliest first, none closer than `spacing` to one taken before.
+std::vector<SupportPoint> learnedSupportPoints(const Mesh& model, const LearnedOptions& o, const AutoSupportPreset& preset,
+                                               const SupportCatalog& cat, double layerHeight,
+                                               SupportControl* ctl = nullptr);
 
 // Makes supports from the points: a straight pillar, else a tilted column within `searchGround`, else (unless
 // `onlyOnGround`) a support standing on the model below. Points that fit none of them are cancelled.

@@ -20,7 +20,9 @@
 #include <QTimer>
 #include <QToolButton>
 #include <functional>
+#include <atomic>
 #include <future>
+#include <unordered_map>
 #include <map>
 #include <memory>
 #include <vector>
@@ -61,7 +63,11 @@ class MainWindow : public QMainWindow {
   // Saves the project into this file, which becomes the project's file; false (after saying why) on failure.
   bool saveProjectTo(const QString& path);
   // A scripted run has nobody to answer "save before closing?". (Quitting the application closes the window too.)
-  void setScripted() { skipClosePrompt_ = true; }
+  void setScripted() {
+    skipClosePrompt_ = true;
+    scripted_ = true;
+  }
+  bool scripted_ = false;  // a smoke run: it starts its own jobs, opening the slice tab slices nothing by itself
   // Spins the event loop until loading has finished (for scripted runs); false on timeout.
   bool waitForLoading(int timeoutMs = 600000);
   // Adds a primitive solid with the given bounding-box size (mm) without asking.
@@ -389,6 +395,20 @@ class MainWindow : public QMainWindow {
   QToolButton* layersBtn_ = nullptr;    // on while the print layers show on the models
   QToolButton *shadingBtn_ = nullptr, *overlapBtn_ = nullptr;  // at the right end of the printer bar
   QWidget* infoPanel_ = nullptr;
+  QLabel* ovLoad_ = nullptr;  // the peak film load: of the last slice, or estimated live
+  // the live film load estimate (startLoadEstimate): a run a moment after the scene stops changing
+  static constexpr int kLoadDelayMs = 400;
+  QTimer* loadTimer_ = nullptr;
+  std::vector<std::future<void>> loadJobs_;
+  std::shared_ptr<std::atomic<bool>> loadCancel_;  // of the newest run
+  QString loadKey_;                                // what the scene was when the newest run started
+  double liveKgf_ = -1;                            // its result, -1 while there is none
+  int liveLayer_ = -1;
+  void startLoadEstimate();
+  double itemVolume(const ModelItem& it) const;
+  int copiesWithinFilmLimit() const;  // copies of the selection the film still takes; -1 unknown
+  // the volume of each mesh, kept while the mesh lives (copies of a model share theirs)
+  mutable std::unordered_map<const rs::Mesh*, std::pair<std::weak_ptr<rs::Mesh>, double>> baseVolume_;
   QLabel *ovProject_ = nullptr, *ovResin_ = nullptr, *ovLayerH_ = nullptr, *ovLayers_ = nullptr, *ovExposure_ = nullptr,
          *ovTime_ = nullptr;
   QLabel* hudBanner_ = nullptr;
@@ -402,6 +422,7 @@ class MainWindow : public QMainWindow {
   // top bar and status bar
   QWidget* topBar_ = nullptr;
   QToolButton* maxBtn_ = nullptr;
+  QToolButton* langBtn_ = nullptr;  // on the title bar: the language menu
   QLabel *sbSel_ = nullptr, *sbFit_ = nullptr, *sbVerts_ = nullptr, *sbTris_ = nullptr, *sbVolume_ = nullptr;
   QLabel* sbProgressText_ = nullptr;
   QProgressBar* sbProgress_ = nullptr;

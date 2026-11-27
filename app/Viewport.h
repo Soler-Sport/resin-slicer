@@ -272,8 +272,7 @@ class Viewport : public QOpenGLWidget, protected QOpenGLFunctions {
   // Boxes around runs of triangles of a placed model, so a pick skips the runs the ray misses. The placed mesh
   // follows from the mesh and its placement alone: the boxes are kept while both stay the same.
   struct PickChunks {
-    std::weak_ptr<rs::Mesh> base;
-    rs::Placement pl;
+    std::weak_ptr<const rs::Mesh> local;  // ModelItem::local, shared by copies
     std::vector<rs::Box> boxes;
   };
   mutable std::vector<PickChunks> pickChunks_;
@@ -311,7 +310,14 @@ class Viewport : public QOpenGLWidget, protected QOpenGLFunctions {
   std::unique_ptr<OverlapGuard> guard_;  // of the drag in progress
   bool guardStartsClear_ = true;         // models overlapping when the drag began may be moved apart freely
   Gpu selBox_;  // corner marks of the bounding boxes of the selected models, rebuilt every frame
-  std::vector<Gpu> bottomGpu_;  // per model of the current plate: its faces lying on the plate (drawn green)
+  // the faces of a model that lie on the plate (drawn green), relative to its position: copies (the same mesh,
+  // turn, scale and height) share one buffer, made once and not again after a move
+  struct BottomGpu {
+    std::weak_ptr<rs::Mesh> owner;
+    Gpu gpu;
+  };
+  std::map<QString, BottomGpu> bottomCache_;
+  std::vector<const Gpu*> bottomGpu_;  // per model of the current plate, into bottomCache_; null: none on the plate
   void updateModelDrag(const QPoint& pos, Qt::KeyboardModifiers mods);
   void endModelDrag(bool commit);
   void finishBand(Qt::KeyboardModifiers mods);

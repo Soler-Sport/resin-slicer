@@ -6,11 +6,13 @@
 #include <QObject>
 #include <QString>
 #include <QStringList>
+#include <limits>
 #include <memory>
 #include <string>
 #include <vector>
 
 #include "rs/boolean.h"
+#include "rs/job.h"
 #include "rs/mesh.h"
 #include "rs/meshcut.h"
 #include "rs/meshtools.h"
@@ -62,9 +64,31 @@ struct ModelItem {
   double wall = 0;                 // the wall it was hollowed with, mm
   std::vector<rs::DrainHole> holes;     // in the coordinates of `base`
   std::shared_ptr<rs::Mesh> holeMesh;   // their cylinders, null when there are none
-  rs::Mesh world;                  // base with `pl` applied
-  rs::Box box;                     // bounds of `world`
+  // base turned and scaled, not yet moved: copies (the same mesh, turn and scale) share one, so a plate of copies
+  // holds the triangles once
+  std::shared_ptr<const rs::Mesh> local;
+  rs::Box localBox;  // bounds of `local`
+  rs::Box box;       // bounds of world()
+  // base with `pl` applied: `local` moved to the position, made when first asked for (picking, supports, a cut) and
+  // kept until the model moves; a copy that only stands on the plate holds none
+  const rs::Mesh& world() const;
+  // what `local` was made from: a move alone (same mesh, turn and scale) keeps it
+  std::shared_ptr<rs::Mesh> worldBase;
+  rs::Vec3 worldRot, worldScale;
+  double worldMinZ = 0;  // lowest point of `local`
+
+  mutable std::shared_ptr<const rs::Mesh> worldCache_;
+  mutable rs::Vec3 worldCachePos_;
 };
+
+// The visible models of the current plate for slicing: copies (the same shared mesh, height and supports) as one
+// shape with the XY offset of each.
+std::vector<rs::SliceJobInput::Shape> sliceShapes(const class Scene& scene);
+
+// world() of a model, added to `to` or as a copy, without keeping it in the model: for whole-plate meshes and work
+// on many models at once, which would otherwise leave every copy holding its own moved mesh.
+void appendPlaced(rs::Mesh& to, const ModelItem& m);
+rs::Mesh placedCopy(const ModelItem& m);
 
 // One end of a measurement: a point fixed on a model (it moves, turns and scales with it; `base` tells whether the model
 // is still the same one), or a point of the plate floor (model -1).
@@ -127,9 +151,12 @@ class Scene : public QObject {
   // Fills the platform (centred, `margin` kept free at the edges) with copies of the selection on a grid with the
   // given gap, then centres the whole set. Returns the number of copies made (0 when not even two fit).
   // The filled set is centred on (cx, cy): the middle of the usable part of the plate.
-  int fillPlatform(double platformX, double platformY, double gap, double margin, double cx = 0, double cy = 0);
+  // At most `maxCopies` copies (the film load can allow fewer than the plate holds).
+  int fillPlatform(double platformX, double platformY, double gap, double margin, double cx = 0, double cy = 0,
+                   int maxCopies = std::numeric_limits<int>::max());
   // How many copies fillPlatform would make for the current selection.
-  int fillCount(double platformX, double platformY, double gap, double margin) const;
+  int fillCount(double platformX, double platformY, double gap, double margin,
+                int maxCopies = std::numeric_limits<int>::max()) const;
   // Cuts model i with the plane through `point` (world coordinates) with the given normal: the parts it keeps replace
   // the model (one undo step), each closed by a cap and resting on the platform where it stood; when both are kept
   // and would overlap seen from above, the lower one moves aside. Supports and drain holes of the model go (they

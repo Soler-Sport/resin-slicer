@@ -13,6 +13,13 @@ namespace rs {
 
 struct SliceJobInput {
   Mesh mesh;  // world coordinates: XY centred on the platform origin, z >= 0
+  // When given, the layers are cut from these instead of `mesh` (which still gives the bounds and the previews):
+  // each shape once, its contours then moved to every one of its XY offsets. Copies of a model are one shape.
+  struct Shape {
+    Mesh mesh;                  // at its height, XY as for an offset of 0
+    std::vector<Vec2> offsets;  // where its copies stand
+  };
+  std::vector<Shape> shapes;
   Mesh cuts;  // closed solids taken out of every layer (drain holes), world coordinates
   PrinterProfile printer;
   PrintProfile print;
@@ -26,6 +33,10 @@ struct SliceReport {
   double printSeconds = 0;
   double volumeMm3 = 0, grams = 0, cost = 0;
   int openChains = 0;
+  // the layer that pulls hardest on the vat film: the largest cured area, and the force filmPeelKgf gives it
+  int peakLayer = -1;
+  double peakAreaMm2 = 0, peakKgf = 0;
+  std::vector<float> layerAreaMm2;  // the cured area of every layer, for the load graph
   std::vector<std::string> warnings;
 };
 

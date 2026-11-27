@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
 #include <exception>
 #include <memory>
 #include <mutex>
@@ -93,7 +94,13 @@ bool sliceToFile(const SliceJobInput& in, const std::string& outPath, JobControl
     return false;
   }
   const int layerCount = MeshSlicer::layerCountFor(box.mx.z, h);
-  const MeshSlicer slicer(in.mesh, h, layerCount);
+  // one slicer per shape (copies share it), or one for the whole mesh
+  std::vector<std::unique_ptr<MeshSlicer>> slicers;
+  if (in.shapes.empty()) {
+    slicers.push_back(std::make_unique<MeshSlicer>(in.mesh, h, layerCount));
+  } else {
+    for (const SliceJobInput::Shape& s : in.shapes) slicers.push_back(std::make_unique<MeshSlicer>(s.mesh, h, layerCount));
+  }
   const std::unique_ptr<MeshSlicer> cutSlicer = in.cuts.empty() ? nullptr : std::make_unique<MeshSlicer>(in.cuts, h, layerCount);
 
   RasterSpec spec;
@@ -122,6 +129,9 @@ bool sliceToFile(const SliceJobInput& in, const std::string& outPath, JobControl
 
   std::atomic<int> nextLayer{0}, done{0};
   std::atomic<uint64_t> areaSum{0};
+  uint64_t peakPixels = 0;  // under `mu`, with the layer it belongs to
+  int peakLayer = -1;
+  rep.layerAreaMm2.assign(static_cast<size_t>(layerCount), 0.f);  // each layer writes its own slot
   std::atomic<int> openChains{0};
   std::atomic<bool> failed{false};
   std::mutex mu;
@@ -132,13 +142,26 @@ bool sliceToFile(const SliceJobInput& in, const std::string& outPath, JobControl
 
   auto worker = [&] {
     try {
-    std::vector<Contour> contours, cuts;
+    std::vector<Contour> contours, cuts, one;
     for (;;) {
       if (failed || (ctl && ctl->cancel)) return;
       const int i = nextLayer++;
       if (i >= layerCount) return;
       SliceStats st;
-      slicer.slice(i, contours, &st);
+      if (in.shapes.empty()) {
+        slicers[0]->slice(i, contours, &st);
+      } else {
+        contours.clear();
+        for (size_t s = 0; s < in.shapes.size(); ++s) {
+          slicers[s]->slice(i, one, &st);
+          for (const Vec2& o : in.shapes[s].offsets)
+            for (const Contour& c : one) {
+              Contour moved(c);
+              for (Vec2& p : moved) p = {p.x + o.x, p.y + o.y};
+              contours.push_back(std::move(moved));
+            }
+        }
+      }
       offsetContours(contours, layerOffset(in.print, i));
       openChains += st.openChains;
       if (cutSlicer) cutSlicer->slice(i, cuts);
@@ -174,10 +197,15 @@ bool sliceToFile(const SliceJobInput& in, const std::string& outPath, JobControl
         gl.z = (i + 1) * h;
         for (auto& e : encs) gl.parts.push_back(e->finish());
       }
+      rep.layerAreaMm2[static_cast<size_t>(i)] = static_cast<float>(static_cast<double>(rs.nonzero) * pxAreaMm2);
       const int d = ++done;
-      if (ctl && ctl->progress) {
+      {
         std::lock_guard<std::mutex> lk(mu);
-        ctl->progress(d, layerCount);
+        if (rs.nonzero > peakPixels || (rs.nonzero == peakPixels && i < peakLayer)) {  // the lowest of equal ones
+          peakPixels = rs.nonzero;
+          peakLayer = i;
+        }
+        if (ctl && ctl->progress) ctl->progress(d, layerCount);
       }
     }
     } catch (const std::exception& e) {  // out of memory on a huge layer: an error, not the end of the program
@@ -208,6 +236,15 @@ bool sliceToFile(const SliceJobInput& in, const std::string& outPath, JobControl
   rep.grams = rep.volumeMm3 / 1000.0 * in.resin.density;
   rep.cost = rep.volumeMm3 / 1e6 * in.resin.pricePerLiter;
   rep.printSeconds = estimateJobSeconds(in.print, pr, layerCount);
+  rep.peakLayer = peakLayer;
+  rep.peakAreaMm2 = static_cast<double>(peakPixels) * pxAreaMm2;
+  rep.peakKgf = filmPeelKgf(pr.film, rep.peakAreaMm2);
+  if (rep.peakKgf > pr.filmLimitKgf) {
+    char w[160];
+    std::snprintf(w, sizeof w, "film load: layer %d pulls about %.1f kgf on the film, more than the %.1f kgf allowed",
+                  peakLayer + 1, rep.peakKgf, pr.filmLimitKgf);
+    rep.warnings.push_back(w);
+  }
 
   JobStats stats;
   stats.printSeconds = static_cast<uint32_t>(rep.printSeconds + 0.5);
@@ -215,12 +252,29 @@ bool sliceToFile(const SliceJobInput& in, const std::string& outPath, JobControl
   stats.grams = static_cast<float>(rep.grams);
   stats.cost = static_cast<float>(rep.cost);
 
+  // The pictures in the file are a few hundred pixels wide: a plate of copies is drawn from every k-th triangle,
+  // still several to a pixel, instead of all of its tens of millions.
+  constexpr size_t kPreviewTris = 2000000;
+  Mesh thin;
+  const Mesh* pictured = &in.mesh;
+  if (in.mesh.t.size() > kPreviewTris) {
+    const size_t step = (in.mesh.t.size() + kPreviewTris - 1) / kPreviewTris;
+    thin.v.reserve(in.mesh.t.size() / step * 3 + 3);
+    thin.t.reserve(in.mesh.t.size() / step + 1);
+    for (size_t k = 0; k < in.mesh.t.size(); k += step) {
+      const Tri& t = in.mesh.t[k];
+      const uint32_t n = static_cast<uint32_t>(thin.v.size());
+      for (uint32_t c : {t.a, t.b, t.c}) thin.v.push_back(in.mesh.v[c]);
+      thin.t.push_back({n, n + 1, n + 2});
+    }
+    pictured = &thin;
+  }
   if (ctb) {
     cw.printer = pr;
     cw.print = in.print;
     cw.resin = in.resin;
     cw.stats = stats;
-    renderPreviewRGB(in.mesh, pr.ctb.previewWidth, pr.ctb.previewHeight, cw.previewRgb);
+    renderPreviewRGB(*pictured, pr.ctb.previewWidth, pr.ctb.previewHeight, cw.previewRgb);
     if (!writeCtb5(outPath, cw, err)) return false;
   } else {
     gw.printer = pr;
@@ -229,8 +283,8 @@ bool sliceToFile(const SliceJobInput& in, const std::string& outPath, JobControl
     gw.softwareName = in.softwareName;
     gw.softwareVersion = in.softwareVersion;
     gw.stats = stats;
-    gw.smallPreview565 = renderPreview565(in.mesh, kSmallPreview);
-    gw.bigPreview565 = renderPreview565(in.mesh, kBigPreview);
+    gw.smallPreview565 = renderPreview565(*pictured, kSmallPreview);
+    gw.bigPreview565 = renderPreview565(*pictured, kBigPreview);
     if (!writeGooV51(outPath, gw, err)) return false;
   }
   if (report) *report = rep;

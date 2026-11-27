@@ -267,7 +267,11 @@ int main(int argc, char** argv) {
   if (parser.isSet(sliceOut)) {
     w.showSlicePage();
     w.slicePage()->setOutputPath(parser.value(sliceOut));
-    QObject::connect(w.slicePage(), &SlicePage::finished, &app, [&app](bool ok, const QString&) { app.exit(ok ? 0 : 1); });
+    const QString picture = parser.value(shot);  // with --screenshot: the page with the result of the job
+    QObject::connect(w.slicePage(), &SlicePage::finished, &app, [&app, &w, picture](bool ok, const QString&) {
+      if (!picture.isEmpty()) w.grab().save(picture);
+      app.exit(ok ? 0 : 1);
+    });
     QTimer::singleShot(0, [&w] { w.slicePage()->startSlice(); });
     return app.exec();
   }

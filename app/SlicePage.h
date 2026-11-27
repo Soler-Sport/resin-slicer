@@ -50,6 +50,12 @@ class SlicePage : public QWidget {
     updateButtons();
   }
   QString outputPathNow() const { return outputFile(); }
+  // Slices into a temporary folder when the scene or the profile changed since the last slice and nothing runs.
+  void sliceIfStale() {
+    if (stale_ && !running_ && !allActive_ && layerCount_ > 0) sliceWithoutSaving();
+  }
+  // The film load of the last slice, or null when there is none or the scene changed since.
+  const rs::SliceReport* filmLoad() const { return stale_ || load_.peakLayer < 0 ? nullptr : &load_; }
 
  signals:
   void finished(bool ok, const QString& message);
@@ -75,6 +81,7 @@ class SlicePage : public QWidget {
   // The send button: the last sliced file when it is up to date, otherwise a new slice into the temporary folder
   // (never next to the models or into the last save folder), then the "Отправка в ScaleX" window for it.
   void sendToScaleX();
+  void sliceWithoutSaving();
   void openSendWindow();
   // Runs a slicing job to `out`; `forSending` jobs go to the temporary folder and leave the save settings alone.
   void runJob(const QString& out, bool forSending);
@@ -105,6 +112,7 @@ class SlicePage : public QWidget {
   QString outPath_;  // the slice file of the last or the next job
   QProgressBar* progress_;
   QPushButton *goBtn_, *cancelBtn_, *sendBtn_, *allBtn_;
+  QPushButton* previewBtn_;  // slice without saving: in the place of the stop button while no job runs
   QComboBox *profileBox_, *plateBox_;
   std::vector<int> allQueue_;  // plates still to slice by "slice all plates"
   QString allBase_;            // their file name without the "_N" and extension
@@ -114,8 +122,13 @@ class SlicePage : public QWidget {
   QElapsedTimer sliceTimer_;
   bool pendingSend_ = false;  // send the slice as soon as the running job has saved it
   bool stale_ = true;         // the scene or the profile changed since the file was written
+  rs::SliceReport load_;      // the report of the last finished job: its film load
+  QLabel* loadInfo_ = nullptr;
+  class FilmLoadChart* loadChart_ = nullptr;
 
   rs::Mesh mesh_, cuts_;
+  bool meshDirty_ = true;     // the scene changed since mesh_ and the slicers were made
+  double builtLayerH_ = -1;   // the layer height they were made for
   std::unique_ptr<rs::MeshSlicer> slicer_, cutSlicer_;
   int layerCount_ = 0;
   bool updating_ = false;

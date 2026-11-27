@@ -66,6 +66,15 @@ double estimateJobSeconds(const PrintProfile& p, const PrinterProfile& printer, 
   return total;
 }
 
+double filmPeelKgf(FilmType film, double areaMm2) {
+  // The force to tear a cured layer off the film grows with its area. Rough values, kgf per cm² of the layer:
+  // nFEP lets go of the whole area at once; ACF peels from the edge and needs about half.
+  // shortcut: one constant per film, no resin or lift speed; refine from measurements on our printers
+  constexpr double kNfepKgfPerCm2 = 0.12, kAcfKgfPerCm2 = 0.06;
+  const double perCm2 = film == FilmType::Acf ? kAcfKgfPerCm2 : kNfepKgfPerCm2;
+  return std::max(0.0, areaMm2) / 100.0 * perCm2;
+}
+
 double layerOffset(const PrintProfile& p, int index) {
   double shrink = 0;
   if (p.footShrink > 0) {

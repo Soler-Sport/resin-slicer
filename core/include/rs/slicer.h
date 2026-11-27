@@ -1,6 +1,7 @@
 // Cuts a triangle mesh with horizontal planes and returns closed contours per layer.
 #pragma once
 
+#include <atomic>
 #include <cstdint>
 #include <vector>
 
@@ -22,6 +23,13 @@ void offsetContours(std::vector<Contour>& contours, double d);
 struct SliceStats {
   int openChains = 0;  // chains that never closed (non-watertight mesh)
 };
+
+class MeshSlicer;
+
+// The cured area of every layer, mm², from the contours and without a raster: quick enough to follow the scene as it
+// changes. Shells that overlap count twice where they overlap (the raster of a real slice counts them once).
+// Returns nothing when `cancel` is set while it runs.
+std::vector<float> layerAreas(const Mesh& mesh, double layerHeight, const std::atomic<bool>* cancel = nullptr);
 
 class MeshSlicer {
  public:
