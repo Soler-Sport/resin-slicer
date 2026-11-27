@@ -10,23 +10,27 @@
 
 namespace graylevels {
 
-// Item data: -1 off, N gray levels, 0 all levels of the format.
+constexpr int kGrayScale = -2;  // item data of the gray scale (as Gray Scale Level of CHITUBOX)
+
+// Item data: -1 off, N gray levels, kGrayScale the gray scale. (A profile asking for every level of the format,
+// grayLevels 0, shows as the most levels offered.)
 inline void fill(QComboBox* c) {
   c->addItem(lang::tr("выкл"), -1);
   c->addItem(lang::tr("2 уровня"), 2);
   c->addItem(lang::tr("4 уровня"), 4);
   c->addItem(lang::tr("8 уровней"), 8);
   c->addItem(lang::tr("16 уровней"), 16);
-  c->addItem(lang::tr("все уровни формата"), 0);
+  c->addItem("Gray Scale", kGrayScale);
 }
 
 inline void show(QComboBox* c, const rs::PrintProfile& p) {
-  const int i = c->findData(p.antiAlias > 1 ? p.grayLevels : -1);
-  c->setCurrentIndex(i >= 0 ? i : c->findData(0));
+  const int i = c->findData(p.grayScale ? kGrayScale : p.antiAlias > 1 ? p.grayLevels : -1);
+  c->setCurrentIndex(i >= 0 ? i : c->findData(16));
 }
 
 inline void store(const QComboBox* c, rs::PrintProfile& p) {
   const int d = c->currentData().toInt();
+  p.grayScale = d == kGrayScale;
   p.antiAlias = d < 0 ? 1 : 2;
   p.grayLevels = d < 0 ? 0 : d;
 }

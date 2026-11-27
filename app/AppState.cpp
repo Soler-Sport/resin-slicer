@@ -97,7 +97,8 @@ QJsonObject printToJson(const rs::PrintProfile& p) {
       {"bottomRetractSpeed", p.bottomRetractSpeed}, {"bottomRetractSpeed2", p.bottomRetractSpeed2},
       {"pwm", p.pwm}, {"bottomPwm", p.bottomPwm}, {"antiAlias", p.antiAlias},
       {"grayLevels", p.grayLevels}, {"contourOffset", p.contourOffset}, {"footShrink", p.footShrink},
-      {"footFade", p.footFade}};
+      {"footFade", p.footFade}, {"grayScale", p.grayScale}, {"grayScaleMin", p.grayScaleMin},
+      {"grayScaleMax", p.grayScaleMax}};
 }
 
 void printFromJson(const QJsonObject& o, rs::PrintProfile& p) {
@@ -134,6 +135,9 @@ void printFromJson(const QJsonObject& o, rs::PrintProfile& p) {
   p.bottomPwm = static_cast<int>(num("bottomPwm", p.bottomPwm));
   p.antiAlias = static_cast<int>(num("antiAlias", p.antiAlias));
   p.grayLevels = static_cast<int>(num("grayLevels", p.grayLevels));
+  p.grayScale = boolean("grayScale", p.grayScale);
+  p.grayScaleMin = static_cast<int>(num("grayScaleMin", p.grayScaleMin));
+  p.grayScaleMax = static_cast<int>(num("grayScaleMax", p.grayScaleMax));
   p.contourOffset = num("contourOffset", p.contourOffset);
   p.footShrink = num("footShrink", p.footShrink);
   p.footFade = static_cast<int>(num("footFade", p.footFade));
@@ -161,7 +165,8 @@ QJsonObject entryToJson(const rs::CatalogEntry& e) {
                     {"transitionLayers", d.transitionLayers}, {"transitionExclusiveEnd", d.transitionExclusiveEnd},
                     {"exposure", d.exposure}, {"bottomExposure", d.bottomExposure},
                     {"lightOff", pair(d.lightOffDelay, d.bottomLightOffDelay)}, {"antiAlias", d.antiAlias},
-                    {"grayLevels", d.grayLevels}, {"contourOffset", d.contourOffset}, {"footShrink", d.footShrink},
+                    {"grayLevels", d.grayLevels}, {"grayScale", d.grayScale}, {"grayScaleMin", d.grayScaleMin},
+                    {"grayScaleMax", d.grayScaleMax}, {"contourOffset", d.contourOffset}, {"footShrink", d.footShrink},
                     {"footFade", d.footFade}, {"lift", pair(d.liftHeight, d.liftSpeed)}, {"lift2", pair(d.liftHeight2, d.liftSpeed2)},
                     {"retractSpeed", pair(d.retractSpeed, d.retractSpeed2)},
                     {"waits", QJsonArray{d.waitAfterCure, d.waitAfterLift, d.waitBeforeCure}}, {"pwm", d.pwm}};

@@ -297,15 +297,44 @@ class CutSink : public RowSink {
   int y_ = 0;
 };
 
+// Gray scale: every level the layer has (its coverage) mapped into grayMin..grayMax of 255, through a table.
+class GraySink : public RowSink {
+ public:
+  GraySink(const RasterSpec& s, RowSink& out) : out_(out), levels_(static_cast<size_t>(s.width), 0), map_(256, 0) {
+    const double lo = s.grayMin * s.maxLevel / 255.0, hi = s.grayMax * s.maxLevel / 255.0;
+    for (int l = 1; l <= s.maxLevel; ++l)
+      map_[static_cast<size_t>(l)] = static_cast<uint8_t>(std::max(1.0, std::round(lo + (hi - lo) * l / s.maxLevel)));
+  }
+  void emptyRows(int count) override { out_.emptyRows(count); }
+  void row(int x0, int x1, const uint8_t* lv) override {
+    for (int x = x0; x <= x1; ++x) levels_[static_cast<size_t>(x)] = map_[lv[x]];
+    out_.row(x0, x1, levels_.data());
+  }
+
+ private:
+  RowSink& out_;
+  std::vector<uint8_t> levels_, map_;
+};
+
+// A layer, with its gray scale when the spec asks for one.
+void scanLayer(const std::vector<Contour>& contours, const RasterSpec& s, RowSink& sink) {
+  if (s.grayMax <= 0 || s.aa <= 1) {
+    scan(contours, s, sink);
+    return;
+  }
+  GraySink gray(s, sink);
+  scan(contours, s, gray);
+}
+
 void scanCut(const std::vector<Contour>& contours, const std::vector<Contour>* cuts, const RasterSpec& s, RowSink& sink) {
   if (!cuts || cuts->empty()) {
-    scan(contours, s, sink);
+    scanLayer(contours, s, sink);
     return;
   }
   CutMask mask(s.height);
   scan(*cuts, s, mask);
   CutSink cut(s, mask, sink);
-  scan(contours, s, cut);
+  scanLayer(contours, s, cut);
 }
 
 class EncoderSink : public RowSink {

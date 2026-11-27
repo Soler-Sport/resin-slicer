@@ -2,6 +2,7 @@
 #include "Lang.h"
 
 #include "GrayLevels.h"
+#include "GrayScaleBar.h"
 
 #include <QApplication>
 #include <QDialogButtonBox>
@@ -543,6 +544,11 @@ QWidget* PrinterDialog::buildPrintTab() {
   lf->addRow(u8("Переходных слоёв"), transition_);
   lf->addRow(transitionExclusive_);
   lf->addRow(u8("Сглаживание"), aa_);
+  grayBar_ = new GrayScaleBar;
+  lf->addRow("Gray Scale Level", grayBar_);
+  auto showGray = [this, lf] { lf->setRowVisible(grayBar_, aa_->currentData().toInt() == graylevels::kGrayScale); };
+  connect(aa_, qOverload<int>(&QComboBox::currentIndexChanged), this, showGray);
+  showGray();
   v->addWidget(layers);
 
   // by group, in the order of a layer's cycle; the group says what a row is about, so the labels stay short
@@ -787,6 +793,7 @@ void PrinterDialog::push() {
   waitMode_->setCurrentIndex(q.delayIsWaitTime ? 0 : 1);
   syncWaitMode();
   graylevels::show(aa_, q);
+  grayBar_->setValues(q.grayScaleMin, q.grayScaleMax);
   for (PrintRow& row : rows_) {
     row.nw->setValue(q.*row.normal);
     row.bw->setValue(q.*row.bottom);
@@ -869,6 +876,8 @@ void PrinterDialog::pull() {
   q.transitionExclusiveEnd = transitionExclusive_->isChecked();
   q.delayIsWaitTime = waitMode_->currentIndex() == 0;
   graylevels::store(aa_, q);
+  q.grayScaleMin = grayBar_->from();
+  q.grayScaleMax = grayBar_->to();
   for (const PrintRow& row : rows_) {
     q.*row.normal = row.nw->value();
     q.*row.bottom = row.bw->value();

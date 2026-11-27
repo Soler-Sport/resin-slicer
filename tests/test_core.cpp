@@ -920,6 +920,27 @@ TEST(film_load_of_the_heaviest_layer) {
   CHECK(layerAreas(in.mesh, 0.1, &stop).empty());  // cancelled: nothing
 }
 
+TEST(gray_scale_maps_the_edge_into_its_range) {
+  RasterSpec s;
+  s.width = s.height = 200;
+  s.maxLevel = 255;
+  s.pxPerMmX = s.pxPerMmY = 10;
+  s.aa = 2;
+  // a 10 mm square moved half a pixel: the pixels of its left side are half covered
+  const std::vector<Contour> square{{{-4.95, -5}, {5.05, -5}, {5.05, 5}, {-4.95, 5}}};
+  std::vector<uint8_t> img;
+  auto at = [&](int x, int y) { return img[static_cast<size_t>(y) * 200 + x]; };
+  rasterizeToBitmap(square, s, img);
+  CHECK(std::abs(at(50, 100) - 128) <= 1);  // plain anti-aliasing: half covered, half light
+  setGrayScale(s, true, 159, 255);
+  CHECK(s.grayMin == 159 && s.grayMax == 255);
+  rasterizeToBitmap(square, s, img);
+  CHECK(std::abs(at(50, 100) - 207) <= 1);  // into 159..255: 159 + 96 / 2
+  CHECK(at(100, 100) == 255 && at(40, 100) == 0);  // full stays full, outside stays dark
+  setGrayScale(s, true, 255, 159);  // the ends either way round
+  CHECK(s.grayMin == 159 && s.grayMax == 255);
+}
+
 TEST(copies_sliced_once_give_the_same_layers) {
   Catalog cat = shippedCatalog();
   SliceJobInput in;

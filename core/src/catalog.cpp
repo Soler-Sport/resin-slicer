@@ -27,6 +27,9 @@ void readPrint(const Json& j, PrintProfile& p) {
   }
   p.antiAlias = static_cast<int>(j.num("antiAlias", p.antiAlias));
   p.grayLevels = static_cast<int>(j.num("grayLevels", p.grayLevels));
+  p.grayScale = j.boolean("grayScale", p.grayScale);
+  p.grayScaleMin = static_cast<int>(j.num("grayScaleMin", p.grayScaleMin));
+  p.grayScaleMax = static_cast<int>(j.num("grayScaleMax", p.grayScaleMax));
   p.contourOffset = j.num("contourOffset", p.contourOffset);
   p.footShrink = j.num("footShrink", p.footShrink);
   p.footFade = static_cast<int>(j.num("footFade", p.footFade));

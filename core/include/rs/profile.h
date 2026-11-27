@@ -108,6 +108,10 @@ struct PrintProfile {
   int pwm = 255, bottomPwm = 255;
   int antiAlias = 1;  // 1 = binary mask, >1 = exact area coverage (gray levels)
   int grayLevels = 0;  // with anti-aliasing: 0 = every level the format has, N >= 2 = N levels (2, 4, 8, 16)
+  // gray scale (as Gray Scale Level of CHITUBOX): the anti-aliasing levels of the edge mapped into
+  // grayScaleMin..grayScaleMax of 255
+  bool grayScale = false;
+  int grayScaleMin = 159, grayScaleMax = 255;
   // Exposure ramp over the transition layers: k/T (reaches the normal value on the last transition
   // layer) or k/(T+1) (one more step, as the Saturn slicer does).
   bool transitionExclusiveEnd = false;

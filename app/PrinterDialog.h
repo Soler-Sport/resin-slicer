@@ -136,6 +136,7 @@ class PrinterDialog : public QDialog {
   QComboBox* waitMode_;
   void syncWaitMode();
   QComboBox* aa_;
+  class GrayScaleBar* grayBar_;  // the gray scale range, shown while Gray Scale is chosen
   std::vector<PrintRow> rows_;
   // advanced
   QComboBox* format_;

@@ -102,6 +102,8 @@ class SlicePage : public QWidget {
 
   QDoubleSpinBox *layerH_, *exposure_, *bottomExposure_, *lift1_, *lift1Speed_, *lift2_, *lift2Speed_;
   QSpinBox *bottomLayers_, *transition_, *footFade_;
+  class GrayScaleBar* grayBar_;  // the gray scale range, of 255
+  QSpinBox *pwm_, *bottomPwm_;          // light power of the normal and the bottom layers, 1..255
   QDoubleSpinBox *contourOffset_, *footShrink_;
   QComboBox* aa_;
   LayerView* view_;

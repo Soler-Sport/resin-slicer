@@ -24,6 +24,7 @@
 #include <QJsonDocument>
 
 #include "GrayLevels.h"
+#include "GrayScaleBar.h"
 #include "PrinterDialog.h"
 #include "ScaleXCore.h"
 #include "Settings.h"
@@ -188,6 +189,14 @@ void SlicePage::buildUi() {
   lift2Speed_ = dspin(0, 1000, 10, 2);
   aa_ = new QComboBox;
   graylevels::fill(aa_);
+  grayBar_ = new GrayScaleBar;
+  grayBar_->setToolTip(lang::tr("Свет пикселей края: от самого слабого (едва задетый пиксель) до полного (закрытый целиком), из 255"));
+  pwm_ = new QSpinBox;
+  bottomPwm_ = new QSpinBox;
+  for (QSpinBox* s : {pwm_, bottomPwm_}) {
+    s->setRange(1, 255);
+    s->setToolTip(lang::tr("Мощность засветки (ШИМ): 255 — полная"));
+  }
   contourOffset_ = dspin(-1, 1, 0.01, 2);
   contourOffset_->setToolTip(lang::tr("Сдвиг края каждого слоя: минус сжимает деталь, плюс расширяет. Против засветки, "
                                       "из-за которой детали выходят толще, ставят небольшой минус (около −0,03)"));
@@ -211,6 +220,8 @@ void SlicePage::buildUi() {
   auto* f2 = new QFormLayout;
   f2->addRow(lang::tr("Обычные слои"), exposure_);
   f2->addRow(lang::tr("Нижние слои"), bottomExposure_);
+  f2->addRow(lang::tr("ШИМ обычных слоёв"), pwm_);
+  f2->addRow(lang::tr("ШИМ нижних слоёв"), bottomPwm_);
   lv->addLayout(f2);
   lv->addWidget(caption(lang::tr("Движение")));
   auto* f3 = new QFormLayout;
@@ -222,7 +233,14 @@ void SlicePage::buildUi() {
   lv->addWidget(caption(lang::tr("Изображение")));
   auto* f4 = new QFormLayout;
   f4->addRow(lang::tr("Сглаживание"), aa_);
+  f4->addRow("Gray Scale Level", grayBar_);
   lv->addLayout(f4);
+  auto showEdge = [this, f4] {  // the gray scale range only while it is chosen
+    const bool on = aa_->currentData().toInt() == graylevels::kGrayScale;
+    f4->setRowVisible(grayBar_, on);
+  };
+  connect(aa_, qOverload<int>(&QComboBox::currentIndexChanged), this, showEdge);
+  showEdge();
   lv->addWidget(caption(lang::tr("Компенсация засветки, мм")));
   auto* f5 = new QFormLayout;
   f5->addRow(lang::tr("Края всех слоёв"), contourOffset_);
@@ -348,7 +366,9 @@ void SlicePage::buildUi() {
   };
   for (auto* s : {layerH_, exposure_, bottomExposure_, lift1_, lift1Speed_, lift2_, lift2Speed_, contourOffset_, footShrink_})
     connect(s, qOverload<double>(&QDoubleSpinBox::valueChanged), this, touched);
-  for (auto* s : {bottomLayers_, transition_, footFade_}) connect(s, qOverload<int>(&QSpinBox::valueChanged), this, touched);
+  for (auto* s : {bottomLayers_, transition_, footFade_, pwm_, bottomPwm_})
+    connect(s, qOverload<int>(&QSpinBox::valueChanged), this, touched);
+  grayBar_->changed = touched;
   connect(aa_, qOverload<int>(&QComboBox::currentIndexChanged), this, touched);
   connect(slider_, &QSlider::valueChanged, this, &SlicePage::renderLayer);
   connect(goBtn_, &QPushButton::clicked, this, [this] {
@@ -580,6 +600,10 @@ void SlicePage::pullProfile() {
   p.liftHeight2 = p.bottomLiftHeight2 = lift2_->value();
   p.liftSpeed2 = p.bottomLiftSpeed2 = lift2Speed_->value();
   graylevels::store(aa_, p);
+  p.grayScaleMin = grayBar_->from();
+  p.grayScaleMax = grayBar_->to();
+  p.pwm = pwm_->value();
+  p.bottomPwm = bottomPwm_->value();
   p.contourOffset = contourOffset_->value();
   p.footShrink = footShrink_->value();
   p.footFade = footFade_->value();
@@ -604,6 +628,9 @@ void SlicePage::refresh() {
   lift2_->setValue(p.liftHeight2);
   lift2Speed_->setValue(p.liftSpeed2);
   graylevels::show(aa_, p);
+  grayBar_->setValues(p.grayScaleMin, p.grayScaleMax);
+  pwm_->setValue(p.pwm);
+  bottomPwm_->setValue(p.bottomPwm);
   contourOffset_->setValue(p.contourOffset);
   footShrink_->setValue(p.footShrink);
   footFade_->setValue(p.footFade);
@@ -708,6 +735,7 @@ void SlicePage::renderLayer(int layer1) {
   spec.maxLevel = 255;
   spec.aa = state_->print.antiAlias;  // the gray edges the printer will get
   spec.grayLevels = state_->print.grayLevels;
+  rs::setGrayScale(spec, state_->print.grayScale, state_->print.grayScaleMin, state_->print.grayScaleMax);
   // no flips: the preview shows the layer as the 3D view does from above, however the file orders its pixels
   std::vector<uint8_t> bmp;
   const uint64_t area = rs::rasterizeToBitmap(cs, spec, bmp, &cut);

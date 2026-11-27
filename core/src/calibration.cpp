@@ -147,6 +147,7 @@ bool sliceExposureMatrix(const ExposureMatrixSpec& spec, const PrinterProfile& p
   rs.maxLevel = (1 << pr.pixelBitWidth) - 1;
   rs.aa = profile.antiAlias;
   rs.grayLevels = profile.grayLevels;
+  setGrayScale(rs, profile.grayScale, profile.grayScaleMin, profile.grayScaleMax);
   rs.pxPerMmX = pr.xres / pr.sizeX;
   rs.pxPerMmY = pr.yres / pr.sizeY;
   rs.flipX = pr.flipImageX;
