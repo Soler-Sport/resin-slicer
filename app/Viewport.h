@@ -349,7 +349,6 @@ class Viewport : public QOpenGLWidget, protected QOpenGLFunctions {
   void releaseDropped();
   void uploadPrepared();  // the meshes whose vertex data has come since the last frame
   std::map<const rs::Mesh*, BaseGpu> baseGpu_;
-  const Gpu& solidGpu(BaseGpu& b);  // the buffer that suits the current light and shading
   Light light_ = Light::Shadow;
 
   // The camera turns freely about all three axes (it can go over the top and under the plate): its orientation is

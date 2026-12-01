@@ -756,7 +756,7 @@ QMatrix4x4 Viewport::drawMatrix(const ModelItem& it) const {
 const Viewport::Gpu* Viewport::supportGpu(const ModelItem& it) {
   if (!it.supports || !it.supports->mesh) return nullptr;
   const auto g = baseGpu_.find(it.supports->viewMesh().get());
-  return g == baseGpu_.end() ? nullptr : &solidGpu(g->second);
+  return g == baseGpu_.end() ? nullptr : &g->second.gpu;
 }
 
 // The supports are stored where they were made: shifted by the model's move since then, plus a running drag.
@@ -887,10 +887,6 @@ std::vector<float> smoothVertices(const rs::Mesh& m) {
 
 }  // namespace
 
-const Viewport::Gpu& Viewport::solidGpu(BaseGpu& b) {
-  return b.gpu;
-}
-
 void Viewport::drawSolid(const Gpu& g, const QVector4D& color, bool surface) {
   const bool lines = polygonMode_ && (shading_ == Shading::Edges || shading_ == Shading::Wire);
   if (shading_ == Shading::Wire && lines) {
@@ -1012,7 +1008,7 @@ void Viewport::paintGL() {
       const auto gpu = baseGpu_.find(m.base.get());
       if (gpu == baseGpu_.end()) continue;
       setModel(shift * placementMatrix(m.pl));
-      drawSolid(solidGpu(gpu->second), QVector4D(0.24f, 0.26f, 0.27f, 1.f));
+      drawSolid(gpu->second.gpu, QVector4D(0.24f, 0.26f, 0.27f, 1.f));
       if (m.holes) {
         const auto hole = baseGpu_.find(m.holes.get());
         if (hole != baseGpu_.end()) draw(hole->second.gpu, GL_TRIANGLES, kHoleColor, false);
@@ -1022,7 +1018,7 @@ void Viewport::paintGL() {
       QMatrix4x4 at = shift;
       at.translate(static_cast<float>(m.supportShift.x), static_cast<float>(m.supportShift.y), 0.f);
       setModel(at);
-      drawSolid(solidGpu(sup->second), QVector4D(0.33f, 0.36f, 0.38f, 1.f), false);
+      drawSolid(sup->second.gpu, QVector4D(0.33f, 0.36f, 0.38f, 1.f), false);
     }
   }
   setModel(QMatrix4x4());
@@ -1048,7 +1044,7 @@ void Viewport::paintGL() {
     if (outside) col = QVector4D(0.90f, 0.35f, 0.35f, 1.f);
     if (xray_) col.setW(0.35f);
     setModel(drawMatrix(it));
-    drawSolid(solidGpu(gpu->second), col);
+    drawSolid(gpu->second.gpu, col);
     if (it.holeMesh) {
       const auto hole = baseGpu_.find(it.holeMesh.get());
       QVector4D hc = kHoleColor;
