@@ -797,6 +797,27 @@ TEST(end_to_end_goo) {
   CHECK(on >= 100 * 76 && on <= 100 * 78);
 }
 
+// A slice file is written to a .part and moved over the final name: a failed write leaves nothing, a good one replaces the old file.
+TEST(slice_file_is_written_through_a_part_file) {
+  SliceJobInput in;
+  in.mesh = Mesh::makeBox(20, 20, 2);
+  in.printer = smallPrinter();
+  in.print = defaultPrintProfile();
+  in.resin = defaultResin();
+  std::string bad = tempPath("no_such_dir/x.goo"), err;
+  CHECK(!sliceToGoo(in, bad, nullptr, nullptr, err) && !err.empty());
+  CHECK(!std::filesystem::exists(rs::fsPath(bad)) && !std::filesystem::exists(rs::fsPath(bad + ".part")));
+  err.clear();
+  CHECK(!sliceToFile(in, tempPath("no_such_dir/x.ctb"), nullptr, nullptr, err) && !err.empty());
+
+  std::string path = tempPath("replace.goo");
+  { std::ofstream(rs::fsPath(path), std::ios::binary) << "old"; }
+  CHECK(sliceToGoo(in, path, nullptr, nullptr, err));
+  GooInfo g;
+  CHECK(readGooInfo(path, g, err) && g.md5Ok);
+  CHECK(!std::filesystem::exists(rs::fsPath(path + ".part")));
+}
+
 TEST(native_sample_regression) {
   const std::string path = std::string(RS_SAMPLE_DIR) + "/jup_v5_satelite.goo";
   std::ifstream probe(path, std::ios::binary);
