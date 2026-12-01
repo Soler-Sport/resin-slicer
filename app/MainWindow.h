@@ -227,7 +227,7 @@ class MainWindow : public QMainWindow {
   // A support from `point` / `normal` on model i (world), of the given size and kind, by the three passes of the
   // automatic supports; false (with a message) when none fits.
   bool makeSupport(int i, const rs::Vec3& point, const rs::Vec3& normal, const rs::SupportSize& size,
-                   rs::SupportKind kind, rs::Support& out, bool quiet = false, int skip = -1);
+                   rs::SupportKind kind, rs::Support& out, bool quiet = false, std::vector<size_t> leaveOut = {});
   void realignPickedSupports();  // Alt+V
   void mergePickedSupports();    // Alt+N
   void supportTick();
