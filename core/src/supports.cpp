@@ -230,27 +230,50 @@ class TriGrid {
 
   // Whether the segment a-b crosses the model surface.
   bool segmentHits(const Vec3& a, const Vec3& b) const {
-    const int x0 = cx(std::min(a.x, b.x)), x1 = cx(std::max(a.x, b.x));
-    const int y0 = cy(std::min(a.y, b.y)), y1 = cy(std::max(a.y, b.y));
     const Vec3 dir = b - a;
-    for (int y = y0; y <= y1; ++y)
-      for (int x = x0; x <= x1; ++x)
-        for (uint32_t i : cellAt(x, y)) {
-          const Tri& t = m_.t[i];
-          const Vec3 &p0 = m_.v[t.a], &p1 = m_.v[t.b], &p2 = m_.v[t.c];
-          const Vec3 e1 = p1 - p0, e2 = p2 - p0, h = cross(dir, e2);
-          const double det = dot(e1, h);
-          if (std::fabs(det) < 1e-14) continue;
-          const double f = 1.0 / det;
-          const Vec3 s = a - p0;
-          const double u = f * dot(s, h);
-          if (u < 0 || u > 1) continue;
-          const Vec3 q = cross(s, e1);
-          const double v = f * dot(dir, q);
-          if (v < 0 || u + v > 1) continue;
-          const double tt = f * dot(e2, q);
-          if (tt > 1e-9 && tt < 1 - 1e-9) return true;
-        }
+    auto cellHits = [&](int x, int y) {
+      for (uint32_t i : cellAt(x, y)) {
+        const Tri& t = m_.t[i];
+        const Vec3 &p0 = m_.v[t.a], &p1 = m_.v[t.b], &p2 = m_.v[t.c];
+        const Vec3 e1 = p1 - p0, e2 = p2 - p0, h = cross(dir, e2);
+        const double det = dot(e1, h);
+        if (std::fabs(det) < 1e-14) continue;
+        const double f = 1.0 / det;
+        const Vec3 s = a - p0;
+        const double u = f * dot(s, h);
+        if (u < 0 || u > 1) continue;
+        const Vec3 q = cross(s, e1);
+        const double v = f * dot(dir, q);
+        if (v < 0 || u + v > 1) continue;
+        const double tt = f * dot(e2, q);
+        if (tt > 1e-9 && tt < 1 - 1e-9) return true;
+      }
+      return false;
+    };
+    // Only the cells the segment passes over, seen from above: a triangle it crosses lies in one of them (each
+    // triangle is in every cell its bounds reach). The box of cells around a slanted segment held hundreds more.
+    const double x0 = (a.x - box_.mn.x) / cell_, y0 = (a.y - box_.mn.y) / cell_;
+    const double dx = (b.x - box_.mn.x) / cell_ - x0, dy = (b.y - box_.mn.y) / cell_ - y0;
+    int ix = cx(a.x), iy = cy(a.y);
+    const int jx = cx(b.x), jy = cy(b.y), sx = dx > 0 ? 1 : -1, sy = dy > 0 ? 1 : -1;
+    constexpr double kNever = 1e300;
+    const double stepX = dx != 0 ? 1 / std::fabs(dx) : kNever, stepY = dy != 0 ? 1 / std::fabs(dy) : kNever;
+    double nextX = dx != 0 ? (std::floor(x0) + (sx > 0 ? 1 : 0) - x0) / dx : kNever;
+    double nextY = dy != 0 ? (std::floor(y0) + (sy > 0 ? 1 : 0) - y0) / dy : kNever;
+    for (int guard = 0; guard <= nx_ + ny_ + 2; ++guard) {
+      if (cellHits(ix, iy)) return true;
+      if (ix == jx && iy == jy) break;
+      if (std::fabs(nextX - nextY) < 1e-12) {  // through a corner: the two cells beside it as well
+        if (cellHits(std::clamp(ix + sx, 0, nx_ - 1), iy) || cellHits(ix, std::clamp(iy + sy, 0, ny_ - 1))) return true;
+      }
+      if (nextX < nextY) {
+        nextX += stepX;
+        ix = std::clamp(ix + sx, 0, nx_ - 1);
+      } else {
+        nextY += stepY;
+        iy = std::clamp(iy + sy, 0, ny_ - 1);
+      }
+    }
     return false;
   }
 
@@ -971,8 +994,9 @@ Vec3 tipDirection(const Vec3& n) {
 // floor is free; pass 3: standing on the model below.
 // `modelTris`: how many of the grid's first triangles are the model; the supports appended after them are in the way
 // of the new column, except for their feet on the plate, which may overlap the new one's.
+// `extra`: a grid of more things in the way (the supports standing, kept apart from the model's grid).
 Placed placeSupport(const TriGrid& grid, const SupportPoint& pt, const AutoSupportPreset& preset, Support& s,
-                    size_t modelTris = SIZE_MAX) {
+                    size_t modelTris = SIZE_MAX, const TriGrid* extra = nullptr) {
   const double footTop = pt.size.baseH + pt.size.coneH;
   // Is the vertical column of radius r from `top` down to `bottomZ` free of the model and of the other columns?
   auto columnClear = [&](const Vec3& top, double bottomZ, double r) {
@@ -983,6 +1007,7 @@ Placed placeSupport(const TriGrid& grid, const SupportPoint& pt, const AutoSuppo
       if (grid.vertical(x, y, top.z, -1, hz, nullptr, modelTris) && hz > bottomZ) return false;
       // a neighbour's base disc or cone below: the column stands on the plate beside it, no need to lean away
       if (grid.vertical(x, y, top.z, -1, hz) && hz > std::max(bottomZ, footTop)) return false;
+      if (extra && extra->vertical(x, y, top.z, -1, hz) && hz > std::max(bottomZ, footTop)) return false;
     }
     return true;
   };
@@ -993,7 +1018,7 @@ Placed placeSupport(const TriGrid& grid, const SupportPoint& pt, const AutoSuppo
     for (int k = -1; k < 6; ++k) {
       const double ang = k * 60 * kDeg;
       const Vec3 o = k < 0 ? Vec3{} : (u * std::cos(ang) + v * std::sin(ang)) * r;
-      if (grid.segmentHits(a + o, b + o)) return false;
+      if (grid.segmentHits(a + o, b + o) || (extra && extra->segmentHits(a + o, b + o))) return false;
     }
     return true;
   };
@@ -1027,7 +1052,7 @@ Placed placeSupport(const TriGrid& grid, const SupportPoint& pt, const AutoSuppo
                          -std::cos(tilt * kDeg)};
           const Vec3 knee = s.tipJoin + dir * len;
           if (knee.z < floorZ + 0.5) continue;
-          if (!tubeClear(s.tipJoin, knee, r) || !columnClear(knee, 0, r)) continue;
+          if (!columnClear(knee, 0, r) || !tubeClear(s.tipJoin, knee, r)) continue;  // the cheap test first
           s.knee = knee;
           s.base = {knee.x, knee.y, 0};
           return Placed::Tilted;
@@ -1109,8 +1134,14 @@ struct SupportBuilder::Data {
 SupportBuilder::SupportBuilder(Mesh model, size_t modelTriangles)
     : d_(std::make_shared<const Data>(std::move(model), modelTriangles)) {}
 
+SupportBuilder SupportBuilder::withObstacles(Mesh obstacles) const {
+  SupportBuilder b = *this;
+  b.obstacles_ = obstacles.t.empty() ? nullptr : std::make_shared<const Data>(std::move(obstacles), SIZE_MAX);
+  return b;
+}
+
 bool SupportBuilder::build(const SupportPoint& point, const AutoSupportPreset& preset, Support& out) const {
-  return placeSupport(d_->grid, point, preset, out, d_->modelTris) != Placed::None;
+  return placeSupport(d_->grid, point, preset, out, d_->modelTris, obstacles_ ? &obstacles_->grid : nullptr) != Placed::None;
 }
 
 Support SupportBuilder::straighten(const Support& old) const {

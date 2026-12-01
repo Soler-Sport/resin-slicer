@@ -2593,6 +2593,21 @@ TEST(moving_the_tip_leaves_the_foot_where_it_stands_and_straighten_puts_it_under
   Support placed;
   CHECK(SupportBuilder(withFoot, shelf.t.size()).build(beside, AutoSupportPreset{}, placed));
   CHECK(placed.knee.x == placed.tipJoin.x && placed.knee.y == placed.tipJoin.y && placed.base.z == 0);
+  // the same with the supports in a grid of their own on top of the model's (what the ghost uses)
+  Mesh foot;
+  foot.v = {{15, -5, 0.5}, {25, -5, 0.5}, {15, 5, 0.5}};
+  foot.t = {{0, 1, 2}};
+  Support apart;
+  CHECK(SupportBuilder(shelf).withObstacles(foot).build(beside, AutoSupportPreset{}, apart));
+  CHECK(apart.knee.x == placed.knee.x && apart.knee.z == placed.knee.z && apart.base.z == placed.base.z);
+  Mesh wall = Mesh::makeBox(1, 1, 5);  // a column of another support right under the tip: in the way
+  wall.translate({20, 0, 0});
+  Mesh joined = shelf;  // the way it was done before: model and supports in one grid
+  joined.append(wall);
+  Support around, before;
+  const bool now = SupportBuilder(shelf).withObstacles(wall).build(beside, AutoSupportPreset{}, around);
+  CHECK(now == SupportBuilder(joined, shelf.t.size()).build(beside, AutoSupportPreset{}, before));
+  CHECK(!now || (std::hypot(around.base.x - 20, around.base.y) > 0.5 && length(around.knee - before.knee) < 1e-9));
 
   s.brace = true;
   CHECK(moveSupportTip(s, {3, 0, 10}, {0, 0, -1}).tip.x == 0);  // a brace is not a support with a tip

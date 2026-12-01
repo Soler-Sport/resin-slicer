@@ -331,13 +331,19 @@ class MainWindow : public QMainWindow {
     int model = -1;
     std::shared_ptr<rs::Mesh> base;
     rs::Placement pl;
-    rs::Mesh others;  // the other supports, to see that they are still the same
+    // what of its supports is in the way: the set (a new one after every edit), whether any, and which are left out
+    std::shared_ptr<const SupportSet> set;
+    bool withSupports = true;
+    std::vector<size_t> leaveOut;
     std::shared_future<std::shared_ptr<const rs::SupportBuilder>> builder;
   };
   SupportTarget supTarget_;
+  SupportTarget supModel_;  // the model alone (its builder is shared by supTarget_ and made anew only when it moves)
   std::vector<std::shared_future<std::shared_ptr<const rs::SupportBuilder>>> supTargetsLeft_;  // still running
-  // The builder for model i with these other supports; started anew unless the one kept fits. Null unless `wait`.
-  const rs::SupportBuilder* supportTarget(int i, rs::Mesh others, bool wait);
+  // The builder for model i with its supports in the way (but those in `leaveOut`; none without `withSupports`);
+  // started anew unless the one kept fits. Null unless `wait`. Told apart by the support set, not by its mesh: the
+  // ghost asks at every move of the mouse, and making the mesh of hundreds of supports each time lagged.
+  const rs::SupportBuilder* supportTarget(int i, bool withSupports, std::vector<size_t> leaveOut, bool wait);
   void prepareSupportTarget();  // for the selected model, in the supports mode
   QTimer* sizeApply_ = nullptr;
   bool sizeBusy_ = false;

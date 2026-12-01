@@ -1,4 +1,5 @@
 #include "MainWindow.h"
+#include "Profile.h"
 
 #include "SupportDiagram.h"
 #include "Lang.h"
@@ -3190,9 +3191,36 @@ namespace {
 // Models with the same layers: copies (the same mesh, turn, scale and height, the same supports) have them wherever
 // they stand, so one of them is sliced and counted as many times.
 struct LoadGroup {
-  rs::Mesh mesh;  // one of the copies with its supports
+  std::shared_ptr<const rs::Mesh> model;  // ModelItem::local of one of the copies
+  double z = 0;                            // where it stands: local moved up by this
+  rs::Mesh supports;                       // its supports where they stand
   int count = 0;
 };
+
+// The layer areas of a model alone, kept for as long as its shared mesh lives: adding a support then slices the
+// supports only, not a model of millions of triangles again. (Worker threads: under the lock.)
+std::vector<float> modelAreas(const std::shared_ptr<const rs::Mesh>& model, double z, double h, const std::atomic<bool>* cancel) {
+  struct Entry {
+    std::weak_ptr<const rs::Mesh> model;
+    double z, h;
+    std::vector<float> areas;
+  };
+  static std::mutex lock;
+  static std::vector<Entry> cache;
+  {
+    std::lock_guard<std::mutex> g(lock);
+    cache.erase(std::remove_if(cache.begin(), cache.end(), [](const Entry& e) { return e.model.expired(); }), cache.end());
+    for (const Entry& e : cache)
+      if (e.model.lock() == model && e.z == z && e.h == h) return e.areas;
+  }
+  rs::Mesh m = *model;
+  m.translate({0, 0, z});
+  std::vector<float> a = rs::layerAreas(m, h, cancel);
+  if (a.empty()) return a;
+  std::lock_guard<std::mutex> g(lock);
+  cache.push_back({model, z, h, a});
+  return a;
+}
 
 std::vector<LoadGroup> loadGroups(const Scene& scene, const std::function<bool(const ModelItem&)>& take) {
   std::vector<LoadGroup> groups;
@@ -3213,10 +3241,9 @@ std::vector<LoadGroup> loadGroups(const Scene& scene, const std::function<bool(c
       ++groups[static_cast<size_t>(at - keys.begin())].count;
       continue;
     }
+    if (!it.local) continue;
     keys.push_back(k);
-    LoadGroup g{placedCopy(it), 1};
-    g.mesh.append(scene.supportWorld(i));
-    groups.push_back(std::move(g));
+    groups.push_back({it.local, it.pl.position.z, scene.supportWorld(i), 1});
   }
   return groups;
 }
@@ -3225,12 +3252,12 @@ std::vector<LoadGroup> loadGroups(const Scene& scene, const std::function<bool(c
 // shortcut: models standing in one another count twice there, as overlapping shells do
 std::vector<float> groupAreas(const std::vector<LoadGroup>& groups, double h, const std::atomic<bool>* cancel) {
   std::vector<float> areas;
-  for (const LoadGroup& g : groups) {
-    const std::vector<float> a = rs::layerAreas(g.mesh, h, cancel);
-    if (cancel && *cancel) return {};
-    if (a.size() > areas.size()) areas.resize(a.size(), 0.f);
-    for (size_t k = 0; k < a.size(); ++k) areas[k] += a[k] * static_cast<float>(g.count);
-  }
+  for (const LoadGroup& g : groups)
+    for (const std::vector<float>& a : {modelAreas(g.model, g.z, h, cancel), rs::layerAreas(g.supports, h, cancel)}) {
+      if (cancel && *cancel) return {};
+      if (a.size() > areas.size()) areas.resize(a.size(), 0.f);
+      for (size_t k = 0; k < a.size(); ++k) areas[k] += a[k] * static_cast<float>(g.count);
+    }
   return areas;
 }
 
@@ -4351,21 +4378,25 @@ bool MainWindow::makeSupport(int i, const rs::Vec3& point, const rs::Vec3& norma
   pt.size = size;
   // the other supports of the model are in the way like the model itself: a new column goes round them, and its tip
   // may rest on one of them
-  std::vector<rs::Support> others = scene_.supportsWorld(i);
-  if (skip >= 0 && skip < static_cast<int>(others.size())) others.erase(others.begin() + skip);
-  if (supportTarget(i, rs::supportMesh(others), true)->build(pt, preset, out)) return true;
+  std::vector<size_t> leaveOut;
+  if (skip >= 0) leaveOut.push_back(static_cast<size_t>(skip));
+  if (supportTarget(i, true, std::move(leaveOut), true)->build(pt, preset, out)) return true;
   if (!quiet) statusBar()->showMessage(u8("Сюда поддержку не поставить: до платформы не дойти, а опереть на модель нельзя"), 5000);
   return false;
 }
 
-const rs::SupportBuilder* MainWindow::supportTarget(int i, rs::Mesh others, bool wait) {
+const rs::SupportBuilder* MainWindow::supportTarget(int i, bool withSupports, std::vector<size_t> leaveOut, bool wait) {
   const ModelItem& it = scene_.at(i);
-  auto same = [](const auto& a, const auto& b) {
-    return a.size() == b.size() && (a.empty() || std::memcmp(a.data(), b.data(), a.size() * sizeof(a[0])) == 0);
-  };
+  std::sort(leaveOut.begin(), leaveOut.end());
   const SupportTarget& k = supTarget_;
   if (!k.builder.valid() || k.model != i || k.base != it.base || std::memcmp(&k.pl, &it.pl, sizeof(rs::Placement)) != 0 ||
-      !same(k.others.v, others.v) || !same(k.others.t, others.t)) {
+      k.set != it.supports || k.withSupports != withSupports || k.leaveOut != leaveOut) {
+    std::vector<rs::Support> list;  // the supports in the way; their mesh is made in the background below
+    if (withSupports) {
+      const std::vector<rs::Support> all = scene_.supportsWorld(i);
+      for (size_t s = 0; s < all.size(); ++s)
+        if (!std::binary_search(leaveOut.begin(), leaveOut.end(), s)) list.push_back(all[s]);
+    }
     // a builder still being made is kept until it is done: letting it go would wait for it here
     if (k.builder.valid() && k.builder.wait_for(std::chrono::seconds(0)) != std::future_status::ready)
       supTargetsLeft_.push_back(k.builder);
@@ -4373,13 +4404,23 @@ const rs::SupportBuilder* MainWindow::supportTarget(int i, rs::Mesh others, bool
                                          [](const auto& f) { return f.wait_for(std::chrono::seconds(0)) == std::future_status::ready; }),
                           supTargetsLeft_.end());
     // the model placed as Scene::recompute places it (the same numbers as its `world`), with the other supports
-    auto make = [base = it.base, pl = it.pl, extra = others] {
-      rs::Mesh m = base->placed(pl);
-      const size_t modelTris = m.t.size();
-      m.append(extra);
-      return std::make_shared<const rs::SupportBuilder>(std::move(m), modelTris);
+    // the model's own builder (its big lookup grid) is made only when the model or its placement changed; the supports
+    // in the way get a small grid of their own on top of it, which is all a new support asks for
+    const SupportTarget& m = supModel_;
+    if (!m.builder.valid() || m.model != i || m.base != it.base || std::memcmp(&m.pl, &it.pl, sizeof(rs::Placement)) != 0) {
+      if (m.builder.valid() && m.builder.wait_for(std::chrono::seconds(0)) != std::future_status::ready)
+        supTargetsLeft_.push_back(m.builder);  // dropping it unfinished would wait for it here
+      auto model = [base = it.base, pl = it.pl] {  // placed as Scene::recompute places it (the numbers of its world)
+        return std::make_shared<const rs::SupportBuilder>(base->placed(pl));
+      };
+      supModel_ = {i, it.base, it.pl, nullptr, false, {}, std::async(std::launch::async, std::move(model)).share()};
+    }
+    auto make = [model = supModel_.builder, list = std::move(list)] {
+      const std::shared_ptr<const rs::SupportBuilder> b = model.get();
+      return list.empty() ? b : std::make_shared<const rs::SupportBuilder>(b->withObstacles(rs::supportMesh(list)));
     };
-    supTarget_ = {i, it.base, it.pl, std::move(others), std::async(std::launch::async, std::move(make)).share()};
+    supTarget_ = {i, it.base, it.pl, it.supports, withSupports, std::move(leaveOut),
+                  std::async(std::launch::async, std::move(make)).share()};
   }
   return wait ? supTarget_.builder.get().get() : nullptr;
 }
@@ -4388,7 +4429,7 @@ void MainWindow::prepareSupportTarget() {
   if (!modes_ || modes_->currentIndex() != kModeSupports) return;
   const int i = scene_.selected() >= 0 ? scene_.selected() : (scene_.count() > 0 ? 0 : -1);
   if (i < 0 || !scene_.at(i).visible) return;
-  supportTarget(i, rs::supportMesh(scene_.supportsWorld(i)), false);
+  supportTarget(i, true, {}, false);
 }
 
 // The direction a support's tip comes from: from the contact point towards its joint (outwards from the model).
@@ -4563,10 +4604,7 @@ void MainWindow::realignPickedSupports() {
     for (size_t k : places)
       if (k < list.size()) moving[k] = 1;
     // what is in the way: the model and the supports that stay (one lookup grid for all of them)
-    std::vector<rs::Support> staying;
-    for (size_t k = 0; k < list.size(); ++k)
-      if (!moving[k]) staying.push_back(list[k]);
-    const rs::SupportBuilder* target = supportTarget(model, rs::supportMesh(staying), true);
+    const rs::SupportBuilder* target = supportTarget(model, true, std::vector<size_t>(places.begin(), places.end()), true);
     std::vector<std::pair<size_t, rs::Support>> moved;
     for (size_t k = 0; k < list.size(); ++k) {
       if (!moving[k] || list[k].brace) continue;
@@ -4603,7 +4641,7 @@ void MainWindow::mergePickedSupports() {
     if (group.size() < 2) continue;
     // only the model is in the way (the supports joined are what is built)
     std::string why;
-    if (!supportTarget(model, {}, true)->merge(group, why)) {
+    if (!supportTarget(model, false, {}, true)->merge(group, why)) {
       // the reasons of the core, in the words of the program
       refused = why.find("too far") != std::string::npos ? u8("поддержки слишком далеко друг от друга или слишком низко")
                 : why.find("under the place") != std::string::npos ? u8("под местом схода модель")
@@ -4962,13 +5000,14 @@ bool MainWindow::buildManualSupport(int i, const QVector3D& point, const QVector
   s.kind = rs::SupportKind::Manual;
   s.size = *size;
   s.base = p;
-  out = supportTarget(i, rs::supportMesh(scene_.supportsWorld(i)), true)->straighten(rs::moveSupportTip(s, p, pn));
+  out = supportTarget(i, true, {}, true)->straighten(rs::moveSupportTip(s, p, pn));
   return true;
 }
 
 // The grey ghost of the support under the cursor. Made on every move: Qt merges the moves that come while one is
 // worked out, so a slow model only makes it come less often, and it always ends where the cursor stopped.
 void MainWindow::ghostSupport(int i, const QVector3D& point, const QVector3D& normal, bool thin, bool anySurface) {
+  const profile::Scope ghostNote("ghost");
   rs::Support s;
   if (!buildManualSupport(i, point, normal, thin, anySurface, s, true)) {
     view_->setSupportPreview({});

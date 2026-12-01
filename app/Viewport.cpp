@@ -1,4 +1,5 @@
 #include "Viewport.h"
+#include "Profile.h"
 
 #include <QApplication>
 #include <QCursor>
@@ -929,6 +930,13 @@ void Viewport::uploadPrepared() {
 
 void Viewport::paintGL() {
   if (!glReady_) return;
+  struct FrameNote {  // with RS_PROFILE: the whole frame, the GPU's part too
+    Viewport* v;
+    profile::Scope s{"frame"};
+    ~FrameNote() {
+      if (profile::on()) v->glFinish();
+    }
+  } frameNote{this};
   if (dirty_) rebuild();
   uploadPrepared();
   glClearColor(0.141f, 0.145f, 0.149f, 1.f);
@@ -1240,9 +1248,21 @@ void Viewport::paintLabels(QPainter& p) const {
   auto layOnFloor = [&](const QRectF& src, const V3& shift, double x, double y, double scale) {
     QPolygonF from, to;
     from << src.topLeft() << src.topRight() << src.bottomRight() << src.bottomLeft();
-    for (const QPointF& c : from)
-      to << project(vp, shift + V3(static_cast<float>(x + (c.x() - src.left()) * scale),
+    std::vector<V3> corners;
+    for (const QPointF& c : from) {
+      corners.push_back(shift + V3(static_cast<float>(x + (c.x() - src.left()) * scale),
                                    static_cast<float>(y - (c.y() - src.top()) * scale), 0.f));
+      to << project(vp, corners.back());
+    }
+    // drawn over the 3D picture: a label a model stands in front of (at a corner or the middle) is not shown
+    corners.push_back((corners[0] + corners[2]) * 0.5f);
+    for (const V3& w : corners) {
+      QVector3D hit;
+      const QPointF q = project(vp, w);
+      if (std::fabs(q.x()) < 1e5 && pickHit(q.toPoint(), &hit, nullptr, nullptr, true) >= 0 &&
+          (hit - eyePos()).length() < (w - eyePos()).length() - 0.5f)
+        return false;
+    }
     double area = 0;
     for (int i = 0; i < 4; ++i) {
       const QPointF &a = to[i], &b = to[(i + 1) % 4];
@@ -1296,10 +1316,14 @@ void Viewport::paintLabels(QPainter& p) const {
   p.setFont(small);
   static const char* names[3] = {"X", "Y", "Z"};
   for (int a = 0; a < 3; ++a) {
-    const QPointF pt =
-        project(vp, V3(-static_cast<float>(printer_.sizeX) / 2, -static_cast<float>(printer_.sizeY) / 2, 0.3f) +
-                        axisVec(a) * (originLen(printer_) * 1.2f));
+    const V3 at = V3(-static_cast<float>(printer_.sizeX) / 2, -static_cast<float>(printer_.sizeY) / 2, 0.3f) +
+                  axisVec(a) * (originLen(printer_) * 1.2f);
+    const QPointF pt = project(vp, at);
     if (std::fabs(pt.x()) > 1e5) continue;
+    // drawn over the 3D picture: a letter a model stands in front of is not shown
+    QVector3D hit;
+    if (pickHit(pt.toPoint(), &hit, nullptr, nullptr, true) >= 0 && (hit - eyePos()).length() < (at - eyePos()).length())
+      continue;
     const QVector4D c = axisColor(a, false);
     p.setPen(QColor::fromRgbF(c.x(), c.y(), c.z()));
     p.drawText(QRectF(pt.x() - 10, pt.y() - 8, 20, 16), Qt::AlignCenter, QString::fromLatin1(names[a]));
@@ -2475,6 +2499,7 @@ void Viewport::finishBand(Qt::KeyboardModifiers mods) {
 }
 
 void Viewport::mouseMoveEvent(QMouseEvent* e) {
+  const profile::Scope moveNote("move");
   pickMemo_ = PickMemo{};
   pickMemo_.on = !e->buttons();  // a hover changes neither the scene nor the camera until it is handled
   struct MemoOff {

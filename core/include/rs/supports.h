@@ -191,6 +191,9 @@ class SupportBuilder {
   // `modelTriangles`: how many of the first triangles are the model (the supports appended after them are in the
   // way of a new column, but straighten stands only on the model).
   explicit SupportBuilder(Mesh model, size_t modelTriangles = SIZE_MAX);
+  // The same model with `obstacles` (the supports standing on it) in the way as well: the lookup grid of the model is
+  // shared, only theirs is made, so a builder after each new support costs little next to a big model.
+  SupportBuilder withObstacles(Mesh obstacles) const;
   bool build(const SupportPoint& point, const AutoSupportPreset& preset, Support& out) const;
   // The support made straight: the column straight down from the end of its tip to the first surface of the model
   // below it (it then stands on the model) or to the plate. The tip stays as it is; a brace is returned as it is.
@@ -204,6 +207,7 @@ class SupportBuilder {
  private:
   struct Data;
   std::shared_ptr<const Data> d_;
+  std::shared_ptr<const Data> obstacles_;  // its mesh and grid, all of it in the way; null when none
 };
 
 // The point of the surface of `m` nearest to `p` (within `maxDist`) among the faces whose outward normal has
