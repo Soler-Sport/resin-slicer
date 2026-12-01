@@ -669,7 +669,11 @@ void Viewport::rebuild() {
     }
     next[base.get()] = std::move(g);
   }
+  // a std::async future waits for its task when destroyed: entries dropped while still being made are parked
+  for (auto& [mesh, b] : baseGpu_)
+    if (b.pending.valid()) dropped_.push_back(std::move(b.pending));
   baseGpu_ = std::move(next);
+  releaseDropped();
 
   // The faces of each model that lie on the plate (all three corners at z ~ 0, looking down), relative to its
   // position. Going over every triangle of every model after each change made a plate of copies lag: a copy takes
@@ -921,7 +925,14 @@ bool Viewport::preparing() const {
   return false;
 }
 
+void Viewport::releaseDropped() {
+  dropped_.erase(std::remove_if(dropped_.begin(), dropped_.end(),
+                                [](std::future<std::vector<float>>& f) { return f.wait_for(std::chrono::seconds(0)) == std::future_status::ready; }),
+                 dropped_.end());
+}
+
 void Viewport::uploadPrepared() {
+  releaseDropped();
   for (auto& [mesh, b] : baseGpu_) {
     if (!b.pending.valid() || b.pending.wait_for(std::chrono::seconds(0)) != std::future_status::ready) continue;
     b.gpu = upload(b.pending.get());
@@ -1098,7 +1109,10 @@ void Viewport::paintGL() {
       }
     }
     if (!d.empty()) {
-      selBox_ = upload(d);
+      if (d != selBoxData_) {  // only when a box or the preview changed
+        selBox_ = upload(d);
+        selBoxData_ = std::move(d);
+      }
       setModel(QMatrix4x4());
       draw(selBox_, GL_LINES, QVector4D(0.93f, 0.94f, 0.96f, 1.f), true);
     }
@@ -1610,15 +1624,14 @@ bool Viewport::pickSupport(const QPoint& p, int& model, int& index, std::pair<in
 
 constexpr size_t kPickChunk = 1024;  // triangles under one box
 
-const std::vector<rs::Box>& Viewport::pickChunksOf(const ModelItem& it) const {
+const std::vector<rs::Box>& Viewport::pickChunksOf(const std::shared_ptr<const rs::Mesh>& mesh) const {
   // in the model's own coordinates: copies share the boxes, and a model that moves keeps them
   pickChunks_.erase(std::remove_if(pickChunks_.begin(), pickChunks_.end(), [](const PickChunks& c) { return c.local.expired(); }),
                     pickChunks_.end());
   for (const PickChunks& c : pickChunks_)
-    if (c.local.lock() == it.local) return c.boxes;
-  if (pickChunks_.size() >= 16) pickChunks_.erase(pickChunks_.begin());
-  PickChunks c{it.local, {}};
-  const rs::Mesh& m = *it.local;
+    if (c.local.lock() == mesh) return c.boxes;
+  PickChunks c{mesh, {}};
+  const rs::Mesh& m = *mesh;
   c.boxes.resize((m.t.size() + kPickChunk - 1) / kPickChunk);
   rs::parallelFor(c.boxes.size(), 16, [&](size_t lo, size_t hi) {
     for (size_t b = lo; b < hi; ++b)
@@ -1652,7 +1665,7 @@ int Viewport::pickHit(const QPoint& p, QVector3D* hit, QVector3D* normal, int* t
     std::mutex found;
     const double t0 = tBest;
     const size_t runs = (m.t.size() + kPickChunk - 1) / kPickChunk;
-    rs::parallelFor(runs, 16, [&](size_t runBegin, size_t runEnd) {
+    rs::parallelFor(runs, 128, [&](size_t runBegin, size_t runEnd) {
       double localT = t0;
       int localTri = -1;
       rs::Vec3 localN;
@@ -1696,8 +1709,8 @@ int Viewport::pickHit(const QPoint& p, QVector3D* hit, QVector3D* normal, int* t
     int modelTri = -1;
     rs::Vec3 modelN;
     // the shared mesh with the ray moved into its coordinates: the same hit, no moved copy of the model made
-    if (boxHit && it.local) scan(*it.local, o - it.pl.position, modelT, modelN, modelTri, &pickChunksOf(it));
-    if (sup) scan(*it.supports->mesh, o - Scene::supportShift(it), modelT, modelN, modelTri, nullptr);
+    if (boxHit && it.local) scan(*it.local, o - it.pl.position, modelT, modelN, modelTri, &pickChunksOf(it.local));
+    if (sup) scan(*it.supports->mesh, o - Scene::supportShift(it), modelT, modelN, modelTri, &pickChunksOf(it.supports->mesh));
     if (modelT < bestT) {
       bestT = modelT;
       bestN = modelN;
