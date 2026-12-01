@@ -6,6 +6,8 @@
 #include <QObject>
 #include <QString>
 #include <QStringList>
+#include <atomic>
+#include <functional>
 #include <limits>
 #include <memory>
 #include <string>
@@ -84,6 +86,22 @@ struct ModelItem {
 // The visible models of the current plate for slicing: copies (the same shared mesh, height and supports) as one
 // shape with the XY offset of each.
 std::vector<rs::SliceJobInput::Shape> sliceShapes(const class Scene& scene);
+
+// The one rule for "a copy": the same shared mesh, the same height and the same supports (wherever in XY).
+bool sameCopy(const ModelItem& a, const ModelItem& b);
+
+// Models with the same layers: copies have them wherever they stand, so one of them is sliced and counted as many
+// times.
+struct LoadGroup {
+  std::shared_ptr<const rs::Mesh> model;  // ModelItem::local of one of the copies
+  double z = 0;                            // where it stands: local moved up by this
+  std::shared_ptr<const rs::Mesh> supports;  // its supports (null: none); layer areas do not depend on XY
+  int count = 0;
+};
+// The visible models `take` accepts, grouped by sameCopy.
+std::vector<LoadGroup> loadGroups(const class Scene& scene, const std::function<bool(const ModelItem&)>& take);
+// The cured area of every layer of the groups together, mm²; nothing when cancelled.
+std::vector<float> groupAreas(const std::vector<LoadGroup>& groups, double h, const std::atomic<bool>* cancel);
 
 // world() of a model, added to `to` or as a copy, without keeping it in the model: for whole-plate meshes and work
 // on many models at once, which would otherwise leave every copy holding its own moved mesh.

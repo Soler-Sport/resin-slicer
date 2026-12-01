@@ -3,10 +3,12 @@
 
 #include <algorithm>
 #include <cmath>
+#include <mutex>
 
 #include "rs/job.h"
 #include "rs/boolean.h"
 #include "rs/meshcut.h"
+#include "rs/slicer.h"
 
 namespace {
 
@@ -464,21 +466,15 @@ void appendPlaced(rs::Mesh& to, const ModelItem& m) {
 
 std::vector<rs::SliceJobInput::Shape> sliceShapes(const Scene& scene) {
   std::vector<rs::SliceJobInput::Shape> shapes;
-  struct Key {
-    const rs::Mesh* local;
-    double z;
-    const SupportSet* supports;
-  };
-  std::vector<Key> keys;
+  std::vector<const ModelItem*> firsts;  // of each shape: the copy the others are compared with
   for (int i = 0; i < scene.count(); ++i) {
     const ModelItem& m = scene.at(i);
     if (!m.visible || !m.local) continue;
     const rs::Vec2 at{m.pl.position.x, m.pl.position.y};
-    const Key k{m.local.get(), m.pl.position.z, m.supports.get()};
     size_t g = 0;
-    while (g < keys.size() && !(keys[g].local == k.local && std::fabs(keys[g].z - k.z) < 1e-9 && keys[g].supports == k.supports)) ++g;
-    if (g == keys.size()) {
-      keys.push_back(k);
+    while (g < firsts.size() && !sameCopy(*firsts[g], m)) ++g;
+    if (g == firsts.size()) {
+      firsts.push_back(&m);
       rs::SliceJobInput::Shape s;
       s.mesh = *m.local;
       s.mesh.translate({0, 0, m.pl.position.z});
@@ -490,6 +486,69 @@ std::vector<rs::SliceJobInput::Shape> sliceShapes(const Scene& scene) {
     shapes[g].offsets.push_back(at);
   }
   return shapes;
+}
+
+bool sameCopy(const ModelItem& a, const ModelItem& b) {
+  return a.local == b.local && std::fabs(a.pl.position.z - b.pl.position.z) < 1e-9 && a.supports == b.supports;
+}
+
+namespace {
+
+// The layer areas of a model alone, kept for as long as its shared mesh lives: adding a support then slices the
+// supports only, not a model of millions of triangles again. (Worker threads: under the lock.)
+std::vector<float> modelAreas(const std::shared_ptr<const rs::Mesh>& model, double z, double h, const std::atomic<bool>* cancel) {
+  struct Entry {
+    std::weak_ptr<const rs::Mesh> model;
+    double z, h;
+    std::vector<float> areas;
+  };
+  static std::mutex lock;
+  static std::vector<Entry> cache;
+  {
+    std::lock_guard<std::mutex> g(lock);
+    cache.erase(std::remove_if(cache.begin(), cache.end(), [](const Entry& e) { return e.model.expired(); }), cache.end());
+    for (const Entry& e : cache)
+      if (e.model.lock() == model && e.z == z && e.h == h) return e.areas;
+  }
+  rs::Mesh m = *model;
+  m.translate({0, 0, z});
+  std::vector<float> a = rs::layerAreas(m, h, cancel);
+  if (a.empty()) return a;
+  std::lock_guard<std::mutex> g(lock);
+  cache.push_back({model, z, h, a});
+  return a;
+}
+
+}  // namespace
+
+std::vector<LoadGroup> loadGroups(const Scene& scene, const std::function<bool(const ModelItem&)>& take) {
+  std::vector<LoadGroup> groups;
+  std::vector<const ModelItem*> firsts;  // of each group
+  for (int i = 0; i < scene.count(); ++i) {
+    const ModelItem& it = scene.at(i);
+    if (!it.visible || !take(it) || !it.local) continue;
+    size_t g = 0;
+    while (g < groups.size() && !sameCopy(*firsts[g], it)) ++g;
+    if (g < groups.size()) {
+      ++groups[g].count;
+      continue;
+    }
+    firsts.push_back(&it);
+    groups.push_back({it.local, it.pl.position.z, it.supports ? it.supports->mesh : nullptr, 1});
+  }
+  return groups;
+}
+
+// shortcut: models standing in one another count twice there, as overlapping shells do
+std::vector<float> groupAreas(const std::vector<LoadGroup>& groups, double h, const std::atomic<bool>* cancel) {
+  std::vector<float> areas;
+  for (const LoadGroup& g : groups)
+    for (const std::vector<float>& a : {modelAreas(g.model, g.z, h, cancel), g.supports ? modelAreas(g.supports, 0, h, cancel) : std::vector<float>{}}) {
+      if (cancel && *cancel) return {};
+      if (a.size() > areas.size()) areas.resize(a.size(), 0.f);
+      for (size_t k = 0; k < a.size(); ++k) areas[k] += a[k] * static_cast<float>(g.count);
+    }
+  return areas;
 }
 
 rs::Mesh placedCopy(const ModelItem& m) {

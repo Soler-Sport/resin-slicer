@@ -842,6 +842,36 @@ TEST(project_file_brings_everything_back) {
   CHECK(!r.loadProject(path, &back, &err));
 }
 
+TEST(load_groups_count_copies_only) {
+  const auto all = [](const ModelItem&) { return true; };
+  Scene s;
+  addBox(s);
+  const int copy = s.duplicate(0);
+  CHECK(sameCopy(s.at(0), s.at(copy)));
+  std::vector<LoadGroup> g = loadGroups(s, all);
+  CHECK(g.size() == 1 && g[0].count == 2);
+
+  addBox(s);  // another model with the same box and triangle count: not a copy
+  CHECK(!sameCopy(s.at(0), s.at(2)));
+  g = loadGroups(s, all);
+  CHECK(g.size() == 2 && g[0].count + g[1].count == 3);
+
+  s.select(copy);  // turned copy: its own layers
+  s.rotateSelected(rs::Mat3::rotationZ(45), s.at(copy).box.center());
+  CHECK(!sameCopy(s.at(0), s.at(copy)));
+  g = loadGroups(s, all);
+  CHECK(g.size() == 3);
+  CHECK(loadGroups(s, [](const ModelItem& m) { return m.selected; }).size() == 1);
+
+  // copies are counted: two cubes of one shape have twice the area of one
+  Scene one;
+  addBox(one);
+  const std::vector<float> a1 = groupAreas(loadGroups(one, all), 0.1, nullptr);
+  one.duplicate(0);
+  const std::vector<float> a2 = groupAreas(loadGroups(one, all), 0.1, nullptr);
+  CHECK(!a1.empty() && a1.size() == a2.size() && std::fabs(a2[0] - 2 * a1[0]) < 1e-3);
+}
+
 int main() {
   std::setvbuf(stdout, nullptr, _IONBF, 0);  // a crash must not take the name of the test it happened in with it
   int ran = 0;
