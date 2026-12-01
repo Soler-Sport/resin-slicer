@@ -902,12 +902,12 @@ void MainWindow::plateMenu(int p, const QPoint& globalPos) {
   if (p >= 0) {
     menu.addSection(u8("%1 · моделей: %2").arg(scene_.plateName(p)).arg(scene_.plateModelCount(p)));
     if (p != scene_.currentPlate()) {
-      menu.addAction(u8("Сделать текущим"), this, [this, p] { scene_.setCurrentPlate(p); });
-      QAction* move = menu.addAction(u8("Перенести сюда выбранные модели"), this, [this, p] { scene_.moveSelectedToPlate(p); });
+      menu.addAction(u8("Сделать текущим"), this, [this, p] { if (!supportBusy()) scene_.setCurrentPlate(p); });
+      QAction* move = menu.addAction(u8("Перенести сюда выбранные модели"), this, [this, p] { if (!supportBusy()) scene_.moveSelectedToPlate(p); });
       move->setEnabled(scene_.selectedCount() > 0);
     }
     menu.addAction(scene_.plateCount() > 1 ? u8("Удалить стол") : u8("Очистить стол"), this,
-                   [this, p] { scene_.removePlate(p); });
+                   [this, p] { if (!supportBusy()) scene_.removePlate(p); });
     menu.addSeparator();
   }
   menu.addAction(makeIcon(Ico::Plate, 16), u8("Добавить стол"), this, [this] { scene_.addPlate(); });
@@ -1694,10 +1694,12 @@ void MainWindow::buildCommands() {
 
   // Edit
   addCmd(mEdit, gEdit, "edit.undo", u8("Отменить"), "Ctrl+Z", [this] {
+    if (supportBusy()) return;
     toast_->hide();
     if (!scene_.undo()) statusBar()->showMessage(u8("Нечего отменять"), 3000);
   });
   addCmd(mEdit, gEdit, "edit.redo", u8("Повторить"), "Ctrl+Y", [this] {
+    if (supportBusy()) return;
     toast_->hide();
     if (!scene_.redo()) statusBar()->showMessage(u8("Нечего повторять"), 3000);
   });
@@ -1718,7 +1720,7 @@ void MainWindow::buildCommands() {
       deletePickedSupports();
       return;
     }
-    if (need()) scene_.removeSelected();
+    if (need() && !supportBusy()) scene_.removeSelected();
   });
   addCmd(mEdit, gEdit, "edit.selectAll", u8("Выбрать всё"), "Ctrl+A", [this] {
     if (view_->supportEdit()) view_->selectAllSupports();  // editing supports: all of them
@@ -1727,19 +1729,23 @@ void MainWindow::buildCommands() {
   mEdit->addSeparator();
   addCmd(mEdit, gEdit, "plate.add", u8("Добавить стол"), "", [this] { scene_.addPlate(); });
   addCmd(mEdit, gEdit, "plate.next", u8("Следующий стол"), "Ctrl+PgDown",
-         [this] { scene_.setCurrentPlate((scene_.currentPlate() + 1) % scene_.plateCount()); });
+         [this] {
+           if (!supportBusy()) scene_.setCurrentPlate((scene_.currentPlate() + 1) % scene_.plateCount());
+         });
   addCmd(mEdit, gEdit, "plate.prev", u8("Предыдущий стол"), "Ctrl+PgUp", [this] {
-    scene_.setCurrentPlate((scene_.currentPlate() + scene_.plateCount() - 1) % scene_.plateCount());
+    if (!supportBusy()) scene_.setCurrentPlate((scene_.currentPlate() + scene_.plateCount() - 1) % scene_.plateCount());
   });
   addCmd(mEdit, gEdit, "plate.moveNext", u8("Перенести выбранные на следующий стол"), "", [this, need] {
-    if (!need()) return;
+    if (!need() || supportBusy()) return;
     if (scene_.plateCount() < 2) {  // the only plate: a second one is made for the models
       scene_.addPlate();
       scene_.setCurrentPlate(0);
     }
     scene_.moveSelectedToPlate((scene_.currentPlate() + 1) % scene_.plateCount());
   });
-  addCmd(mEdit, gEdit, "plate.remove", u8("Удалить текущий стол"), "", [this] { scene_.removePlate(scene_.currentPlate()); });
+  addCmd(mEdit, gEdit, "plate.remove", u8("Удалить текущий стол"), "", [this] {
+    if (!supportBusy()) scene_.removePlate(scene_.currentPlate());
+  });
 
   // Model
   addCmd(mModel, gModel, "tool.select", u8("Выделение"), "", [this] { setTool(Viewport::Tool::None); });
@@ -4254,6 +4260,13 @@ void MainWindow::refreshSupportInfo() {
   fit();
 }
 
+// The auto-support job applies its results by row: what renumbers the rows waits for it.
+bool MainWindow::supportBusy() {
+  if (!supportJob_) return false;
+  statusBar()->showMessage(u8("Дождитесь окончания текущей операции"), 4000);
+  return true;
+}
+
 void MainWindow::runAutoSupports() {
   if (supportJob_) {
     statusBar()->showMessage(u8("Поддержки уже считаются"), 3000);
@@ -4339,14 +4352,14 @@ void MainWindow::supportTick() {
   }
   int total = 0, cancelled = 0, models = 0;
   for (SupportJob::Task& t : job->tasks) {
-    // the model may have been removed (rows shift, and a copy of the same mesh stands there), moved, turned or
-    // rescaled meanwhile: then its supports are dropped
+    // the model may have been removed, turned or rescaled meanwhile: then its supports are dropped (rows do not shift:
+    // see supportBusy)
     if (t.row >= scene_.count()) continue;
     const ModelItem& m = scene_.at(t.row);
     const SupportSet& s = *t.set;
     if (m.base != t.base || m.pl.rotationDeg.x != s.rotationDeg.x || m.pl.rotationDeg.y != s.rotationDeg.y ||
         m.pl.rotationDeg.z != s.rotationDeg.z || m.pl.scale.x != s.scale.x || m.pl.scale.y != s.scale.y ||
-        m.pl.scale.z != s.scale.z || m.lift != s.lift || m.pl.position.x != s.x || m.pl.position.y != s.y)
+        m.pl.scale.z != s.scale.z || m.lift != s.lift)
       continue;
     total += s.report.total();
     for (int c : s.report.cancelled) cancelled += c;
