@@ -461,6 +461,7 @@ MainWindow::MainWindow() {
   }
   connect(&scene_, &Scene::changed, this, [this] {
     dirty_ = true;
+    ++sceneRev_;  // part of the film-load key: a turned model keeps its box and counts
     prepareSupportTarget();  // the model or its supports may have changed: the ghost will want the new ones
     refreshList();
     refreshFields();
@@ -901,12 +902,12 @@ void MainWindow::plateMenu(int p, const QPoint& globalPos) {
   if (p >= 0) {
     menu.addSection(u8("%1 · моделей: %2").arg(scene_.plateName(p)).arg(scene_.plateModelCount(p)));
     if (p != scene_.currentPlate()) {
-      menu.addAction(u8("Сделать текущим"), this, [this, p] { scene_.setCurrentPlate(p); });
-      QAction* move = menu.addAction(u8("Перенести сюда выбранные модели"), this, [this, p] { scene_.moveSelectedToPlate(p); });
+      menu.addAction(u8("Сделать текущим"), this, [this, p] { if (!supportBusy()) scene_.setCurrentPlate(p); });
+      QAction* move = menu.addAction(u8("Перенести сюда выбранные модели"), this, [this, p] { if (!supportBusy()) scene_.moveSelectedToPlate(p); });
       move->setEnabled(scene_.selectedCount() > 0);
     }
     menu.addAction(scene_.plateCount() > 1 ? u8("Удалить стол") : u8("Очистить стол"), this,
-                   [this, p] { scene_.removePlate(p); });
+                   [this, p] { if (!supportBusy()) scene_.removePlate(p); });
     menu.addSeparator();
   }
   menu.addAction(makeIcon(Ico::Plate, 16), u8("Добавить стол"), this, [this] { scene_.addPlate(); });
@@ -1693,10 +1694,12 @@ void MainWindow::buildCommands() {
 
   // Edit
   addCmd(mEdit, gEdit, "edit.undo", u8("Отменить"), "Ctrl+Z", [this] {
+    if (supportBusy()) return;
     toast_->hide();
     if (!scene_.undo()) statusBar()->showMessage(u8("Нечего отменять"), 3000);
   });
   addCmd(mEdit, gEdit, "edit.redo", u8("Повторить"), "Ctrl+Y", [this] {
+    if (supportBusy()) return;
     toast_->hide();
     if (!scene_.redo()) statusBar()->showMessage(u8("Нечего повторять"), 3000);
   });
@@ -1717,7 +1720,7 @@ void MainWindow::buildCommands() {
       deletePickedSupports();
       return;
     }
-    if (need()) scene_.removeSelected();
+    if (need() && !supportBusy()) scene_.removeSelected();
   });
   addCmd(mEdit, gEdit, "edit.selectAll", u8("Выбрать всё"), "Ctrl+A", [this] {
     if (view_->supportEdit()) view_->selectAllSupports();  // editing supports: all of them
@@ -1726,19 +1729,23 @@ void MainWindow::buildCommands() {
   mEdit->addSeparator();
   addCmd(mEdit, gEdit, "plate.add", u8("Добавить стол"), "", [this] { scene_.addPlate(); });
   addCmd(mEdit, gEdit, "plate.next", u8("Следующий стол"), "Ctrl+PgDown",
-         [this] { scene_.setCurrentPlate((scene_.currentPlate() + 1) % scene_.plateCount()); });
+         [this] {
+           if (!supportBusy()) scene_.setCurrentPlate((scene_.currentPlate() + 1) % scene_.plateCount());
+         });
   addCmd(mEdit, gEdit, "plate.prev", u8("Предыдущий стол"), "Ctrl+PgUp", [this] {
-    scene_.setCurrentPlate((scene_.currentPlate() + scene_.plateCount() - 1) % scene_.plateCount());
+    if (!supportBusy()) scene_.setCurrentPlate((scene_.currentPlate() + scene_.plateCount() - 1) % scene_.plateCount());
   });
   addCmd(mEdit, gEdit, "plate.moveNext", u8("Перенести выбранные на следующий стол"), "", [this, need] {
-    if (!need()) return;
+    if (!need() || supportBusy()) return;
     if (scene_.plateCount() < 2) {  // the only plate: a second one is made for the models
       scene_.addPlate();
       scene_.setCurrentPlate(0);
     }
     scene_.moveSelectedToPlate((scene_.currentPlate() + 1) % scene_.plateCount());
   });
-  addCmd(mEdit, gEdit, "plate.remove", u8("Удалить текущий стол"), "", [this] { scene_.removePlate(scene_.currentPlate()); });
+  addCmd(mEdit, gEdit, "plate.remove", u8("Удалить текущий стол"), "", [this] {
+    if (!supportBusy()) scene_.removePlate(scene_.currentPlate());
+  });
 
   // Model
   addCmd(mModel, gModel, "tool.select", u8("Выделение"), "", [this] { setTool(Viewport::Tool::None); });
@@ -3193,7 +3200,7 @@ namespace {
 struct LoadGroup {
   std::shared_ptr<const rs::Mesh> model;  // ModelItem::local of one of the copies
   double z = 0;                            // where it stands: local moved up by this
-  rs::Mesh supports;                       // its supports where they stand
+  std::shared_ptr<const rs::Mesh> supports;  // its supports (null: none); layer areas do not depend on XY
   int count = 0;
 };
 
@@ -3224,26 +3231,20 @@ std::vector<float> modelAreas(const std::shared_ptr<const rs::Mesh>& model, doub
 
 std::vector<LoadGroup> loadGroups(const Scene& scene, const std::function<bool(const ModelItem&)>& take) {
   std::vector<LoadGroup> groups;
-  std::vector<QString> keys;
+  std::vector<const SupportSet*> sets;  // of each group; copies: the same mesh, height and supports (as sliceShapes)
   for (int i = 0; i < scene.count(); ++i) {
     const ModelItem& it = scene.at(i);
-    if (!it.visible || !take(it)) continue;
-    const rs::Placement& pl = it.pl;
-    // the mesh by what it is (one file loaded 18 times gives 18 meshes, all the same), the supports by their set
-    const rs::Box mb = it.base ? it.base->bounds() : rs::Box{};
-    const QString k = QString("%1 %2 %3 %4 | %5 %6 %7 %8 %9 %10 %11 | %12")
-                          .arg(it.base ? it.base->t.size() : 0).arg(mb.mx.x - mb.mn.x).arg(mb.mx.y - mb.mn.y)
-                          .arg(mb.mx.z - mb.mn.z).arg(pl.rotationDeg.x).arg(pl.rotationDeg.y).arg(pl.rotationDeg.z)
-                          .arg(pl.scale.x).arg(pl.scale.y).arg(pl.scale.z).arg(it.lift)
-                          .arg(reinterpret_cast<quintptr>(it.supports.get()));
-    const auto at = std::find(keys.begin(), keys.end(), k);
-    if (at != keys.end()) {
-      ++groups[static_cast<size_t>(at - keys.begin())].count;
+    if (!it.visible || !take(it) || !it.local) continue;
+    size_t g = 0;
+    while (g < groups.size() && !(groups[g].model == it.local && std::fabs(groups[g].z - it.pl.position.z) < 1e-9 &&
+                                  sets[g] == it.supports.get()))
+      ++g;
+    if (g < groups.size()) {
+      ++groups[g].count;
       continue;
     }
-    if (!it.local) continue;
-    keys.push_back(k);
-    groups.push_back({it.local, it.pl.position.z, scene.supportWorld(i), 1});
+    sets.push_back(it.supports.get());
+    groups.push_back({it.local, it.pl.position.z, it.supports ? it.supports->mesh : nullptr, 1});
   }
   return groups;
 }
@@ -3253,7 +3254,7 @@ std::vector<LoadGroup> loadGroups(const Scene& scene, const std::function<bool(c
 std::vector<float> groupAreas(const std::vector<LoadGroup>& groups, double h, const std::atomic<bool>* cancel) {
   std::vector<float> areas;
   for (const LoadGroup& g : groups)
-    for (const std::vector<float>& a : {modelAreas(g.model, g.z, h, cancel), rs::layerAreas(g.supports, h, cancel)}) {
+    for (const std::vector<float>& a : {modelAreas(g.model, g.z, h, cancel), g.supports ? modelAreas(g.supports, 0, h, cancel) : std::vector<float>{}}) {
       if (cancel && *cancel) return {};
       if (a.size() > areas.size()) areas.resize(a.size(), 0.f);
       for (size_t k = 0; k < a.size(); ++k) areas[k] += a[k] * static_cast<float>(g.count);
@@ -3349,9 +3350,9 @@ void MainWindow::refreshStatus() {
   ovProject_->setText(shownProjectName());
   // the film load: exact from a slice of this very scene, otherwise estimated from the contours in the background a
   // moment after the scene stops changing (a model being dragged is not sliced at every step)
-  const QString key = QString("%1 %2 %3 %4 %5 %6 %7 %8 %9")
+  const QString key = QString("%1 %2 %3 %4 %5 %6 %7 %8 %9 %10")
                           .arg(b.mn.x).arg(b.mn.y).arg(b.mn.z).arg(b.mx.x).arg(b.mx.y).arg(b.mx.z)
-                          .arg(tris + supportTris).arg(p.layerHeight).arg(static_cast<int>(state_.printer.film));
+                          .arg(tris + supportTris).arg(sceneRev_).arg(p.layerHeight).arg(static_cast<int>(state_.printer.film));
   if (key != loadKey_) {
     loadKey_ = key;
     liveKgf_ = -1;
@@ -4259,6 +4260,13 @@ void MainWindow::refreshSupportInfo() {
   fit();
 }
 
+// The auto-support job applies its results by row: what renumbers the rows waits for it.
+bool MainWindow::supportBusy() {
+  if (!supportJob_) return false;
+  statusBar()->showMessage(u8("Дождитесь окончания текущей операции"), 4000);
+  return true;
+}
+
 void MainWindow::runAutoSupports() {
   if (supportJob_) {
     statusBar()->showMessage(u8("Поддержки уже считаются"), 3000);
@@ -4344,7 +4352,8 @@ void MainWindow::supportTick() {
   }
   int total = 0, cancelled = 0, models = 0;
   for (SupportJob::Task& t : job->tasks) {
-    // the model may have been removed, turned or rescaled meanwhile: then its supports are dropped
+    // the model may have been removed, turned or rescaled meanwhile: then its supports are dropped (rows do not shift:
+    // see supportBusy)
     if (t.row >= scene_.count()) continue;
     const ModelItem& m = scene_.at(t.row);
     const SupportSet& s = *t.set;

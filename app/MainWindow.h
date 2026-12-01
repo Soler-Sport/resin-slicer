@@ -297,6 +297,7 @@ class MainWindow : public QMainWindow {
   std::shared_ptr<LoadState> load_;
   struct SupportJob;
   std::shared_ptr<SupportJob> supportJob_;
+  bool supportBusy();  // the support job runs: says so, and the caller does nothing that renumbers models
   rs::SupportCatalog supportCat_, supportCatDefault_;  // as edited, and as the files give it
   QStackedWidget* rightStack_ = nullptr;
   QComboBox *supPreset_ = nullptr, *supSize_ = nullptr;
@@ -407,6 +408,7 @@ class MainWindow : public QMainWindow {
   QTimer* loadTimer_ = nullptr;
   std::vector<std::future<void>> loadJobs_;
   std::shared_ptr<std::atomic<bool>> loadCancel_;  // of the newest run
+  int sceneRev_ = 0;                               // counts Scene::changed
   QString loadKey_;                                // what the scene was when the newest run started
   double liveKgf_ = -1;                            // its result, -1 while there is none
   int liveLayer_ = -1;
