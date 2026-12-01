@@ -2538,6 +2538,20 @@ TEST(the_tip_goes_into_the_model_as_far_as_asked) {
   CHECK(std::fabs(supportMesh({s}).bounds().mx.z - 10.0) < 1e-9);
 }
 
+// A bar that starts outside the model's box and crosses a wall far from the walk's first cells.
+TEST(braces_see_a_wall_met_from_outside_the_model_box) {
+  Mesh model = Mesh::makeBox(0.2, 3, 30);
+  model.translate({1, 3.5, 0});  // the wall: x 0.9..1.1, y 2..5
+  for (const Vec3& corner : {Vec3{0, 0, 0}, Vec3{10, 10, 0}}) {
+    Mesh tiny = Mesh::makeBox(0.2, 0.2, 1);  // only to give the model a box 0..10 wide
+    tiny.translate(corner);
+    model.append(tiny);
+  }
+  BraceOptions o;
+  o.cross = false;
+  CHECK(makeBraces(model, {testPillar(-5, 0.5, 20), testPillar(5, 5.5, 20)}, o).empty());
+}
+
 TEST(braces_join_only_the_supports_asked_for) {
   std::vector<Support> ss(3);
   for (int i = 0; i < 3; ++i) {
