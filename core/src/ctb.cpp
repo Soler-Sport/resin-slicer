@@ -403,7 +403,7 @@ bool writeCtb5(const std::string& path, const CtbWriteInput& in, std::string& er
     f.put<uint32_t>(0);
   }
 
-  std::ofstream out(rs::fsPath(path), std::ios::binary | std::ios::trunc);
+  std::ofstream out(rs::fsPath(path + ".part"), std::ios::binary | std::ios::trunc);
   if (!out) {
     err = "cannot create file: " + path;
     return false;
@@ -459,11 +459,8 @@ bool writeCtb5(const std::string& path, const CtbWriteInput& in, std::string& er
   Out tail;
   tail.put<uint32_t>(crc);
   write(tail.b);
-  if (!out) {
-    err = "write failed: " + path;
-    return false;
-  }
-  return true;
+  out.close();
+  return rs::commitPart(path, static_cast<bool>(out), err);
 }
 
 // --------------------------------------------------------------------- reader

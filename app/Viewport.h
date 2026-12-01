@@ -276,7 +276,7 @@ class Viewport : public QOpenGLWidget, protected QOpenGLFunctions {
     std::vector<rs::Box> boxes;
   };
   mutable std::vector<PickChunks> pickChunks_;
-  const std::vector<rs::Box>& pickChunksOf(const ModelItem& it) const;
+  const std::vector<rs::Box>& pickChunksOf(const std::shared_ptr<const rs::Mesh>& mesh) const;
   // The support of the current plate drawn nearest under the cursor: model and index in its list; false if none.
   bool pickSupport(const QPoint& p, int& model, int& index, std::pair<int, int> skip = {-1, -1}) const;
   // The hole of the current plate whose centre is nearest the cursor on screen; false if none is close.
@@ -309,6 +309,7 @@ class Viewport : public QOpenGLWidget, protected QOpenGLFunctions {
   bool freeOverlap_ = true;
   std::unique_ptr<OverlapGuard> guard_;  // of the drag in progress
   bool guardStartsClear_ = true;         // models overlapping when the drag began may be moved apart freely
+  std::vector<float> selBoxData_;  // what selBox_ holds now
   Gpu selBox_;  // corner marks of the bounding boxes of the selected models, rebuilt every frame
   // the faces of a model that lie on the plate (drawn green), relative to its position: copies (the same mesh,
   // turn, scale and height) share one buffer, made once and not again after a move
@@ -344,6 +345,8 @@ class Viewport : public QOpenGLWidget, protected QOpenGLFunctions {
     Gpu gpu;  // smooth vertex normals; the facets come from the shader (faceNormals)
     std::future<std::vector<float>> pending;  // a big mesh: its vertex data is made on another thread, drawn once ready
   };
+  std::vector<std::future<std::vector<float>>> dropped_;  // of meshes removed while still being made
+  void releaseDropped();
   void uploadPrepared();  // the meshes whose vertex data has come since the last frame
   std::map<const rs::Mesh*, BaseGpu> baseGpu_;
   const Gpu& solidGpu(BaseGpu& b);  // the buffer that suits the current light and shading

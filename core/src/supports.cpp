@@ -252,10 +252,24 @@ class TriGrid {
     };
     // Only the cells the segment passes over, seen from above: a triangle it crosses lies in one of them (each
     // triangle is in every cell its bounds reach). The box of cells around a slanted segment held hundreds more.
-    const double x0 = (a.x - box_.mn.x) / cell_, y0 = (a.y - box_.mn.y) / cell_;
-    const double dx = (b.x - box_.mn.x) / cell_ - x0, dy = (b.y - box_.mn.y) / cell_ - y0;
-    int ix = cx(a.x), iy = cy(a.y);
-    const int jx = cx(b.x), jy = cy(b.y), sx = dx > 0 ? 1 : -1, sy = dy > 0 ? 1 : -1;
+    // The walk runs on the part of the segment inside the grid box: from outside, the clamped cell and the real
+    // point disagree and cells would be skipped. A triangle outside the box does not exist, so the rest needs none.
+    double t0 = 0, t1 = 1;
+    for (int k = 0; k < 2; ++k) {
+      const double p = k ? a.y : a.x, d = k ? dir.y : dir.x, lo = k ? box_.mn.y : box_.mn.x, hi = k ? box_.mx.y : box_.mx.x;
+      if (d == 0) {
+        if (p < lo || p > hi) return false;
+        continue;
+      }
+      t0 = std::max(t0, std::min((lo - p) / d, (hi - p) / d));
+      t1 = std::min(t1, std::max((lo - p) / d, (hi - p) / d));
+    }
+    if (t0 > t1) return false;
+    const Vec3 wa = a + dir * t0, wb = a + dir * t1;
+    const double x0 = (wa.x - box_.mn.x) / cell_, y0 = (wa.y - box_.mn.y) / cell_;
+    const double dx = (wb.x - box_.mn.x) / cell_ - x0, dy = (wb.y - box_.mn.y) / cell_ - y0;
+    int ix = cx(wa.x), iy = cy(wa.y);
+    const int jx = cx(wb.x), jy = cy(wb.y), sx = dx > 0 ? 1 : -1, sy = dy > 0 ? 1 : -1;
     constexpr double kNever = 1e300;
     const double stepX = dx != 0 ? 1 / std::fabs(dx) : kNever, stepY = dy != 0 ? 1 / std::fabs(dy) : kNever;
     double nextX = dx != 0 ? (std::floor(x0) + (sx > 0 ? 1 : 0) - x0) / dx : kNever;

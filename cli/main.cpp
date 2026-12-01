@@ -165,6 +165,17 @@ int cmdLayer(const char* path, int index, const char* outPath) {
   return f ? 0 : 1;
 }
 
+// The whole text must be a number, or the option is refused.
+static double numArg(const std::string& opt, const char* text) {
+  char* end = nullptr;
+  const double v = std::strtod(text, &end);
+  if (end == text || *end) {
+    std::fprintf(stderr, "error: bad value for %s: %s\n", opt.c_str(), text);
+    std::exit(1);
+  }
+  return v;
+}
+
 int cmdSlice(int argc, char** argv) {
   std::vector<std::string> models;
   std::string out;
@@ -194,20 +205,33 @@ int cmdSlice(int argc, char** argv) {
     auto val = [&]() -> const char* { return i + 1 < argc ? argv[++i] : (usage(), std::exit(1), "") ; };
     if (a == "-o") out = val();
     else if (a == "--printer" || a == "--catalog" || a == "--printers-dir") val();  // handled above
-    else if (a == "--layer-height") job.print.layerHeight = std::atof(val());
-    else if (a == "--exposure") job.print.exposure = std::atof(val());
-    else if (a == "--bottom-exposure") job.print.bottomExposure = std::atof(val());
-    else if (a == "--bottom-layers") job.print.bottomLayers = std::atoi(val());
-    else if (a == "--transition") job.print.transitionLayers = std::atoi(val());
-    else if (a == "--aa") job.print.antiAlias = std::atoi(val());
-    else if (a == "--gray") job.print.grayLevels = std::atoi(val());
-    else if (a == "--offset") job.print.contourOffset = std::atof(val());
-    else if (a == "--foot") job.print.footShrink = std::atof(val());
-    else if (a == "--foot-fade") job.print.footFade = std::atoi(val());
-    else if (a == "--scale") scale = std::atof(val());
-    else if (a == "--gap") gap = std::atof(val());
-    else if (a == "--threads") ctl.threads = std::atoi(val());
-    else if (a == "--rotate") std::sscanf(val(), "%lf,%lf,%lf", &rot.x, &rot.y, &rot.z);
+    else if (a == "--layer-height") job.print.layerHeight = numArg(a, val());
+    else if (a == "--exposure") job.print.exposure = numArg(a, val());
+    else if (a == "--bottom-exposure") job.print.bottomExposure = numArg(a, val());
+    else if (a == "--bottom-layers") job.print.bottomLayers = static_cast<int>(numArg(a, val()));
+    else if (a == "--transition") job.print.transitionLayers = static_cast<int>(numArg(a, val()));
+    else if (a == "--aa") job.print.antiAlias = static_cast<int>(numArg(a, val()));
+    else if (a == "--gray") job.print.grayLevels = static_cast<int>(numArg(a, val()));
+    else if (a == "--offset") job.print.contourOffset = numArg(a, val());
+    else if (a == "--foot") job.print.footShrink = numArg(a, val());
+    else if (a == "--foot-fade") job.print.footFade = static_cast<int>(numArg(a, val()));
+    else if (a == "--scale") scale = numArg(a, val());
+    else if (a == "--gap") gap = numArg(a, val());
+    else if (a == "--threads") ctl.threads = static_cast<int>(numArg(a, val()));
+    else if (a == "--rotate") {
+      const char* const orig = val();
+      const char* t = orig;
+      char* e;
+      double* r[3] = {&rot.x, &rot.y, &rot.z};
+      for (int k = 0; k < 3; ++k) {
+        *r[k] = std::strtod(t, &e);
+        if (e == t || *e != (k < 2 ? ',' : 0)) {
+          std::fprintf(stderr, "error: bad value for --rotate: %s (need x,y,z)\n", orig);
+          return 1;
+        }
+        t = e + 1;
+      }
+    }
     else if (!a.empty() && a[0] == '-') {
       std::fprintf(stderr, "unknown option %s\n", a.c_str());
       return 1;
@@ -284,18 +308,18 @@ int cmdCalib(int argc, char** argv) {
     auto val = [&]() -> const char* { return i + 1 < argc ? argv[++i] : (usage(), std::exit(1), ""); };
     if (a == "-o") out = val();
     else if (a == "--printer" || a == "--catalog" || a == "--printers-dir") val();
-    else if (a == "--cols") spec.columns = std::atoi(val());
-    else if (a == "--rows") spec.rows = std::atoi(val());
-    else if (a == "--first") spec.firstExposure = std::atof(val());
-    else if (a == "--step") spec.step = std::atof(val());
-    else if (a == "--size") spec.brickSize = std::atof(val());
-    else if (a == "--gap") spec.gap = std::atof(val());
-    else if (a == "--height") spec.height = std::atof(val());
-    else if (a == "--layer-height") print.layerHeight = std::atof(val());
-    else if (a == "--bottom-exposure") print.bottomExposure = std::atof(val());
-    else if (a == "--bottom-layers") print.bottomLayers = std::atoi(val());
-    else if (a == "--aa") print.antiAlias = std::atoi(val());
-    else if (a == "--gray") print.grayLevels = std::atoi(val());
+    else if (a == "--cols") spec.columns = static_cast<int>(numArg(a, val()));
+    else if (a == "--rows") spec.rows = static_cast<int>(numArg(a, val()));
+    else if (a == "--first") spec.firstExposure = numArg(a, val());
+    else if (a == "--step") spec.step = numArg(a, val());
+    else if (a == "--size") spec.brickSize = numArg(a, val());
+    else if (a == "--gap") spec.gap = numArg(a, val());
+    else if (a == "--height") spec.height = numArg(a, val());
+    else if (a == "--layer-height") print.layerHeight = numArg(a, val());
+    else if (a == "--bottom-exposure") print.bottomExposure = numArg(a, val());
+    else if (a == "--bottom-layers") print.bottomLayers = static_cast<int>(numArg(a, val()));
+    else if (a == "--aa") print.antiAlias = static_cast<int>(numArg(a, val()));
+    else if (a == "--gray") print.grayLevels = static_cast<int>(numArg(a, val()));
     else {
       std::fprintf(stderr, "unknown option %s\n", a.c_str());
       return 1;

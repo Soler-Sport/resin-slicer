@@ -797,6 +797,27 @@ TEST(end_to_end_goo) {
   CHECK(on >= 100 * 76 && on <= 100 * 78);
 }
 
+// A slice file is written to a .part and moved over the final name: a failed write leaves nothing, a good one replaces the old file.
+TEST(slice_file_is_written_through_a_part_file) {
+  SliceJobInput in;
+  in.mesh = Mesh::makeBox(20, 20, 2);
+  in.printer = smallPrinter();
+  in.print = defaultPrintProfile();
+  in.resin = defaultResin();
+  std::string bad = tempPath("no_such_dir/x.goo"), err;
+  CHECK(!sliceToGoo(in, bad, nullptr, nullptr, err) && !err.empty());
+  CHECK(!std::filesystem::exists(rs::fsPath(bad)) && !std::filesystem::exists(rs::fsPath(bad + ".part")));
+  err.clear();
+  CHECK(!sliceToFile(in, tempPath("no_such_dir/x.ctb"), nullptr, nullptr, err) && !err.empty());
+
+  std::string path = tempPath("replace.goo");
+  { std::ofstream(rs::fsPath(path), std::ios::binary) << "old"; }
+  CHECK(sliceToGoo(in, path, nullptr, nullptr, err));
+  GooInfo g;
+  CHECK(readGooInfo(path, g, err) && g.md5Ok);
+  CHECK(!std::filesystem::exists(rs::fsPath(path + ".part")));
+}
+
 TEST(native_sample_regression) {
   const std::string path = std::string(RS_SAMPLE_DIR) + "/jup_v5_satelite.goo";
   std::ifstream probe(path, std::ios::binary);
@@ -2563,6 +2584,20 @@ TEST(the_tip_goes_into_the_model_as_far_as_asked) {
   CHECK(std::fabs(supportMesh({s}).bounds().mx.z - 10.3) < 1e-9);
   s.size.penetration = 0;
   CHECK(std::fabs(supportMesh({s}).bounds().mx.z - 10.0) < 1e-9);
+}
+
+// A bar that starts outside the model's box and crosses a wall far from the walk's first cells.
+TEST(braces_see_a_wall_met_from_outside_the_model_box) {
+  Mesh model = Mesh::makeBox(0.2, 3, 30);
+  model.translate({1, 3.5, 0});  // the wall: x 0.9..1.1, y 2..5
+  for (const Vec3& corner : {Vec3{0, 0, 0}, Vec3{10, 10, 0}}) {
+    Mesh tiny = Mesh::makeBox(0.2, 0.2, 1);  // only to give the model a box 0..10 wide
+    tiny.translate(corner);
+    model.append(tiny);
+  }
+  BraceOptions o;
+  o.cross = false;
+  CHECK(makeBraces(model, {testPillar(-5, 0.5, 20), testPillar(5, 5.5, 20)}, o).empty());
 }
 
 TEST(braces_join_only_the_supports_asked_for) {

@@ -15,8 +15,12 @@ inline bool on() {
 }
 
 inline void note(const char* what, double ms) {
+#ifdef _WIN32
+  static FILE* f = on() ? _wfopen(QDir::temp().filePath("resin_slicer_profile.txt").toStdWString().c_str(), L"w") : nullptr;
+#else
   static FILE* f = on() ? std::fopen(QDir::temp().filePath("resin_slicer_profile.txt").toLocal8Bit().constData(), "w")
                         : nullptr;
+#endif
   if (!f) return;
   std::fprintf(f, "%s %.1f\n", what, ms);
   std::fflush(f);
