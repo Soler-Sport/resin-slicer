@@ -855,3 +855,38 @@ int main() {
   std::printf("%d tests, %d failed check(s)\n", ran, testFailures());
   return testFailures() ? 1 : 0;
 }
+
+TEST(replaced_model_keeps_its_supports_on_the_new_surface) {
+  Scene s;
+  const int i = addBox(s, 10);
+  s.at(i).lift = 5;
+  s.touch(i);
+  const rs::SupportCatalog cat = rs::defaultSupportCatalog();
+  rs::SupportPoint pt;
+  pt.n = {0, 0, -1};
+  pt.kind = rs::SupportKind::Manual;
+  pt.size = *cat.size("spl1");
+  rs::Support sup;
+  for (const rs::Vec3& p : {rs::Vec3{1, 1, 5}, rs::Vec3{4, 4, 5}}) {
+    pt.p = p;
+    CHECK(rs::buildSupport(s.at(i).world(), pt, *cat.preset("asp0"), sup));
+    s.addSupport(i, sup);
+  }
+  const auto oldBase = s.at(i).base;
+  const rs::Support kept = s.supportsWorld(i)[0];
+
+  // a narrower box: the support in the middle stays as it was, the one by the edge goes to the new edge
+  CHECK(s.replaceMesh(i, rs::Mesh::makeBox(7, 7, 10), "new", "new.stl") == 0);
+  std::vector<rs::Support> now = s.supportsWorld(i);
+  CHECK(now.size() == 2 && s.at(i).fileName == "new.stl");
+  CHECK(rs::length(now[0].tip - kept.tip) < 1e-9 && rs::length(now[0].base - kept.base) < 1e-9);
+  CHECK(std::fabs(now[1].tip.x - 3.5) < 1e-6 && std::fabs(now[1].tip.y - 3.5) < 1e-6 && std::fabs(now[1].tip.z - 5) < 1e-6);
+
+  // one undo step brings back the old mesh and supports
+  s.undo();
+  CHECK(s.at(i).base == oldBase && std::fabs(s.supportsWorld(i)[1].tip.x - 4) < 1e-9);
+
+  // too small: the edge support has no surface within reach and goes
+  CHECK(s.replaceMesh(i, rs::Mesh::makeBox(2, 2, 10), "small", "small.stl") == 1);
+  CHECK(s.supportsWorld(i).size() == 1);
+}

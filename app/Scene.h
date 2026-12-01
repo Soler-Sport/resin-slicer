@@ -221,6 +221,10 @@ class Scene : public QObject {
   // --- the solid itself: repair and hollowing replace the mesh of a model (and of nobody else: copies keep theirs
   // unless they are changed too). Not undo steps by themselves (call pushUndo first).
   void setBase(int i, std::shared_ptr<rs::Mesh> base, std::shared_ptr<rs::Mesh> solid = nullptr, double wall = 0);
+  // Another file's mesh in place of model i (one undo step): placed as `add` places one (centred in XY, on z = 0),
+  // then turned, scaled and raised as the model was. Its supports stay, put on the new surface by rs::snapSupports
+  // within `reach` mm; hollowing goes (the new mesh is solid). Returns how many supports went, -1 for no such model.
+  int replaceMesh(int i, rs::Mesh mesh, const QString& name, const QString& fileName, double reach = 2.0);
 
   // --- drain holes. addHole takes the point and the inward direction in world coordinates of now, and the size in
   // mm; afterwards a hole is part of its model and turns, moves and scales with it. One undo step each.

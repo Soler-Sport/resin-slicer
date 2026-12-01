@@ -667,6 +667,7 @@ QWidget* MainWindow::buildToolbar() {
     auto* om = new QMenu(ops);
     const std::pair<const char*, QString> items[] = {{"model.cut", u8("Разрезать плоскостью…")},
                                                      {"model.split", u8("Разделить на части")},
+                                                     {"model.replace", u8("Заменить модель, сохранив поддержки…")},
                                                      {nullptr, {}},
                                                      {"model.union", u8("Объединить выбранные")},
                                                      {"model.subtract", u8("Вычесть из главной остальные")},
@@ -1784,6 +1785,28 @@ void MainWindow::buildCommands() {
                               : u8("Модель цельная: делить нечего");
     showToast({line}, made > 0);
     statusBar()->showMessage(line, 5000);
+  });
+  addCmd(mModel, gModel, "model.replace", u8("Заменить модель, сохранив поддержки…"), "", [this, need] {
+    if (!need()) return;
+    const int i = scene_.selected();
+    const QString path = QFileDialog::getOpenFileName(this, u8("Заменить модель"), state_.lastDir,
+                                                      u8("Модели (*.stl *.obj *.3mf *.ply)"));
+    if (path.isEmpty() || i < 0 || i >= scene_.count()) return;
+    state_.lastDir = QFileInfo(path).absolutePath();
+    rs::Mesh mesh;
+    std::string err;
+    bool ok = false;
+    runBusy(u8("Загрузка модели…"), [&] { ok = rs::loadMesh(path.toStdString(), mesh, err); });
+    if (!ok || mesh.empty()) {
+      warn(u8("Не удалось открыть модель"), QString::fromStdString(err));
+      return;
+    }
+    const bool had = scene_.at(i).supports != nullptr;
+    const int gone = scene_.replaceMesh(i, std::move(mesh), QFileInfo(path).completeBaseName(), QFileInfo(path).fileName());
+    QString line = u8("Модель заменена");
+    if (had) line += gone ? u8(", поддержек без опоры на новой поверхности убрано: %1").arg(gone) : u8(", все поддержки на месте");
+    showToast({line}, gone == 0);
+    statusBar()->showMessage(line, 6000);
   });
   addCmd(mModel, gModel, "tf.align", u8("Положить на платформу"), "Ctrl+F", [this, need] {
     if (need()) scene_.dropSelectedToPlatform();

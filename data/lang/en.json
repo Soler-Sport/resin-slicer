@@ -995,5 +995,13 @@
  "Число моделей": "Model count",
  "Дата": "Date",
  "Время": "Time",
- "Пример: %1": "Example: %1"
+ "Пример: %1": "Example: %1",
+ "Заменить модель, сохранив поддержки…": "Replace model, keep supports…",
+ "Заменить модель": "Replace model",
+ "Модели (*.stl *.obj *.3mf *.ply)": "Models (*.stl *.obj *.3mf *.ply)",
+ "Загрузка модели…": "Loading model…",
+ "Не удалось открыть модель": "Could not open the model",
+ "Модель заменена": "Model replaced",
+ ", поддержек без опоры на новой поверхности убрано: %1": ", supports left without a surface removed: %1",
+ ", все поддержки на месте": ", all supports kept"
 }
