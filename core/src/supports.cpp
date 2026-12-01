@@ -807,15 +807,24 @@ SupportCatalog defaultSupportCatalog() {
     s.tipLength = length;
     c.sizes.push_back(s);
   }
-  // thresholds picked on projects kept out of the training (build_m/fit_learned.ps1)
-  for (const auto& [id, name, set, size, threshold] :
-       {std::tuple{"learned-wheels", "Learned: wheels", "wheels", "learned-w", 0.5},
-        std::tuple{"learned-other", "Learned: other", "other", "learned-o", 0.3}}) {
+  // Олежка: the median tip, column and base of the 2026 projects (the column of Lychee is as thick as the tip);
+  // the trees then set the contact, tip and length of each point
+  SupportSize oleg = makeSize("oleg", "Олежка", 0.2, kOlegBaseD, 0.25, 1.0);
+  oleg.tipD = oleg.columnD = 0.7;
+  oleg.tipLength = 1.3;
+  c.sizes.push_back(oleg);
+  // thresholds and spacings picked on projects kept out of the training (build_m/fit_learned.ps1; Олежка: the
+  // validation half of build_m/lys_eval_*.txt, tools/lychee_eval.py)
+  for (const auto& [id, name, set, size, threshold, spacing] :
+       {std::tuple{"learned-wheels", "Learned: wheels", "wheels", "learned-w", 0.5, 0.8},
+        std::tuple{"learned-other", "Learned: other", "other", "learned-o", 0.3, 0.8},
+        std::tuple{"oleg", "Олежка", "oleg", "oleg", kOlegThreshold, kOlegSpacing}}) {
     AutoSupportPreset l = d;
     l.id = id;
     l.name = name;
     l.learned = set;
     l.learnedThreshold = threshold;
+    l.learnedSpacing = spacing;
     for (SupportClass& k : l.islandClasses) k.size = size;
     c.presets.push_back(l);
   }
@@ -873,7 +882,7 @@ std::vector<SupportPoint> findSupportPoints(const Mesh& model, const AutoSupport
   if (model.empty()) return pts;
   if (!preset.learned.empty()) {
     LearnedOptions o;
-    o.set = preset.learned == "wheels" ? LearnedSet::Wheels : LearnedSet::Other;
+    o.set = learnedSet(preset.learned);
     o.threshold = preset.learnedThreshold;
     o.spacing = preset.learnedSpacing;
     o.size = sizeOf(cat, preset.islandClasses[0].size);
@@ -1718,6 +1727,8 @@ std::vector<SupportCandidate> supportCandidates(const Mesh& model) {
   const TriGrid grid(model, 2.0);
   const Box box = model.bounds();
   const double height = std::max(box.mx.z - box.mn.z, 1e-6);
+  const Vec3 centre = (box.mn + box.mx) * 0.5;
+  const double halfDiag = std::max(std::hypot(box.mx.x - box.mn.x, box.mx.y - box.mn.y) / 2, 1e-6);
   // samples of the whole surface: a big triangle gets several, then one is kept per cube
   struct Sample {
     Vec3 p, n;
@@ -1760,8 +1771,8 @@ std::vector<SupportCandidate> supportCandidates(const Mesh& model) {
   parallelFor(cands.size(), 256, [&](size_t lo, size_t hi) {
     for (size_t k = lo; k < hi; ++k) {
       const Sample& s = all[cands[k]];
-      double lowest[3] = {s.p.z, s.p.z, s.p.z}, highest1 = s.p.z, agree[2] = {0, 0}, sumZ1 = 0;
-      int count[3] = {0, 0, 0}, down1 = 0;
+      double lowest[3] = {s.p.z, s.p.z, s.p.z}, highest1 = s.p.z, agree[3] = {0, 0, 0}, sumZ1 = 0, sumNz1 = 0, minDot0 = 1;
+      int count[3] = {0, 0, 0}, down1 = 0, down2 = 0;
       const auto c = cellOf(s.p);
       for (int dz = -1; dz <= 1; ++dz)
         for (int dy = -1; dy <= 1; ++dy)
@@ -1775,22 +1786,28 @@ std::vector<SupportCandidate> supportCandidates(const Mesh& model) {
                 if (d <= kRadii[r]) {
                   lowest[r] = std::min(lowest[r], q.p.z);
                   ++count[r];
-                  if (r < 2) agree[r] += dot(q.n, s.n);
+                  agree[r] += dot(q.n, s.n);
                 }
+              const bool down = -q.n.z >= std::cos(kCandidateMaxAngle * kDeg);
+              if (d <= kRadii[0]) minDot0 = std::min(minDot0, dot(q.n, s.n));
               if (d <= kRadii[1]) {
                 highest1 = std::max(highest1, q.p.z);
                 sumZ1 += q.p.z;
-                down1 += -q.n.z >= std::cos(kCandidateMaxAngle * kDeg);
+                sumNz1 += q.n.z;
+                down1 += down;
               }
+              if (d <= kRadii[2]) down2 += down;
             }
           }
       double below = s.p.z, above = kNoCeiling, hz = 0;
-      if (grid.vertical(s.p.x, s.p.y, s.p.z - 1e-4, -1, hz)) below = s.p.z - hz;
+      const bool overModel = grid.vertical(s.p.x, s.p.y, s.p.z - 1e-4, -1, hz);
+      if (overModel) below = s.p.z - hz;
       if (grid.vertical(s.p.x, s.p.y, s.p.z + 1e-4, +1, hz)) above = hz - s.p.z;
       SupportCandidate& o = out[k];
       o.p = s.p;
       o.n = s.n;
-      const double n1 = std::max(1, count[1]);
+      const double n1 = std::max(1, count[1]), n2 = std::max(1, count[2]);
+      const double radial = std::hypot(s.p.x - centre.x, s.p.y - centre.y) / halfDiag;
       o.f = {static_cast<float>(std::acos(std::clamp(-s.n.z, -1.0, 1.0)) / kDeg),
              static_cast<float>(s.p.z - box.mn.z),
              static_cast<float>((s.p.z - box.mn.z) / height),
@@ -1804,7 +1821,18 @@ std::vector<SupportCandidate> supportCandidates(const Mesh& model) {
              static_cast<float>(count[1]),
              static_cast<float>(below),
              static_cast<float>(above),
-             static_cast<float>(s.p.z - sumZ1 / n1)};
+             static_cast<float>(s.p.z - sumZ1 / n1),
+             // added for Олежка (the trees before it look at the 14 above only)
+             static_cast<float>(s.p.z),
+             static_cast<float>(overModel),
+             static_cast<float>(agree[2] / n2),
+             static_cast<float>(down2 / n2),
+             static_cast<float>(down2 * kCell * kCell),
+             static_cast<float>(-sumNz1 / n1),
+             static_cast<float>(minDot0),
+             static_cast<float>(radial),
+             static_cast<float>(height),
+             static_cast<float>(halfDiag)};
     }
   });
   return out;
@@ -1818,22 +1846,57 @@ struct LearnedNode {
   float value;
 };
 #include "learned_supports_model.inc"
+#include "oleg_model.inc"
 
+// the sum of the trees: a regressor's value, a classifier's log-odds
 template <size_t R, size_t N>
-double treesScore(double base, const uint32_t (&roots)[R], const LearnedNode (&nodes)[N], const std::array<float, kCandidateFeatures>& f) {
+double treesSum(double base, const uint32_t (&roots)[R], const LearnedNode (&nodes)[N], const std::array<float, kCandidateFeatures>& f) {
   double raw = base;
   for (uint32_t r : roots) {
     uint32_t k = r;
     while (nodes[k].feature >= 0) k = f[static_cast<size_t>(nodes[k].feature)] <= nodes[k].threshold ? nodes[k].left : nodes[k].right;
     raw += nodes[k].value;
   }
-  return 1 / (1 + std::exp(-raw));
+  return raw;
 }
+double sigmoid(double x) { return 1 / (1 + std::exp(-x)); }
 }  // namespace
 
+LearnedSet learnedSet(const std::string& name) {
+  return name == "wheels" ? LearnedSet::Wheels : name == "oleg" ? LearnedSet::Oleg : LearnedSet::Other;
+}
+
 double learnedScore(LearnedSet set, const std::array<float, kCandidateFeatures>& f) {
-  return set == LearnedSet::Wheels ? treesScore(kWheelsBase, kWheelsRoots, kWheelsNodes, f)
-                                   : treesScore(kOtherBase, kOtherRoots, kOtherNodes, f);
+  switch (set) {
+    case LearnedSet::Wheels: return sigmoid(treesSum(kWheelsBase, kWheelsRoots, kWheelsNodes, f));
+    case LearnedSet::Other: return sigmoid(treesSum(kOtherBase, kOtherRoots, kOtherNodes, f));
+    case LearnedSet::Oleg: break;
+  }
+  return sigmoid(treesSum(kOlegPointBase, kOlegPointRoots, kOlegPointNodes, f));
+}
+
+std::array<double, kOlegValues> olegValues(const std::array<float, kCandidateFeatures>& f) {
+  return {learnedScore(LearnedSet::Oleg, f), treesSum(kOlegContactBase, kOlegContactRoots, kOlegContactNodes, f),
+          treesSum(kOlegTipBase, kOlegTipRoots, kOlegTipNodes, f),
+          treesSum(kOlegTipLengthBase, kOlegTipLengthRoots, kOlegTipLengthNodes, f)};
+}
+
+SupportSize olegSize(const std::array<float, kCandidateFeatures>& f, SupportSize base) {
+  // what people use stays within these, mm: the trees hardly leave them, the bounds only guard
+  constexpr double kContact[2] = {0.1, 0.6}, kTip[2] = {0.3, 2.0}, kTipLength[2] = {0.5, 4.0};
+  const std::array<double, kOlegValues> v = olegValues(f);
+  base.contactD = std::clamp(v[1], kContact[0], kContact[1]);
+  base.tipD = std::clamp(v[2], kTip[0], kTip[1]);
+  base.columnD = base.tipD;  // the column of Lychee is as thick as the tip
+  base.tipLength = std::clamp(v[3], kTipLength[0], kTipLength[1]);
+  return base;
+}
+
+OlegCheck olegCheck() {
+  OlegCheck c;
+  std::copy(std::begin(kOlegCheckFeatures), std::end(kOlegCheckFeatures), c.features.begin());
+  std::copy(std::begin(kOlegCheckScores), std::end(kOlegCheckScores), c.expected.begin());
+  return c;
 }
 
 std::vector<SupportPoint> learnedSupportPoints(const Mesh& model, const LearnedOptions& o, const AutoSupportPreset& preset,
@@ -1856,7 +1919,7 @@ std::vector<SupportPoint> learnedSupportPoints(const Mesh& model, const LearnedO
   for (uint32_t i : order) {
     if (taken.near(cs[i].p, o.spacing)) continue;
     taken.add(cs[i].p);
-    pts.push_back({cs[i].p, cs[i].n, SupportKind::Overhang, o.size});
+    pts.push_back({cs[i].p, cs[i].n, SupportKind::Overhang, o.set == LearnedSet::Oleg ? olegSize(cs[i].f, o.size) : o.size});
   }
   return pts;
 }

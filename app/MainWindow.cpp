@@ -1823,6 +1823,16 @@ void MainWindow::buildCommands() {
   addCmd(mSupport, gSupport, "support.mode", u8("Режим «Поддержки»"), "", [this] { modes_->setCurrentIndex(kModeSupports); });
   addCmd(mSupport, gSupport, "support.auto", u8("Авто-поддержки для выбранных (или всех) моделей"), "",
          [this] { runAutoSupports(); });
+  // Олежка: the placement learned on our Lychee projects, points and sizes as people put them
+  addCmd(mSupport, gSupport, "support.oleg", u8("Олежка: поддержки, как их ставят люди"), "", [this] {
+    const int i = supPreset_->findData(QStringLiteral("oleg"));
+    if (i < 0) {  // a supports file of the user's own without it
+      statusBar()->showMessage(u8("В наборах автоподдержек нет «Олежки»"), 4000);
+      return;
+    }
+    supPreset_->setCurrentIndex(i);
+    runAutoSupports();
+  });
   addCmd(mSupport, gSupport, "support.braces", u8("Поставить распорки между поддержками"), "Alt+B",
          [this] { bracesCommand(true); });
   addCmd(mSupport, gSupport, "support.merge", u8("Объединить выбранные поддержки на одно основание"), "Alt+N",
@@ -4122,8 +4132,15 @@ QWidget* MainWindow::buildSupportPage(QWidget* header) {
   tips_.push_back({clear, "support.clear"});
   f->addSpacing(4);
   f->addWidget(autoBox);
-  f->addWidget(supRun_);
+  auto* oleg = new QPushButton(u8("Олежка"));
+  oleg->setMinimumHeight(34);
+  auto* runRow = new QHBoxLayout;
+  runRow->addWidget(supRun_, 1);
+  runRow->addWidget(oleg);
+  f->addLayout(runRow);
   f->addWidget(clear);
+  tips_.push_back({oleg, "support.oleg"});
+  connect(oleg, &QPushButton::clicked, this, [this] { runCommand("support.oleg"); });
   supInfo_ = new QLabel;
   supInfo_->setObjectName("muted");
   supInfo_->setWordWrap(true);

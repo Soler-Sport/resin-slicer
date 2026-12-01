@@ -5,6 +5,17 @@ target_include_directories(rs_tests PRIVATE ${CMAKE_SOURCE_DIR}/core/src)
 target_compile_definitions(rs_tests PRIVATE RS_SAMPLE_DIR="${CMAKE_SOURCE_DIR}/.." RS_DATA_DIR="${CMAKE_SOURCE_DIR}/data")
 add_test(NAME rs_tests COMMAND rs_tests)
 
+# Олежка must stay as close to people as it is: its matched F1 (rs_cli lysgate) on Lychee projects kept out of the
+# training. Runs when the build is configured with -DRS_LYS_EVAL=<list of .lys, one a line> (the projects are not in
+# the repository). The floor: 0.705 measured on build_m/lys_eval_test_2026.txt with the model as shipped, less a margin.
+# (That model was trained on those projects too, as the learned presets before it: a guard, not a fair score.)
+set(RS_LYS_EVAL "" CACHE FILEPATH "Lychee projects kept out of the training of Олежка, one path a line")
+set(RS_OLEG_MIN_F1 0.69 CACHE STRING "the least matched F1 of Олежка on RS_LYS_EVAL")
+if(RS_LYS_EVAL)
+  add_test(NAME oleg_metric COMMAND rs_cli lysgate ${RS_LYS_EVAL} oleg ${RS_OLEG_MIN_F1})
+  set_tests_properties(oleg_metric PROPERTIES TIMEOUT 1800)
+endif()
+
 # Timing of the heavy stages on a large model, run by hand (not part of the tests).
 add_executable(rs_bench bench.cpp)
 target_link_libraries(rs_bench PRIVATE rs_core)

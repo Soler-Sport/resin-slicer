@@ -1740,6 +1740,33 @@ TEST(learned_placement_covers_a_floating_box) {
   }
 }
 
+// Олежка: the C++ trees give what the training gave (tools/oleg_train.py writes one candidate and its values into the
+// model), and the same model gets the same points and sizes every time.
+TEST(oleg_reproducible) {
+  constexpr double kScoreTol = 1e-4, kSizeTol = 1e-3;  // float thresholds against the double ones of the training
+  const OlegCheck c = olegCheck();
+  const std::array<double, kOlegValues> v = olegValues(c.features);
+  CHECK(std::fabs(v[0] - c.expected[0]) < kScoreTol);
+  for (size_t i = 1; i < v.size(); ++i) CHECK(std::fabs(v[i] - c.expected[i]) < kSizeTol);
+
+  Mesh m = Mesh::makeBox(10, 10, 5);
+  m.translate({0, 0, 5});
+  Mesh arm = Mesh::makeBox(12, 2, 2);  // a bar standing out of the box: an overhang of its own
+  arm.translate({8, 0, 7});
+  m.append(arm);
+  const SupportCatalog cat = defaultSupportCatalog();
+  const AutoSupportPreset* p = cat.preset("oleg");
+  CHECK(p && p->learned == "oleg");
+  if (!p) return;
+  const std::vector<SupportPoint> a = findSupportPoints(m, *p, cat, 0.05), b = findSupportPoints(m, *p, cat, 0.05);
+  CHECK(!a.empty() && a.size() == b.size());
+  for (size_t i = 0; i < a.size() && i < b.size(); ++i)
+    CHECK(length(a[i].p - b[i].p) == 0 && a[i].size.contactD == b[i].size.contactD && a[i].size.tipD == b[i].size.tipD);
+  for (const SupportPoint& q : a) CHECK(q.size.contactD >= 0.1 && q.size.contactD <= 0.6 && q.n.z < 0);
+  // the column of Lychee is as thick as the tip, the base what people put
+  for (const SupportPoint& q : a) CHECK(q.size.columnD <= q.size.tipD + 1e-9 && q.size.baseD == kOlegBaseD);
+}
+
 TEST(support_geometry_is_closed) {
   Support s;
   s.size = *defaultSupportCatalog().size("spl1");

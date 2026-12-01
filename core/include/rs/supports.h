@@ -54,7 +54,7 @@ struct AutoSupportPreset {
   bool onlyOnGround = false;
   bool autolift = true;
   double liftHeight = 5;
-  // "wheels" or "other": the points come from the placement learned on projects people supported (the islands as
+  // "wheels", "other" or "oleg" (Олежка, for any model, sizes too): the points come from the placement learned on projects people supported (the islands as
   // above, the rest by learnedSupportPoints; the overhang and stabilization settings are not used)
   std::string learned;
   double learnedThreshold = 0.5, learnedSpacing = 0.8;  // picked on projects kept out of the training
@@ -123,7 +123,7 @@ std::vector<SupportPoint> findSupportPoints(const Mesh& model, const AutoSupport
 // Learned placement: points spread over the faces that look down at most kCandidateMaxAngle from straight down, each
 // with what a model trained on projects people supported in Lychee looks at (tools/lychee_fit.py). The order of the
 // features is that of the training: change it only together with a new training.
-inline constexpr int kCandidateFeatures = 14;
+inline constexpr int kCandidateFeatures = 24;
 inline constexpr double kCandidateMaxAngle = 65;  // people put next to no tip on steeper faces
 struct SupportCandidate {
   Vec3 p, n;
@@ -131,15 +131,34 @@ struct SupportCandidate {
 };
 std::vector<SupportCandidate> supportCandidates(const Mesh& model);
 
-enum class LearnedSet { Wheels, Other };  // trained apart: wheels are most of the projects and are supported otherwise
+// Wheels and Other trained apart (wheels are most of the projects and are supported otherwise); Oleg (Олежка, tools/
+// oleg_train.py) on all of them, with 24 features, and gives every point the size people would give it.
+enum class LearnedSet { Wheels, Other, Oleg };
+// Олежка's preset: the least likelihood of a tip and the spacing of its points, mm (also in data/supports/supports.json)
+inline constexpr double kOlegThreshold = 0.4, kOlegSpacing = 0.8;
+inline constexpr double kOlegBaseD = 3.5;  // the base people put, mm: the median of the 2026 projects
 struct LearnedOptions {
   LearnedSet set = LearnedSet::Other;
   double threshold = 0.5;  // the least likelihood of a tip there, 0..1
   double spacing = 1.0;    // no two points closer, mm
-  SupportSize size;        // of the points placed
+  SupportSize size;        // of the points placed (with Oleg: what it does not predict)
 };
+// The size Олежка gives a support at a candidate: `base` with the contact and tip diameters and the tip length people
+// use there (the base, which the trees do not tell better than one value for all, stays).
+SupportSize olegSize(const std::array<float, kCandidateFeatures>& f, SupportSize base);
+LearnedSet learnedSet(const std::string& name);  // "wheels", "oleg", else Other
 // How likely people put a tip at a candidate, 0..1.
 double learnedScore(LearnedSet set, const std::array<float, kCandidateFeatures>& f);
+// What the trees of Олежка give a candidate: the likelihood of a tip, then the contact and tip diameters and the tip
+// length, mm (unbounded, as trained).
+inline constexpr size_t kOlegValues = 4;
+std::array<double, kOlegValues> olegValues(const std::array<float, kCandidateFeatures>& f);
+// One candidate and the values the training gave it, for the tests to check the trees against.
+struct OlegCheck {
+  std::array<float, kCandidateFeatures> features{};
+  std::array<double, kOlegValues> expected{};
+};
+OlegCheck olegCheck();
 // The islands as findSupportPoints finds them with `preset` (nothing else holds them), then the candidates the
 // learned model rates `threshold` or more, the likeliest first, none closer than `spacing` to one taken before.
 std::vector<SupportPoint> learnedSupportPoints(const Mesh& model, const LearnedOptions& o, const AutoSupportPreset& preset,

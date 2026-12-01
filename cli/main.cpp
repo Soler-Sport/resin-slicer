@@ -15,6 +15,7 @@
 #include <fstream>
 #include <sstream>
 #include <string>
+#include <tuple>
 #include <vector>
 
 #include "rs/calibration.h"
@@ -71,10 +72,11 @@ void usage() {
       "  rs_cli calib -o out.goo|out.ctb [--printer <id>] [--cols n] [--rows n] [--first <s>] [--step <s>]\n"
       "      [--size <mm>] [--gap <mm>] [--height <mm>]   exposure matrix: a brick per time, one print\n"
       "  rs_cli lys   <file.lys>         objects of a Lychee project and their supports\n"
-      "  rs_cli lyseval <list.txt> <out.csv> [<supports.json> <preset id> | learned wheels|other <threshold> <spacing>]\n"
+      "  rs_cli lyseval <list.txt> <out.csv> [<supports.json> <preset id> | learned wheels|other|oleg <threshold> <spacing>]\n"
       "      our auto-support points against the supports in Lychee projects (list: one .lys path a line, UTF-8)\n"
       "  rs_cli lysdump <list.txt> <out prefix>   face areas and tips by angle, for fitting presets\n"
       "  rs_cli lyscand <list.txt> <out prefix>   labelled support candidates, for training the learned placement\n"
+      "  rs_cli lysgate <list.txt> <preset id> <min F1> [<supports.json>]   fails below that matched F1 (lyseval)\n"
       "  rs_cli info  <file.goo>\n"
       "  rs_cli layer <file.goo> <index> <out.pgm>\n"
       "  rs_cli box   <sx> <sy> <sz> <out.stl>");
@@ -440,7 +442,7 @@ int cmdLysDump(const char* list, const std::string& out) {
 }
 
 // Training data for the learned placement: the candidate points of every model with their features and whether a
-// tip of the people's supports stands within kLabelR of them (`<out>_cand.csv`; negatives are kept one in
+// tip of the people's supports stands within kLabelR of them, with the size of the nearest one (`<out>_cand.csv`; negatives are kept one in
 // kKeepNegative, so the file stays small), and which model is which (`<out>_cmodels.csv`).
 int cmdLysCand(const char* list, const std::string& out) {
   constexpr double kLabelR = 0.5;
@@ -452,7 +454,7 @@ int cmdLysCand(const char* list, const std::string& out) {
   if (fresh) {
     cand << "model,label";
     for (int i = 0; i < kCandidateFeatures; ++i) cand << ",f" << i;
-    cand << "\n";
+    cand << ",contactD,tipD,tipLength,baseD,onModel\n";
     models << "file,object,model,tris,tips,candidates,positives\n";
   } else {
     std::ifstream d(u8Path(modelsCsv));
@@ -461,24 +463,32 @@ int cmdLysCand(const char* list, const std::string& out) {
   }
   return forEachLycheeModel(list, modelsCsv.c_str(), [&](const std::string& path, const LycheeObject& o, const Mesh& m,
                                                           const std::vector<Support>& sup) {
-    std::vector<Vec3> tips;
+    std::vector<const Support*> tips;
     for (const Support& s : sup)
-      if (!s.brace) tips.push_back(s.tip);
-    std::sort(tips.begin(), tips.end(), [](const Vec3& a, const Vec3& b) { return a.x < b.x; });
+      if (!s.brace) tips.push_back(&s);
+    std::sort(tips.begin(), tips.end(), [](const Support* a, const Support* b) { return a->tip.x < b->tip.x; });
     const std::vector<SupportCandidate> cs = supportCandidates(m);
     size_t positives = 0;
     std::ostringstream rows;
     for (size_t i = 0; i < cs.size(); ++i) {
       const Vec3& p = cs[i].p;
-      bool label = false;
-      auto it = std::lower_bound(tips.begin(), tips.end(), p.x - kLabelR, [](const Vec3& a, double x) { return a.x < x; });
-      for (; it != tips.end() && it->x <= p.x + kLabelR && !label; ++it)
-        label = length(*it - p) <= kLabelR;
-      positives += label;
-      if (!label && (i * 2654435761u) % kKeepNegative != 0) continue;
-      rows << id << ',' << (label ? 1 : 0);
+      const Support* nearest = nullptr;  // the closest tip within kLabelR: its size is what the size model learns
+      double best = kLabelR;
+      auto it = std::lower_bound(tips.begin(), tips.end(), p.x - kLabelR, [](const Support* a, double x) { return a->tip.x < x; });
+      for (; it != tips.end() && (*it)->tip.x <= p.x + kLabelR; ++it)
+        if (const double d = length((*it)->tip - p); d <= best) {
+          best = d;
+          nearest = *it;
+        }
+      positives += nearest != nullptr;
+      if (!nearest && (i * 2654435761u) % kKeepNegative != 0) continue;
+      rows << id << ',' << (nearest ? 1 : 0);
       for (float f : cs[i].f) rows << ',' << f;
-      rows << '\n';
+      if (nearest)
+        rows << ',' << nearest->size.contactD << ',' << nearest->size.tipD << ',' << nearest->size.tipLength << ','
+             << nearest->size.baseD << ',' << (nearest->onModel ? 1 : 0) << '\n';
+      else
+        rows << ",,,,,\n";
     }
     cand << rows.str();
     std::string name = o.name;
@@ -496,9 +506,12 @@ int cmdLysCand(const char* list, const std::string& out) {
 // Our auto-support points against the supports people placed in Lychee projects: for every model, how many of their
 // tips have one of our points within 1 and 2 mm (recall) and how many of ours have one of theirs (precision). The
 // preset is Default, or `presetId` from the supports file `catalog`; with `learned`, the learned placement (islands
-// by the preset). Appends to `csv`.
+// by the preset). Appends to `csv`; adds the tips, our points and the matched pairs of all models to `totals`.
+struct EvalTotals {
+  size_t theirs = 0, ours = 0, matched = 0;
+};
 int cmdLysEval(const char* list, const char* csv, const char* catalog, const char* presetId,
-               const LearnedOptions* learned = nullptr) {
+               const LearnedOptions* learned = nullptr, EvalTotals* totals = nullptr) {
   constexpr double kLayer = 0.05;
   SupportCatalog cat = defaultSupportCatalog();
   std::string err;
@@ -514,21 +527,45 @@ int cmdLysEval(const char* list, const char* csv, const char* catalog, const cha
   const AutoSupportPreset preset = *found;
   const bool fresh = !std::filesystem::exists(u8Path(csv));
   std::ofstream out(u8Path(csv), std::ios::app);
-  if (fresh) out << "file,object,tris,height,theirs,ours,recall1,precision1,recall2,precision2,contactD,seconds\n";
+  if (fresh) out << "file,object,tris,height,theirs,ours,recall1,precision1,recall2,precision2,contactD,seconds,matched1,sizeErr\n";
   return forEachLycheeModel(list, csv, [&](const std::string& path, const LycheeObject& o, const Mesh& m,
                                            const std::vector<Support>& sup) {
       const auto t0 = std::chrono::steady_clock::now();
-      std::vector<Vec3> theirs;
+      std::vector<Vec3> theirs, ours;
+      std::vector<double> theirD, ourD;
       double contact = 0;
       for (const Support& s : sup)
         if (!s.brace) {
           theirs.push_back(s.tip);
+          theirD.push_back(s.size.contactD);
           contact += s.size.contactD;
         }
-      std::vector<Vec3> ours;
       for (const SupportPoint& q : learned ? learnedSupportPoints(m, *learned, preset, cat, kLayer)
-                                           : findSupportPoints(m, preset, cat, kLayer))
+                                           : findSupportPoints(m, preset, cat, kLayer)) {
         ours.push_back(q.p);
+        ourD.push_back(q.size.contactD);
+      }
+      // one to one: the closest pairs within kMatchR first, each point in one pair at most (a cluster counts once)
+      constexpr double kMatchR = 1;
+      std::vector<std::tuple<double, uint32_t, uint32_t>> pairs;
+      for (uint32_t i = 0; i < theirs.size(); ++i)
+        for (uint32_t j = 0; j < ours.size(); ++j)
+          if (const double d = length(theirs[i] - ours[j]); d <= kMatchR) pairs.emplace_back(d, i, j);
+      std::sort(pairs.begin(), pairs.end());
+      std::vector<char> usedT(theirs.size()), usedO(ours.size());
+      size_t matched = 0;
+      double sizeErr = 0;
+      for (const auto& [d, i, j] : pairs)
+        if (!usedT[i] && !usedO[j]) {
+          usedT[i] = usedO[j] = 1;
+          ++matched;
+          sizeErr += std::abs(theirD[i] - ourD[j]);
+        }
+      if (totals) {
+        totals->theirs += theirs.size();
+        totals->ours += ours.size();
+        totals->matched += matched;
+      }
       auto near = [](const Vec3& a, const std::vector<Vec3>& b, double r) {
         for (const Vec3& q : b)
           if ((a.x - q.x) * (a.x - q.x) + (a.y - q.y) * (a.y - q.y) + (a.z - q.z) * (a.z - q.z) <= r * r) return true;
@@ -543,14 +580,31 @@ int cmdLysEval(const char* list, const char* csv, const char* catalog, const cha
       std::string name = o.name;
       std::replace(name.begin(), name.end(), '"', '\'');
       char row[512];
-      std::snprintf(row, sizeof row, ",\"%s\",%zu,%.2f,%zu,%zu,%.3f,%.3f,%.3f,%.3f,%.3f,%.1f\n", name.c_str(), m.t.size(),
-                    m.bounds().mx.z, theirs.size(), ours.size(), share(theirs, ours, 1), share(ours, theirs, 1),
-                    share(theirs, ours, 2), share(ours, theirs, 2), theirs.empty() ? 0.0 : contact / theirs.size(), secs);
+      std::snprintf(row, sizeof row, ",\"%s\",%zu,%.2f,%zu,%zu,%.3f,%.3f,%.3f,%.3f,%.3f,%.1f,%zu,%.3f\n", name.c_str(),
+                    m.t.size(), m.bounds().mx.z, theirs.size(), ours.size(), share(theirs, ours, 1),
+                    share(ours, theirs, 1), share(theirs, ours, 2), share(ours, theirs, 2),
+                    theirs.empty() ? 0.0 : contact / theirs.size(), secs, matched, matched ? sizeErr / matched : 0.0);
       out << '"' << path << '"' << row;
       out.flush();
       std::fprintf(stderr, "%s | %s: theirs %zu ours %zu, %.1f s\n", path.c_str(), o.name.c_str(), theirs.size(),
                    ours.size(), secs);
   }) ? 0 : 1;
+}
+
+// The guard of a learned placement: the F1 of the one-to-one matching (as in lyseval) of `presetId` over all models of
+// the projects in `list` must be `minF1` or more.
+int cmdLysGate(const char* list, const char* presetId, double minF1, const char* catalog) {
+  const std::filesystem::path csv =
+      std::filesystem::temp_directory_path() / ("rs_lysgate_" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) + ".csv");
+  EvalTotals t;
+  const int rc = cmdLysEval(list, csv.string().c_str(), catalog, presetId, nullptr, &t);
+  std::error_code ec;
+  std::filesystem::remove(csv, ec);
+  if (rc != 0) return rc;
+  const double f1 = t.theirs + t.ours ? 2.0 * static_cast<double>(t.matched) / static_cast<double>(t.theirs + t.ours) : 0;
+  std::printf("%s: matched F1 %.4f (at least %.4f), theirs %zu, ours %zu, matched %zu\n", presetId, f1, minF1, t.theirs,
+              t.ours, t.matched);
+  return t.theirs > 0 && f1 >= minF1 ? 0 : 1;
 }
 
 }  // namespace
@@ -579,7 +633,7 @@ int main(int argc, char** argv) {
   }
   if (cmd == "lyseval" && argc >= 8 && std::string(argv[4]) == "learned") {
     LearnedOptions o;
-    o.set = std::string(argv[5]) == "wheels" ? LearnedSet::Wheels : LearnedSet::Other;
+    o.set = learnedSet(argv[5]);
     o.threshold = std::atof(argv[6]);
     o.spacing = std::atof(argv[7]);
     return cmdLysEval(argv[2], argv[3], nullptr, nullptr, &o);
@@ -588,6 +642,7 @@ int main(int argc, char** argv) {
     return cmdLysEval(argv[2], argv[3], argc >= 6 ? argv[4] : nullptr, argc >= 6 ? argv[5] : nullptr);
   if (cmd == "lysdump" && argc >= 4) return cmdLysDump(argv[2], argv[3]);
   if (cmd == "lyscand" && argc >= 4) return cmdLysCand(argv[2], argv[3]);
+  if (cmd == "lysgate" && argc >= 5) return cmdLysGate(argv[2], argv[3], std::atof(argv[4]), argc >= 6 ? argv[5] : nullptr);
   if (cmd == "lys" && argc >= 3) {  // what a Lychee project holds: per object its triangles and supports
     LycheeProject p;
     std::string err;
