@@ -297,6 +297,7 @@ class MainWindow : public QMainWindow {
   std::shared_ptr<LoadState> load_;
   struct SupportJob;
   std::shared_ptr<SupportJob> supportJob_;
+  void cancelSupportJob();
   bool supportBusy();  // the support job runs: says so, and the caller does nothing that renumbers models
   rs::SupportCatalog supportCat_, supportCatDefault_;  // as edited, and as the files give it
   QStackedWidget* rightStack_ = nullptr;
