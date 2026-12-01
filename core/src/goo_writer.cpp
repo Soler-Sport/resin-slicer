@@ -36,7 +36,7 @@ struct Buf {
 class HashedFile {
  public:
   bool open(const std::string& path) {
-    f_.open(rs::fsPath(path), std::ios::binary | std::ios::trunc);
+    f_.open(rs::fsPath(path + ".part"), std::ios::binary | std::ios::trunc);
     return static_cast<bool>(f_);
   }
   void write(const void* p, size_t n) {
@@ -251,12 +251,8 @@ bool writeGooV51(const std::string& path, const GooWriteInput& in, std::string& 
   out.write(r.b);
 
   out.writeRaw(out.finishMd5());
-  if (!out.ok()) {
-    err = "write failed: " + path;
-    return false;
-  }
   out.close();
-  return true;
+  return rs::commitPart(path, out.ok(), err);
 }
 
 }  // namespace rs
