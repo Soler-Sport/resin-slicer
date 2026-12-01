@@ -807,7 +807,7 @@ void SlicePage::runJob(const QString& out, bool forSending) {
   updateButtons();
   emit busyChanged(true);
   if (worker_.joinable()) worker_.join();
-  worker_ = std::thread([this, in, out] {
+  worker_ = std::thread([this, in = std::move(in), out] {
     const auto t0 = std::chrono::steady_clock::now();
     rs::SliceReport rep;
     std::string err;

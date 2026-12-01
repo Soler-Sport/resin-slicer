@@ -407,6 +407,7 @@ class MainWindow : public QMainWindow {
   QTimer* loadTimer_ = nullptr;
   std::vector<std::future<void>> loadJobs_;
   std::shared_ptr<std::atomic<bool>> loadCancel_;  // of the newest run
+  int sceneRev_ = 0;                               // counts Scene::changed
   QString loadKey_;                                // what the scene was when the newest run started
   double liveKgf_ = -1;                            // its result, -1 while there is none
   int liveLayer_ = -1;

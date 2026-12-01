@@ -461,6 +461,7 @@ MainWindow::MainWindow() {
   }
   connect(&scene_, &Scene::changed, this, [this] {
     dirty_ = true;
+    ++sceneRev_;  // part of the film-load key: a turned model keeps its box and counts
     prepareSupportTarget();  // the model or its supports may have changed: the ghost will want the new ones
     refreshList();
     refreshFields();
@@ -3193,7 +3194,7 @@ namespace {
 struct LoadGroup {
   std::shared_ptr<const rs::Mesh> model;  // ModelItem::local of one of the copies
   double z = 0;                            // where it stands: local moved up by this
-  rs::Mesh supports;                       // its supports where they stand
+  std::shared_ptr<const rs::Mesh> supports;  // its supports (null: none); layer areas do not depend on XY
   int count = 0;
 };
 
@@ -3224,26 +3225,20 @@ std::vector<float> modelAreas(const std::shared_ptr<const rs::Mesh>& model, doub
 
 std::vector<LoadGroup> loadGroups(const Scene& scene, const std::function<bool(const ModelItem&)>& take) {
   std::vector<LoadGroup> groups;
-  std::vector<QString> keys;
+  std::vector<const SupportSet*> sets;  // of each group; copies: the same mesh, height and supports (as sliceShapes)
   for (int i = 0; i < scene.count(); ++i) {
     const ModelItem& it = scene.at(i);
-    if (!it.visible || !take(it)) continue;
-    const rs::Placement& pl = it.pl;
-    // the mesh by what it is (one file loaded 18 times gives 18 meshes, all the same), the supports by their set
-    const rs::Box mb = it.base ? it.base->bounds() : rs::Box{};
-    const QString k = QString("%1 %2 %3 %4 | %5 %6 %7 %8 %9 %10 %11 | %12")
-                          .arg(it.base ? it.base->t.size() : 0).arg(mb.mx.x - mb.mn.x).arg(mb.mx.y - mb.mn.y)
-                          .arg(mb.mx.z - mb.mn.z).arg(pl.rotationDeg.x).arg(pl.rotationDeg.y).arg(pl.rotationDeg.z)
-                          .arg(pl.scale.x).arg(pl.scale.y).arg(pl.scale.z).arg(it.lift)
-                          .arg(reinterpret_cast<quintptr>(it.supports.get()));
-    const auto at = std::find(keys.begin(), keys.end(), k);
-    if (at != keys.end()) {
-      ++groups[static_cast<size_t>(at - keys.begin())].count;
+    if (!it.visible || !take(it) || !it.local) continue;
+    size_t g = 0;
+    while (g < groups.size() && !(groups[g].model == it.local && std::fabs(groups[g].z - it.pl.position.z) < 1e-9 &&
+                                  sets[g] == it.supports.get()))
+      ++g;
+    if (g < groups.size()) {
+      ++groups[g].count;
       continue;
     }
-    if (!it.local) continue;
-    keys.push_back(k);
-    groups.push_back({it.local, it.pl.position.z, scene.supportWorld(i), 1});
+    sets.push_back(it.supports.get());
+    groups.push_back({it.local, it.pl.position.z, it.supports ? it.supports->mesh : nullptr, 1});
   }
   return groups;
 }
@@ -3253,7 +3248,7 @@ std::vector<LoadGroup> loadGroups(const Scene& scene, const std::function<bool(c
 std::vector<float> groupAreas(const std::vector<LoadGroup>& groups, double h, const std::atomic<bool>* cancel) {
   std::vector<float> areas;
   for (const LoadGroup& g : groups)
-    for (const std::vector<float>& a : {modelAreas(g.model, g.z, h, cancel), rs::layerAreas(g.supports, h, cancel)}) {
+    for (const std::vector<float>& a : {modelAreas(g.model, g.z, h, cancel), g.supports ? modelAreas(g.supports, 0, h, cancel) : std::vector<float>{}}) {
       if (cancel && *cancel) return {};
       if (a.size() > areas.size()) areas.resize(a.size(), 0.f);
       for (size_t k = 0; k < a.size(); ++k) areas[k] += a[k] * static_cast<float>(g.count);
@@ -3349,9 +3344,9 @@ void MainWindow::refreshStatus() {
   ovProject_->setText(shownProjectName());
   // the film load: exact from a slice of this very scene, otherwise estimated from the contours in the background a
   // moment after the scene stops changing (a model being dragged is not sliced at every step)
-  const QString key = QString("%1 %2 %3 %4 %5 %6 %7 %8 %9")
+  const QString key = QString("%1 %2 %3 %4 %5 %6 %7 %8 %9 %10")
                           .arg(b.mn.x).arg(b.mn.y).arg(b.mn.z).arg(b.mx.x).arg(b.mx.y).arg(b.mx.z)
-                          .arg(tris + supportTris).arg(p.layerHeight).arg(static_cast<int>(state_.printer.film));
+                          .arg(tris + supportTris).arg(sceneRev_).arg(p.layerHeight).arg(static_cast<int>(state_.printer.film));
   if (key != loadKey_) {
     loadKey_ = key;
     liveKgf_ = -1;
@@ -4344,13 +4339,14 @@ void MainWindow::supportTick() {
   }
   int total = 0, cancelled = 0, models = 0;
   for (SupportJob::Task& t : job->tasks) {
-    // the model may have been removed, turned or rescaled meanwhile: then its supports are dropped
+    // the model may have been removed (rows shift, and a copy of the same mesh stands there), moved, turned or
+    // rescaled meanwhile: then its supports are dropped
     if (t.row >= scene_.count()) continue;
     const ModelItem& m = scene_.at(t.row);
     const SupportSet& s = *t.set;
     if (m.base != t.base || m.pl.rotationDeg.x != s.rotationDeg.x || m.pl.rotationDeg.y != s.rotationDeg.y ||
         m.pl.rotationDeg.z != s.rotationDeg.z || m.pl.scale.x != s.scale.x || m.pl.scale.y != s.scale.y ||
-        m.pl.scale.z != s.scale.z || m.lift != s.lift)
+        m.pl.scale.z != s.scale.z || m.lift != s.lift || m.pl.position.x != s.x || m.pl.position.y != s.y)
       continue;
     total += s.report.total();
     for (int c : s.report.cancelled) cancelled += c;
