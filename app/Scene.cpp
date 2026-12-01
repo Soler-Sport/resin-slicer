@@ -65,6 +65,7 @@ void placeItem(ModelItem& it) {
     it.worldBase = it.base;
     it.worldRot = it.pl.rotationDeg;
     it.worldScale = it.pl.scale;
+    it.worldCache_.reset();  // made from the old `local`: a new mesh at the same position would not replace it
   }
   // only moved: the shared mesh stays, the bounds move with it and world() is made anew when asked for
   it.pl.position.z = it.lift - it.worldMinZ;
@@ -1346,6 +1347,25 @@ void Scene::setBase(int i, std::shared_ptr<rs::Mesh> base, std::shared_ptr<rs::M
   m.wall = m.solid ? wall : 0;
   recompute(i);
   notify(true, false);
+}
+
+int Scene::replaceMesh(int i, rs::Mesh mesh, const QString& name, const QString& fileName, double reach) {
+  if (i < 0 || i >= count() || mesh.empty()) return -1;
+  std::vector<rs::Support> list = supportsWorld(i);
+  const rs::Box b = mesh.bounds();
+  mesh.translate({-b.center().x, -b.center().y, -b.mn.z});
+  beginBatch();
+  ModelItem& m = items_[static_cast<size_t>(i)];
+  m.name = name;
+  m.fileName = fileName;
+  setBase(i, std::make_shared<rs::Mesh>(std::move(mesh)));
+  int gone = 0;
+  if (m.supports) {
+    gone = rs::snapSupports(m.world(), list, reach);
+    setSupportList(i, list);
+  }
+  endBatch();
+  return gone;
 }
 
 namespace {

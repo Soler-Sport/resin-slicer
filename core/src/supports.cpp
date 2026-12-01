@@ -1654,6 +1654,50 @@ bool nearestSurface(const Mesh& m, const Vec3& p, double maxDist, double maxNz, 
   return found;
 }
 
+int snapSupports(const Mesh& model, std::vector<Support>& supports, double reach) {
+  const std::vector<Support> before = supports;
+  std::vector<char> drop(supports.size(), 0);
+  parallelFor(supports.size(), 8, [&](size_t lo, size_t hi) {
+    for (size_t k = lo; k < hi; ++k) {
+      Support& s = supports[k];
+      if (s.brace) continue;
+      Vec3 tip, n;
+      if (!nearestSurface(model, s.tip, reach, 0.2, tip, n)) {
+        drop[k] = 1;
+        continue;
+      }
+      bool moved = length(tip - s.tip) > 1e-3;
+      if (s.onModel && !s.joined) {
+        Vec3 foot, fn;
+        if (!nearestSurface(model, s.base, reach, 1.0, foot, fn)) {
+          drop[k] = 1;
+          continue;
+        }
+        if (length(foot - s.base) > 1e-3) {
+          s.base = foot;
+          moved = true;
+        }
+      }
+      if (moved) s = moveSupportTip(s, tip, n);  // a support whose surface is still there stays as it was
+    }
+  });
+  // a brace with an end on a column that moved away from it would hang in the air
+  for (size_t b = 0; b < supports.size(); ++b)
+    if (supports[b].brace)
+      for (size_t k = 0; k < supports.size() && !drop[b]; ++k)
+        if (!supports[k].brace)
+          for (const Vec3& end : {supports[b].tip, supports[b].base})
+            if (onColumn(end, before[k]) && !onColumn(end, supports[k])) drop[b] = 1;
+  dropDependents(supports, drop);
+  int gone = 0;
+  for (size_t k = supports.size(); k-- > 0;)
+    if (drop[k]) {
+      supports.erase(supports.begin() + static_cast<std::ptrdiff_t>(k));
+      ++gone;
+    }
+  return gone;
+}
+
 Mesh supportMesh(const std::vector<Support>& supports, int segments) {
   gRound = std::max(6, segments);
   struct Reset {

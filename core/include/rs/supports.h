@@ -233,6 +233,13 @@ class SupportBuilder {
 // z <= maxNz (the ones a support may touch). False when there is none.
 bool nearestSurface(const Mesh& m, const Vec3& p, double maxDist, double maxNz, Vec3& hit, Vec3& normal);
 
+// The supports of a model put on a new version of it (`model`, standing where the old one stood): each tip goes to the
+// nearest surface within `reach` mm that a support may touch, the foot of a support standing on the model to the
+// nearest surface within `reach` as well, and the knee follows as moveSupportTip makes it. A support whose surface is
+// still there stays as it was. Supports left with no surface go, and with them what depends on them (dropDependents),
+// as do braces left off the column they were on. Returns how many went.
+int snapSupports(const Mesh& model, std::vector<Support>& supports, double reach);
+
 // Braces between the columns of neighbouring supports on the plate (the plain pillars and the vertical part of the
 // leaning ones): bars at heights `stepZ` apart, horizontal or crossed. Pairs of near columns are joined (each support
 // with its `neighbours` nearest within `maxDistance` mm), a bar that would run through the model or through another
