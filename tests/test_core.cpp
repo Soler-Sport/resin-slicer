@@ -2903,9 +2903,44 @@ TEST(split_shells_takes_a_mesh_apart) {
   CHECK(splitShells(Mesh{}).empty());
 }
 
-int main() {
+// Test groups let ctest run the one binary as several parallel tests. A test goes to the group of the first fragment
+// found in its name; a name with none lands in "io", so no test can fall out of every group.
+const char* const kGroups[] = {"supports", "mesh", "slicing", "io"};
+const struct { const char* group; const char* frag; } kRules[] = {
+    {"supports", "support"}, {"supports", "brace"}, {"supports", "raft"}, {"supports", "tip"}, {"supports", "a_joined"},
+    {"supports", "oleg"}, {"supports", "learned"}, {"supports", "nearest_surface"}, {"supports", "merging"},
+    {"mesh", "mesh_"}, {"mesh", "points_"}, {"mesh", "primitives"}, {"mesh", "outlines"}, {"mesh", "repair"},
+    {"mesh", "hollow"}, {"mesh", "cut_"}, {"mesh", "boolean"}, {"mesh", "check_finds"}, {"mesh", "split_shells"},
+    {"mesh", "parallel"}, {"mesh", "preview"},
+    {"slicing", "slice_vertex"}, {"slicing", "slice_box"}, {"slicing", "contour"}, {"slicing", "compensation"},
+    {"slicing", "exposure"}, {"slicing", "hole_"}, {"slicing", "copies"}, {"slicing", "gray"},
+    {"slicing", "build_area"}, {"slicing", "native_sample"}};
+
+const char* groupOf(const char* name) {
+  for (const auto& r : kRules)
+    if (std::strstr(name, r.frag)) return r.group;
+  return "io";
+}
+
+// no args: run everything; "<group>": run that group; "--covers g1 g2 ...": fail unless those are exactly the groups
+// and each holds a test (so a group missing from CMake, or an empty one, is a failure, not a silent drop).
+int main(int argc, char** argv) {
+  const std::string arg = argc > 1 ? argv[1] : "";
+  if (arg == "--covers") {
+    std::map<std::string, int> held;
+    for (const TestCase& t : testRegistry()) ++held[groupOf(t.name)];
+    bool ok = static_cast<size_t>(argc - 2) == std::size(kGroups);
+    for (int i = 2; i < argc; ++i) ok = ok && held[argv[i]] > 0;
+    for (const auto& h : held) std::printf("%s: %d\n", h.first.c_str(), h.second);
+    return ok && held.size() == std::size(kGroups) ? 0 : 1;
+  }
+  if (!arg.empty() && std::find(std::begin(kGroups), std::end(kGroups), arg) == std::end(kGroups)) {
+    std::printf("unknown test group '%s'\n", arg.c_str());
+    return 2;
+  }
   int ran = 0;
   for (const TestCase& t : testRegistry()) {
+    if (!arg.empty() && arg != groupOf(t.name)) continue;
     const int before = testFailures();
     std::printf("[ RUN  ] %s\n", t.name);
     std::fflush(stdout);  // a test that never ends is still named

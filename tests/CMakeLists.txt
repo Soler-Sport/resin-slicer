@@ -3,7 +3,12 @@ target_link_libraries(rs_tests PRIVATE rs_core)
 target_include_directories(rs_tests PRIVATE ${CMAKE_SOURCE_DIR}/core/src)
 # The native-slicer sample used for byte-level regression lives next to the Python tools.
 target_compile_definitions(rs_tests PRIVATE RS_SAMPLE_DIR="${CMAKE_SOURCE_DIR}/.." RS_DATA_DIR="${CMAKE_SOURCE_DIR}/data")
-add_test(NAME rs_tests COMMAND rs_tests)
+# One binary, several ctest entries (parallel under ctest -j); rs_tests_groups fails if a group is missing or empty.
+set(RS_TEST_GROUPS supports mesh slicing io)
+foreach(g ${RS_TEST_GROUPS})
+  add_test(NAME rs_tests_${g} COMMAND rs_tests ${g})
+endforeach()
+add_test(NAME rs_tests_groups COMMAND rs_tests --covers ${RS_TEST_GROUPS})
 
 # Олежка must stay as close to people as it is: its matched F1 (rs_cli lysgate) on Lychee projects kept out of the
 # training. Runs when the build is configured with -DRS_LYS_EVAL=<list of .lys, one a line> (the projects are not in
