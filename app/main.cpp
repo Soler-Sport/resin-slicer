@@ -111,6 +111,8 @@ int main(int argc, char** argv) {
   QCommandLineOption clickOpt("click", "Click the left mouse button at window coordinates x,y (repeatable, in order; "
                                        "with --cmd measure.mode these are the two ends of a distance)", "x,y");
   parser.addOption(clickOpt);
+  QCommandLineOption hoverAtOpt("hover", "Move the mouse (no buttons) to window coordinates x,y over the 3D view (repeatable, in order)", "x,y");
+  parser.addOption(hoverAtOpt);
   QCommandLineOption cmdOpt("cmd", "Run commands by id (comma separated, e.g. edit.selectAll,tf.hide)", "ids");
   parser.addOption(cmdOpt);
   QCommandLineOption saveProjectOpt("save-project", "After the --cmd commands, save the project into this file", "rsproj");
@@ -365,6 +367,24 @@ int main(int argc, char** argv) {
           QApplication::processEvents();
         }
         send(QEvent::MouseButtonRelease, b, btn, Qt::NoButton);
+      });
+    }
+  }
+  {
+    int n = 0;
+    for (const QString& spec : parser.values(hoverAtOpt)) {
+      const QStringList c = spec.split(',');
+      bool okx = false, oky = false;
+      const int x = c.size() == 2 ? c[0].toInt(&okx) : 0, y = c.size() == 2 ? c[1].toInt(&oky) : 0;
+      if (!okx || !oky) {
+        std::fprintf(stderr, "error: bad value for --hover: %s (expected x,y, whole numbers)\n", qPrintable(spec));
+        return 1;
+      }
+      QTimer::singleShot(200 + 100 * n++, [&w, x, y] {
+        Viewport* v = w.viewport();
+        const QPoint at = v->mapFrom(&w, QPoint(x, y));
+        QMouseEvent ev(QEvent::MouseMove, QPointF(at), QPointF(v->mapToGlobal(at)), Qt::NoButton, Qt::NoButton, Qt::NoModifier);
+        QApplication::sendEvent(v, &ev);
       });
     }
   }
