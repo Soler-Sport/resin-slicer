@@ -277,8 +277,15 @@ int main(int argc, char** argv) {
   }
   for (const QString& spec : parser.values(primOpt)) {
     const QStringList c = spec.split(',');
-    if (c.size() == 4 && c[0].toInt() >= 0 && c[0].toInt() < rs::kPrimitiveKindCount)
-      w.addPrimitiveSized(static_cast<rs::PrimitiveKind>(c[0].toInt()), c[1].toDouble(), c[2].toDouble(), c[3].toDouble());
+    if (c.size() == 4 && c[0].toInt() >= 0 && c[0].toInt() < rs::kPrimitiveKindCount) {
+      bool ok1, ok2, ok3;
+      const double x = c[1].toDouble(&ok1), y = c[2].toDouble(&ok2), z = c[3].toDouble(&ok3);
+      if (!ok1 || !ok2 || !ok3 || x <= 0 || y <= 0 || z <= 0) {
+        std::fprintf(stderr, "error: bad value for --primitive: %s (sizes must be numbers > 0)\n", qPrintable(spec));
+        return 1;
+      }
+      w.addPrimitiveSized(static_cast<rs::PrimitiveKind>(c[0].toInt()), x, y, z);
+    }
   }
   for (const QString& spec : parser.values(textOpt)) {
     const QStringList c = spec.split(',');
