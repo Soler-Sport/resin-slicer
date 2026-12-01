@@ -4375,7 +4375,7 @@ void MainWindow::supportTick() {
 }
 
 bool MainWindow::makeSupport(int i, const rs::Vec3& point, const rs::Vec3& normal, const rs::SupportSize& size,
-                             rs::SupportKind kind, rs::Support& out, bool quiet, int skip) {
+                             rs::SupportKind kind, rs::Support& out, bool quiet, std::vector<size_t> leaveOut) {
   const rs::AutoSupportPreset* base = supportCat_.preset(supPreset_->currentData().toString().toStdString());
   if (!base) return false;
   rs::AutoSupportPreset preset = *base;
@@ -4387,8 +4387,6 @@ bool MainWindow::makeSupport(int i, const rs::Vec3& point, const rs::Vec3& norma
   pt.size = size;
   // the other supports of the model are in the way like the model itself: a new column goes round them, and its tip
   // may rest on one of them
-  std::vector<size_t> leaveOut;
-  if (skip >= 0) leaveOut.push_back(static_cast<size_t>(skip));
   if (supportTarget(i, true, std::move(leaveOut), true)->build(pt, preset, out)) return true;
   if (!quiet) statusBar()->showMessage(u8("Сюда поддержку не поставить: до платформы не дойти, а опереть на модель нельзя"), 5000);
   return false;
@@ -4804,13 +4802,18 @@ void MainWindow::applySizeToPicked(const rs::SupportSize& size) {
 }
 
 void MainWindow::applySizeEdit(const std::function<void(rs::SupportSize&)>& edit, std::vector<std::pair<int, int>> which) {
-  const std::vector<std::pair<int, int>> picked = which.empty() ? view_->selectedSupports() : std::move(which);
+  std::vector<std::pair<int, int>> picked = which.empty() ? view_->selectedSupports() : std::move(which);
   if (picked.empty()) return;
+  std::sort(picked.begin(), picked.end());  // picked with Shift may come in any order: one pass per model
   int done = 0, failed = 0;
   scene_.beginBatch();  // one undo step for all of them
   for (size_t a = 0; a < picked.size();) {
     const int model = picked[a].first;
     std::vector<rs::Support> list = scene_.supportsWorld(model);
+    // all the picked of this model are left out of the obstacles: one builder for them (not one each), and they do
+    // not stand in each other's way with their old size
+    std::vector<size_t> leaveOut;
+    for (size_t b = a; b < picked.size() && picked[b].first == model; ++b) leaveOut.push_back(static_cast<size_t>(picked[b].second));
     for (; a < picked.size() && picked[a].first == model; ++a) {
       const int k = picked[a].second;
       if (k >= static_cast<int>(list.size())) continue;
@@ -4818,7 +4821,7 @@ void MainWindow::applySizeEdit(const std::function<void(rs::SupportSize&)>& edit
       rs::SupportSize size = old.size;
       edit(size);
       rs::Support s;
-      if (makeSupport(model, old.tip, tipNormal(old), size, old.kind, s, false, k)) {
+      if (makeSupport(model, old.tip, tipNormal(old), size, old.kind, s, false, leaveOut)) {
         list[static_cast<size_t>(k)] = s;
         ++done;
       } else {
