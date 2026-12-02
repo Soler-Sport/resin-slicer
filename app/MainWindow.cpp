@@ -68,6 +68,7 @@
 #include <thread>
 
 #include "PrinterDialog.h"
+#include "ScaleXSendWindow.h"
 #include "SetupWizard.h"
 #include "Settings.h"
 #include "ShortcutsDialog.h"
@@ -597,7 +598,7 @@ QWidget* MainWindow::buildRightPanel() {
     // the list itself stays as it is (rebuilding it would drop the hovered row's buttons and a double click)
     refreshStatus();
     slicePage_->markStale();
-    slicePage_->refresh();
+    refreshSlicePageIfShown();
   });
   connect(profileList_, &QListWidget::customContextMenuRequested, this, &MainWindow::profileMenu);
   connect(profileList_, &QListWidget::itemDoubleClicked, this, [this](QListWidgetItem* it) {
@@ -983,13 +984,20 @@ void MainWindow::showToast(const QStringList& lines, bool ok) {
 }
 
 void MainWindow::showProgress(const QString& text, int value, int maximum, std::function<void()> cancel) {
-  sbProgressText_->setText(text);
-  sbProgress_->setRange(0, std::max(0, maximum));  // 0..0 is the busy indicator
-  if (maximum > 0) sbProgress_->setValue(std::clamp(value, 0, maximum));
   cancelAction_ = std::move(cancel);
-  sbProgressText_->show();
-  sbProgress_->show();
-  sbCancel_->setVisible(static_cast<bool>(cancelAction_));
+  if (busyDim_->isHidden()) QApplication::setOverrideCursor(Qt::BusyCursor);
+  busyText_->setText(text);
+  busyBar_->setRange(0, std::max(0, maximum));  // 0..0 is the busy indicator
+  if (maximum > 0) busyBar_->setValue(std::clamp(value, 0, maximum));
+  busyCancel_->setVisible(static_cast<bool>(cancelAction_));
+  busyDim_->show();
+  placeBusyCard();
+}
+
+void MainWindow::placeBusyCard() {
+  if (!busyDim_ || busyDim_->isHidden()) return;
+  busyDim_->setGeometry(stack_->rect());
+  busyDim_->raise();
 }
 
 void MainWindow::warn(const QString& title, const QString& text) {
@@ -1001,10 +1009,9 @@ void MainWindow::warn(const QString& title, const QString& text) {
 }
 
 void MainWindow::hideProgress() {
-  sbProgressText_->hide();
-  sbProgress_->hide();
-  sbCancel_->hide();
   cancelAction_ = nullptr;
+  if (!busyDim_->isHidden()) QApplication::restoreOverrideCursor();
+  busyDim_->hide();
 }
 
 void MainWindow::runBusy(const QString& text, const std::function<void()>& work) {
@@ -1078,22 +1085,36 @@ void MainWindow::buildUi() {
   sbVerts_ = new QLabel;
   sbTris_ = new QLabel;
   sbVolume_ = new QLabel;
-  sbProgressText_ = new QLabel;
-  sbProgress_ = new QProgressBar;
-  sbProgress_->setObjectName("statusProgress");
-  sbProgress_->setTextVisible(true);
-  sbCancel_ = new QToolButton;
-  sbCancel_->setObjectName("iconBtn");
-  sbCancel_->setText(u8("✕"));
-  sbCancel_->setToolTip(u8("Прервать"));
-  connect(sbCancel_, &QToolButton::clicked, this, [this] {
+  // a long job: a card over the dimmed work area, seen at once (a bar in the status bar looked like a hang)
+  constexpr int kBusyCardWidth = 420;
+  constexpr int kBusyDimAlpha = 120;
+  busyDim_ = new QWidget(stack_);
+  busyDim_->setAutoFillBackground(true);  // a style sheet background is not drawn over the GL view
+  QPalette dim = busyDim_->palette();
+  dim.setColor(QPalette::Window, QColor(0, 0, 0, kBusyDimAlpha));
+  busyDim_->setPalette(dim);
+  auto* card = new QFrame;
+  card->setObjectName("floatPanel");
+  card->setFixedWidth(kBusyCardWidth);
+  (new QGridLayout(busyDim_))->addWidget(card, 0, 0, Qt::AlignCenter);
+  auto* bv = new QVBoxLayout(card);
+  bv->setContentsMargins(18, 14, 18, 14);
+  bv->setSpacing(10);
+  busyText_ = new QLabel;
+  busyText_->setObjectName("section");
+  busyText_->setWordWrap(true);
+  busyBar_ = new QProgressBar;
+  busyBar_->setObjectName("bigProgress");
+  busyCancel_ = new QPushButton(u8("Прервать"));
+  connect(busyCancel_, &QPushButton::clicked, this, [this] {
     if (cancelAction_) cancelAction_();
   });
+  bv->addWidget(busyText_);
+  bv->addWidget(busyBar_);
+  bv->addWidget(busyCancel_, 0, Qt::AlignRight);
+  busyDim_->hide();
   statusBar()->addWidget(sbSel_);
   statusBar()->addWidget(sbFit_);
-  statusBar()->addPermanentWidget(sbProgressText_);
-  statusBar()->addPermanentWidget(sbProgress_);
-  statusBar()->addPermanentWidget(sbCancel_);
   for (auto* l : {sbVerts_, sbTris_, sbVolume_}) statusBar()->addPermanentWidget(l);
   statusBar()->setSizeGripEnabled(false);
   hideProgress();
@@ -1226,6 +1247,7 @@ void MainWindow::layoutOverlays() {
   if (!view_) return;
   const int W = view_->width(), H = view_->height();
   if (setupDim_) setupDim_->setGeometry(0, 0, W, H);
+  placeBusyCard();
   floatPanel_->move(12, 12);
   cube_->move(W - cube_->width() - 10, 10);
   viewTools_->adjustSize();
@@ -2967,8 +2989,14 @@ void MainWindow::profileRemove(int i) {
 void MainWindow::profilesChanged() {
   refreshStatus();
   slicePage_->markStale();
-  slicePage_->refresh();
+  refreshSlicePageIfShown();
   refreshProfiles();
+}
+
+// The slice page rebuilds the plate mesh for its layer preview (a third of a second on a big plate): a hidden page
+// is refreshed by showSlicePage when it opens instead.
+void MainWindow::refreshSlicePageIfShown() {
+  if (stack_->currentWidget() == slicePage_) slicePage_->refresh();
 }
 
 void MainWindow::profileNew() {
@@ -3498,7 +3526,7 @@ void MainWindow::printerChanged() {
   refreshProfiles();
   refreshStatus();
   slicePage_->markStale();
-  slicePage_->refresh();
+  refreshSlicePageIfShown();
 }
 
 void MainWindow::runSetupWizard() {
@@ -3527,6 +3555,7 @@ void MainWindow::runSetupWizard() {
 }
 
 void MainWindow::selectPrinter(const std::string& id) {
+  const profile::Scope note("printer.select");
   if (!state_.selectPrinter(id)) return;
   state_.save();
   printerChanged();
@@ -4195,5 +4224,7 @@ void MainWindow::closeEvent(QCloseEvent* e) {
   if (boolJob_) boolJob_->cancel = true;
   cancelSupportJob();
   if (meshJob_) meshJob_->ctl.cancel = true;
+  for (QWidget* t : QApplication::topLevelWidgets())  // the send windows have no owner to go with this one
+    if (qobject_cast<ScaleXSendWindow*>(t)) t->close();
   QMainWindow::closeEvent(e);
 }
