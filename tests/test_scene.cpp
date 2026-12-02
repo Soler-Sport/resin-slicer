@@ -312,7 +312,7 @@ TEST(fill_platform_with_copies) {
   CHECK(s.fillCount(218.88, 122.88, 2, 5, 0) == 0);  // none allowed: none made
 }
 
-// Arranged to a side, the set touches that edge of the usable area (the gap from it) and keeps its layout.
+// The X side: rows along X against the front edge; the Y side: a column along Y against the left edge.
 TEST(arrange_to_a_side_of_the_plate) {
   constexpr double kGap = 3, kTol = 1e-6;
   const rs::PrinterProfile p;
@@ -328,9 +328,11 @@ TEST(arrange_to_a_side_of_the_plate) {
     at[k] = s.combinedBox();
   }
   CHECK(std::fabs(at[0].center().x - (ax0 + ax1) / 2) < kTol && std::fabs(at[0].center().y - (ay0 + ay1) / 2) < kTol);
-  CHECK(std::fabs(at[1].mn.x - (ax0 + kGap)) < kTol && std::fabs(at[1].center().y - at[0].center().y) < kTol);
-  CHECK(std::fabs(at[2].mn.y - (ay0 + kGap)) < kTol && std::fabs(at[2].center().x - at[0].center().x) < kTol);
-  CHECK(std::fabs(at[1].size().x - at[0].size().x) < kTol);  // moved whole, not packed anew
+  constexpr double kRow = 4 * 15 + 3 * kGap;  // four 15 mm boxes in one row or column
+  CHECK(std::fabs(at[1].mn.y - ay0) < kTol && std::fabs(at[1].center().x - at[0].center().x) < kTol);
+  CHECK(std::fabs(at[1].size().x - kRow) < kTol && std::fabs(at[1].size().y - 15) < kTol);
+  CHECK(std::fabs(at[2].mn.x - ax0) < kTol && std::fabs(at[2].center().y - at[0].center().y) < kTol);
+  CHECK(std::fabs(at[2].size().y - kRow) < kTol && std::fabs(at[2].size().x - 15) < kTol);  // packed anew, along Y
 }
 
 // The live preview puts its ghosts where Apply then puts the copies.

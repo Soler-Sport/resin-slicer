@@ -276,8 +276,7 @@ class Scene : public QObject {
 
   rs::Mesh combinedWorld() const;  // visible models with their supports
   rs::Box combinedBox() const;
-  // Center: the set in the middle of the plate; XSide / YSide: against its left / front edge (`gap` from it).
-  enum class ArrangeAlign { Center, XSide, YSide };
+  using ArrangeAlign = rs::ArrangeAlign;  // the middle of the plate, or against its X (front) or Y (left) side
   void arrange(const rs::PrinterProfile& printer, double gap, std::vector<std::string>* warnings = nullptr,
                ArrangeAlign align = ArrangeAlign::Center);
 

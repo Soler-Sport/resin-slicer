@@ -18,42 +18,44 @@
 namespace rs {
 
 void arrangeOnPlatform(std::vector<Mesh>& meshes, const PrinterProfile& printer, double gap,
-                       std::vector<std::string>* warnings) {
+                       std::vector<std::string>* warnings, ArrangeAlign align) {
   if (meshes.empty()) return;
-  double ax0, ay0, ax1, ay1;  // everything goes into the usable part of the plate, around its middle
-  printer.usableArea(ax0, ay0, ax1, ay1);
-  const double cx = (ax0 + ax1) / 2, cy = (ay0 + ay1) / 2;
+  double lo[2], hi[2];  // everything goes into the usable part of the plate
+  printer.usableArea(lo[0], lo[1], hi[0], hi[1]);
   std::vector<Box> boxes;
   for (Mesh& m : meshes) {
     Box b = m.bounds();
     m.translate({-b.center().x, -b.center().y, -b.mn.z});
     boxes.push_back(m.bounds());
   }
-  if (meshes.size() == 1) {
-    meshes[0].translate({cx, cy, 0});
-    return;
-  }
 
-  // Shelf packing, left to right, rows from the platform's low-Y edge.
-  const double W = ax1 - ax0, H = ay1 - ay0;
-  double x = 0, y = 0, rowH = 0, totalW = 0, totalH = 0;
-  std::vector<Vec3> pos(meshes.size());
+  // Shelf packing: along axis `a` (X, or Y for YSide), the shelves stacked along `b` from its low edge.
+  const int a = align == ArrangeAlign::YSide ? 1 : 0, b = 1 - a;
+  const double W = hi[a] - lo[a], H = hi[b] - lo[b];
+  double u = 0, v = 0, shelf = 0, totalU = 0, totalV = 0;
+  std::vector<std::pair<double, double>> pos(meshes.size());  // middles, along a and b
   for (size_t i = 0; i < meshes.size(); ++i) {
     const Vec3 s = boxes[i].size();
-    if (x > 0 && x + s.x > W) {
-      y += rowH + gap;
-      x = 0;
-      rowH = 0;
+    const double su = a == 0 ? s.x : s.y, sv = a == 0 ? s.y : s.x;
+    if (u > 0 && u + su > W) {
+      v += shelf + gap;
+      u = 0;
+      shelf = 0;
     }
-    pos[i] = {x + s.x / 2, y + s.y / 2, 0};
-    x += s.x + gap;
-    rowH = std::max(rowH, s.y);
-    totalW = std::max(totalW, x - gap);
-    totalH = std::max(totalH, y + rowH);
+    pos[i] = {u + su / 2, v + sv / 2};
+    u += su + gap;
+    shelf = std::max(shelf, sv);
+    totalU = std::max(totalU, u - gap);
+    totalV = std::max(totalV, v + shelf);
   }
-  if ((totalW > W || totalH > H) && warnings) warnings->push_back("models do not fit on the platform");
-  for (size_t i = 0; i < meshes.size(); ++i)
-    meshes[i].translate({pos[i].x - totalW / 2 + cx, pos[i].y - totalH / 2 + cy, 0});
+  if ((totalU > W || totalV > H) && warnings) warnings->push_back("models do not fit on the platform");
+  // centred along a; along b in the middle or against the low edge
+  const double startU = (lo[a] + hi[a]) / 2 - totalU / 2;
+  const double startV = align == ArrangeAlign::Center ? (lo[b] + hi[b]) / 2 - totalV / 2 : lo[b];
+  for (size_t i = 0; i < meshes.size(); ++i) {
+    const double pu = startU + pos[i].first, pv = startV + pos[i].second;
+    meshes[i].translate({a == 0 ? pu : pv, a == 0 ? pv : pu, 0});
+  }
 }
 
 bool sliceToFile(const SliceJobInput& in, const std::string& outPath, JobControl* ctl, SliceReport* report,

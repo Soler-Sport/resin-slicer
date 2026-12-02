@@ -481,7 +481,7 @@ QWidget* MainWindow::buildToolbar() {
     ops->setToolTip(u8("Разрез, разделение и булевы операции над выбранными моделями"));
     h->addWidget(ops);
   }
-  h->addWidget(toolbarButton(u8("Раскладка"), Ico::Layout, "tf.arrange"));
+  h->addWidget(toolbarButton(u8("Раскладка"), Ico::Layout, "tf.arrangePanel"));
   h->addWidget(toolbarButton(u8("К платформе"), Ico::Drop, "tf.align"));
   vsep();
   h->addWidget(toolbarButton(u8("Полость"), Ico::Hollow, "hollow.panel"));
@@ -753,21 +753,6 @@ QWidget* MainWindow::buildTransformPages() {
   auto* centerBtn = new QPushButton(u8("По центру"));
   connect(centerBtn, &QPushButton::clicked, this, &MainWindow::centerSelection);
   pf->addRow(centerBtn);
-  gap_ = dspin(0, 100, 1, 1);
-  gap_->setValue(5);
-  pf->addRow(u8("Зазор раскладки, мм"), gap_);
-  // arrange all: in the middle of the plate or against its left (X) or front (Y) edge
-  pf->addRow(new QLabel(u8("Разложить все")));
-  auto* arrange = new QHBoxLayout;
-  const std::pair<const char*, Scene::ArrangeAlign> arrangeBtns[] = {{"По центру", Scene::ArrangeAlign::Center},
-                                                                     {"Край X", Scene::ArrangeAlign::XSide},
-                                                                     {"Край Y", Scene::ArrangeAlign::YSide}};
-  for (const auto& [label, align] : arrangeBtns) {
-    auto* b = new QPushButton(u8(label));
-    connect(b, &QPushButton::clicked, this, [this, align = align] { autoArrange(align); });
-    arrange->addWidget(b);
-  }
-  pf->addRow(arrange);
   transformPages_->addWidget(pos);
 
   rotX_ = dspin(-360, 360, 5, 1);
@@ -822,6 +807,23 @@ QWidget* MainWindow::buildTransformPages() {
   transformPages_->addWidget(buildHolePage());
   transformPages_->addWidget(buildCopyPage());
   transformPages_->addWidget(buildCutPage());
+  // arrange all the models: the gap, then in the middle of the plate or against its X (front) or Y (left) side
+  auto* arr = new QWidget;
+  auto* af = new QFormLayout(arr);
+  af->setContentsMargins(14, 6, 14, 8);
+  gap_ = dspin(0, 100, 1, 1);
+  gap_->setValue(5);
+  af->addRow(u8("Зазор раскладки, мм"), gap_);
+  const std::pair<const char*, Scene::ArrangeAlign> arrangeBtns[] = {{"По центру", Scene::ArrangeAlign::Center},
+                                                                     {"Сторона X", Scene::ArrangeAlign::XSide},
+                                                                     {"Сторона Y", Scene::ArrangeAlign::YSide}};
+  for (const auto& [label, align] : arrangeBtns) {  // one under another: three in a row do not fit the panel
+    auto* b = new QPushButton(u8(label));
+    if (align == Scene::ArrangeAlign::Center) b->setObjectName("primary");
+    connect(b, &QPushButton::clicked, this, [this, align = align] { autoArrange(align); });
+    af->addRow(b);
+  }
+  transformPages_->addWidget(arr);
   return transformPages_;
 }
 
@@ -1202,6 +1204,7 @@ void MainWindow::setPanel(ToolPanel p) {
   if (p == ToolPanel::Hole) showToolPage(kPageHole, u8("Отверстие"));
   if (p == ToolPanel::Copy) showToolPage(kPageCopy, u8("Копирование"));
   if (p == ToolPanel::Cut) showToolPage(kPageCut, u8("Разрез плоскостью"));
+  if (p == ToolPanel::Arrange) showToolPage(kPageArrange, u8("Раскладка"));
   refreshToolPanels();
   updateFloatPanel();
 }
@@ -1639,9 +1642,10 @@ void MainWindow::buildCommands() {
   });
   addCmd(mModel, gModel, "tf.showAll", u8("Показать все"), "Alt+H", [this] { scene_.showAll(); });
   addCmd(mModel, gModel, "tf.arrange", u8("Авто-раскладка"), "Shift+A", [this] { autoArrange(); });
-  addCmd(mModel, gModel, "tf.arrangeX", u8("Авто-раскладка к краю X"), "",
+  addCmd(mModel, gModel, "tf.arrangePanel", u8("Раскладка…"), "", [this] { togglePanel(ToolPanel::Arrange); });
+  addCmd(mModel, gModel, "tf.arrangeX", u8("Авто-раскладка к стороне X"), "",
          [this] { autoArrange(Scene::ArrangeAlign::XSide); });
-  addCmd(mModel, gModel, "tf.arrangeY", u8("Авто-раскладка к краю Y"), "",
+  addCmd(mModel, gModel, "tf.arrangeY", u8("Авто-раскладка к стороне Y"), "",
          [this] { autoArrange(Scene::ArrangeAlign::YSide); });
   if (auto* pm = findChild<QMenu*>("primitiveMenu")) {
     mModel->addSeparator();
