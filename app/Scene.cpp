@@ -797,27 +797,32 @@ int Scene::paste() {
   return static_cast<int>(clipboard_.size());
 }
 
-int Scene::copyArray(int nx, int ny, double gapX, double gapY, int sum) {
+std::vector<rs::Vec3> Scene::copyArrayOffsets(int nx, int ny, double gapX, double gapY, int sum) const {
+  std::vector<rs::Vec3> out;
   const std::vector<int> rows = selection();
-  if (rows.empty() || nx < 1 || ny < 1 || sum < 1) return 0;
+  if (rows.empty() || nx < 1 || ny < 1 || sum < 1) return out;
   rs::Box b;
   for (int r : rows) b.add(items_[static_cast<size_t>(r)].box);
   const double stepX = b.size().x + gapX, stepY = b.size().y + gapY;
+  for (int iy = 0; iy < ny && static_cast<int>(out.size()) < sum; ++iy)
+    for (int ix = 0; ix < nx && static_cast<int>(out.size()) < sum; ++ix)
+      if (ix != 0 || iy != 0) out.push_back({ix * stepX, iy * stepY, 0});
+  return out;
+}
 
+int Scene::copyArray(int nx, int ny, double gapX, double gapY, int sum) {
+  const std::vector<int> rows = selection();
+  const std::vector<rs::Vec3> offsets = copyArrayOffsets(nx, ny, gapX, gapY, sum);
+  if (offsets.empty()) return 0;
+  const int made = static_cast<int>(offsets.size());
   std::vector<ModelItem> copies;
-  int made = 0;
-  for (int iy = 0; iy < ny && made < sum; ++iy)
-    for (int ix = 0; ix < nx && made < sum; ++ix) {
-      if (ix == 0 && iy == 0) continue;
-      for (int r : rows) {
-        ModelItem c = itemOf(stateOf(items_[static_cast<size_t>(r)]));  // shares the mesh, no world copy
-        c.pl.position.x += ix * stepX;
-        c.pl.position.y += iy * stepY;
-        copies.push_back(std::move(c));
-      }
-      ++made;
+  for (const rs::Vec3& o : offsets)
+    for (int r : rows) {
+      ModelItem c = itemOf(stateOf(items_[static_cast<size_t>(r)]));  // shares the mesh, no world copy
+      c.pl.position.x += o.x;
+      c.pl.position.y += o.y;
+      copies.push_back(std::move(c));
     }
-  if (made == 0) return 0;
 
   beginBatch();
   const int first = count();
@@ -870,6 +875,23 @@ int Scene::fillCount(double platformX, double platformY, double gap, double marg
   if (nx < 1 || ny < 1) return 0;
   fillShape(maxCopies, nx, ny);
   return nx * ny - 1;
+}
+
+std::vector<rs::Vec3> Scene::fillOffsets(double platformX, double platformY, double gap, double margin, double cx,
+                                         double cy, int maxCopies) const {
+  const rs::Box b = selectionBox();
+  if (!b.valid()) return {};
+  int cols = 0, rows = 0;
+  fillGrid(b.size(), platformX, platformY, gap, margin, cols, rows);
+  if (cols < 1 || rows < 1) return {};
+  fillShape(maxCopies, cols, rows);
+  std::vector<rs::Vec3> out{{0, 0, 0}};  // the original's cell: fillPlatform moves it too
+  const std::vector<rs::Vec3> more = copyArrayOffsets(cols, rows, gap, gap, cols * rows - 1);
+  out.insert(out.end(), more.begin(), more.end());
+  const rs::Vec3 far = out.back();  // the cell furthest along X and Y: the set spans b plus it
+  const rs::Vec3 shift{cx - (b.center().x + far.x / 2), cy - (b.center().y + far.y / 2), 0};
+  for (rs::Vec3& o : out) o = o + shift;
+  return out;
 }
 
 int Scene::fillPlatform(double platformX, double platformY, double gap, double margin, double cx, double cy,
@@ -1460,7 +1482,8 @@ rs::Box Scene::combinedBox() const {
   return b;
 }
 
-void Scene::arrange(const rs::PrinterProfile& printer, double gap, std::vector<std::string>* warnings) {
+void Scene::arrange(const rs::PrinterProfile& printer, double gap, std::vector<std::string>* warnings,
+                    ArrangeAlign align) {
   std::vector<int> idx;
   std::vector<rs::Mesh> meshes;
   for (int i = 0; i < count(); ++i)
@@ -1473,9 +1496,19 @@ void Scene::arrange(const rs::PrinterProfile& printer, double gap, std::vector<s
   std::vector<rs::Vec3> oldCenter;
   for (const rs::Mesh& m : meshes) oldCenter.push_back(m.bounds().center());
   rs::arrangeOnPlatform(meshes, printer, gap, warnings);
+  // to a side: the arranged set, kept whole, moves against the left (X) or front (Y) edge of the usable area
+  rs::Vec3 side{};
+  if (align != ArrangeAlign::Center) {
+    rs::Box all;
+    for (const rs::Mesh& m : meshes) all.add(m.bounds());
+    double ax0, ay0, ax1, ay1;
+    printer.usableArea(ax0, ay0, ax1, ay1);
+    if (align == ArrangeAlign::XSide) side.x = ax0 + gap - all.mn.x;
+    else side.y = ay0 + gap - all.mn.y;
+  }
   for (size_t k = 0; k < idx.size(); ++k) {
     ModelItem& it = items_[static_cast<size_t>(idx[k])];
-    const rs::Vec3 nc = meshes[k].bounds().center();
+    const rs::Vec3 nc = meshes[k].bounds().center() + side;
     it.pl.position.x += nc.x - oldCenter[k].x;
     it.pl.position.y += nc.y - oldCenter[k].y;
     recompute(idx[k]);

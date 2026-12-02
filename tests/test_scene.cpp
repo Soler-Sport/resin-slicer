@@ -312,6 +312,52 @@ TEST(fill_platform_with_copies) {
   CHECK(s.fillCount(218.88, 122.88, 2, 5, 0) == 0);  // none allowed: none made
 }
 
+// Arranged to a side, the set touches that edge of the usable area (the gap from it) and keeps its layout.
+TEST(arrange_to_a_side_of_the_plate) {
+  constexpr double kGap = 3, kTol = 1e-6;
+  const rs::PrinterProfile p;
+  double ax0, ay0, ax1, ay1;
+  p.usableArea(ax0, ay0, ax1, ay1);
+  rs::Box at[3];
+  const Scene::ArrangeAlign aligns[3] = {Scene::ArrangeAlign::Center, Scene::ArrangeAlign::XSide,
+                                         Scene::ArrangeAlign::YSide};
+  for (int k = 0; k < 3; ++k) {
+    Scene s;
+    for (int i = 0; i < 4; ++i) addBox(s, 15);
+    s.arrange(p, kGap, nullptr, aligns[k]);
+    at[k] = s.combinedBox();
+  }
+  CHECK(std::fabs(at[0].center().x - (ax0 + ax1) / 2) < kTol && std::fabs(at[0].center().y - (ay0 + ay1) / 2) < kTol);
+  CHECK(std::fabs(at[1].mn.x - (ax0 + kGap)) < kTol && std::fabs(at[1].center().y - at[0].center().y) < kTol);
+  CHECK(std::fabs(at[2].mn.y - (ay0 + kGap)) < kTol && std::fabs(at[2].center().x - at[0].center().x) < kTol);
+  CHECK(std::fabs(at[1].size().x - at[0].size().x) < kTol);  // moved whole, not packed anew
+}
+
+// The live preview puts its ghosts where Apply then puts the copies.
+TEST(copy_preview_offsets_match_the_copies) {
+  constexpr double kPlatX = 218.88, kPlatY = 122.88, kTol = 1e-6;
+  for (int fill = 0; fill < 2; ++fill) {
+    Scene s;
+    addBox(s, 20);
+    s.translateSelected({7, -3, 0});  // off centre, so the fill's centring shows
+    const rs::Vec3 c0 = s.at(0).box.center();
+    const std::vector<rs::Vec3> offs =
+        fill ? s.fillOffsets(kPlatX, kPlatY, 2, 5, 10, 5, 20) : s.copyArrayOffsets(4, 3, 1.5, 2.5, 9);
+    CHECK(offs.size() == (fill ? 21u : 9u));
+    const int made = fill ? s.fillPlatform(kPlatX, kPlatY, 2, 5, 10, 5, 20) : s.copyArray(4, 3, 1.5, 2.5, 9);
+    CHECK(made == (fill ? 20 : 9));
+    // the array leaves the original where it was: its copies follow it in the scene, the cells in order
+    const int first = fill ? 0 : 1;
+    CHECK(s.count() == static_cast<int>(offs.size()) + first);
+    for (size_t k = 0; k < offs.size(); ++k) {
+      const rs::Vec3 got = s.at(static_cast<int>(k) + first).box.center();
+      CHECK(std::fabs(got.x - (c0.x + offs[k].x)) < kTol && std::fabs(got.y - (c0.y + offs[k].y)) < kTol);
+    }
+  }
+  Scene e;
+  CHECK(e.copyArrayOffsets(2, 2, 1, 1, 3).empty() && e.fillOffsets(kPlatX, kPlatY, 2, 5).empty());  // nothing selected
+}
+
 TEST(hide_show_mirror_drop) {
   Scene s;
   addBox(s);

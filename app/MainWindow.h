@@ -143,7 +143,7 @@ class MainWindow : public QMainWindow {
   void refreshFields();
   void applyFields();
   void refreshStatus();
-  void autoArrange();
+  void autoArrange(Scene::ArrangeAlign align = Scene::ArrangeAlign::Center);
 
  private:
   struct Cmd {
@@ -186,11 +186,33 @@ class MainWindow : public QMainWindow {
   void newProject();
   void centerSelection();
   void pasteModels();
-  void copyDialog();
+  // copying: a page of the floating tool window, its copies shown on the plate while the fields change
+  QWidget* buildCopyPage();
+  void refreshCopyPanel();  // the count, the film note and the preview
+  void applyCopy();
+  QSpinBox *copySum_ = nullptr, *copyNx_ = nullptr, *copyNy_ = nullptr;
+  QComboBox* copyMode_ = nullptr;
+  QStackedWidget* copyStack_ = nullptr;
+  QDoubleSpinBox *copyDx_ = nullptr, *copyDy_ = nullptr, *copyGap_ = nullptr, *copyMargin_ = nullptr;
+  QLabel* copyNote_ = nullptr;
+  QPushButton* copyApply_ = nullptr;
+  bool copySumEdited_ = false;
+  // copiesWithinFilmLimit slices the selection: kept while the scene and the selection stay the same
+  std::pair<long long, std::vector<int>> copyLoadKey_{-1, {}};
+  int copyByLoad_ = -1;
+  int copyLoadLimit();
   void addPrimitive(rs::PrimitiveKind kind);
   void addTextPrimitive();
   QAction *measureAct_ = nullptr, *dimsAct_ = nullptr;  // the ruler and the dimensions of the selection
-  void cutDialog();          // cut the selected model with a plane
+  // cutting the selected model with a plane: a page of the floating tool window
+  QWidget* buildCutPage();
+  void refreshCutPanel();
+  void applyCut();
+  QComboBox *cutAxis_ = nullptr, *cutKeep_ = nullptr;
+  QDoubleSpinBox* cutPos_ = nullptr;
+  QLabel* cutHint_ = nullptr;
+  QPushButton* cutApply_ = nullptr;
+  std::pair<int, int> cutFor_{-1, -1};  // the model and axis the position was set for
   void calibrationDialog();  // the exposure matrix test print
   void runQuickActions();
   void editQuickActions();
@@ -234,7 +256,7 @@ class MainWindow : public QMainWindow {
   void refreshSupportInfo();
 
   // the solid itself: the "Ремонт" mode and the hollow and hole panels of the toolbar
-  enum class ToolPanel { None, Hollow, Hole };
+  enum class ToolPanel { None, Hollow, Hole, Copy, Cut };
   enum class MeshAction { Check, Repair, Hollow };
   QWidget* buildRepairToolbar();
   QWidget* buildRepairPage(QWidget* header);
