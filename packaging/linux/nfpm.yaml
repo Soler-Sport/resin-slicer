@@ -21,6 +21,11 @@ contents:
     dst: /usr/share/applications/resin_slicer.desktop
   - src: ./packaging/linux/resin_slicer.png
     dst: /usr/share/icons/hicolor/256x256/apps/resin_slicer.png
+  # one ScaleX device for the whole computer: every user may add files, only the owner changes one (sticky bit)
+  - dst: /var/lib/resin-slicer
+    type: dir
+    file_info:
+      mode: 01777
 overrides:
   deb:
     depends: [libgl1, libegl1, libfontconfig1, libfreetype6, libxkbcommon0, libxkbcommon-x11-0, libx11-xcb1,

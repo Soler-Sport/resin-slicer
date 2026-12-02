@@ -54,6 +54,10 @@ QString ScaleXClient::deviceFile() {
 #ifdef _WIN32
   return QDir(qEnvironmentVariable("ProgramData", "C:/ProgramData")).filePath("ResinSlicer/scalex_device.txt");
 #else
+  // the .deb/.rpm/Arch packages make this folder writable for every user (packaging/linux/nfpm.yaml); an AppImage
+  // has no installer, so it keeps the file per user
+  const QString shared = "/var/lib/resin-slicer";
+  if (QFileInfo(shared).isWritable()) return shared + "/scalex_device.txt";
   return QDir(QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation)).filePath("ResinSlicer/scalex_device.txt");
 #endif
 }
