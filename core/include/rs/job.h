@@ -55,9 +55,12 @@ inline bool sliceToGoo(const SliceJobInput& in, const std::string& outPath, JobC
   return sliceToFile(in, outPath, ctl, report, err);
 }
 
-// Drops every mesh onto the platform (z = 0) and tiles them with `gap` mm between bounding boxes,
-// centred around the platform origin. A lone mesh is simply centred.
+// Center: rows along X, the set in the middle of the usable area. XSide: rows along X against its front (low Y)
+// edge. YSide: columns along Y against its left (low X) edge. The set stays centred along the edge.
+enum class ArrangeAlign { Center, XSide, YSide };
+
+// Drops every mesh onto the platform (z = 0) and tiles them with `gap` mm between bounding boxes, placed by `align`.
 void arrangeOnPlatform(std::vector<Mesh>& meshes, const PrinterProfile& printer, double gap,
-                       std::vector<std::string>* warnings = nullptr);
+                       std::vector<std::string>* warnings = nullptr, ArrangeAlign align = ArrangeAlign::Center);
 
 }  // namespace rs

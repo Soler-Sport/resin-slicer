@@ -1506,20 +1506,10 @@ void Scene::arrange(const rs::PrinterProfile& printer, double gap, std::vector<s
   pushUndo();
   std::vector<rs::Vec3> oldCenter;
   for (const rs::Mesh& m : meshes) oldCenter.push_back(m.bounds().center());
-  rs::arrangeOnPlatform(meshes, printer, gap, warnings);
-  // to a side: the arranged set, kept whole, moves against the left (X) or front (Y) edge of the usable area
-  rs::Vec3 side{};
-  if (align != ArrangeAlign::Center) {
-    rs::Box all;
-    for (const rs::Mesh& m : meshes) all.add(m.bounds());
-    double ax0, ay0, ax1, ay1;
-    printer.usableArea(ax0, ay0, ax1, ay1);
-    if (align == ArrangeAlign::XSide) side.x = ax0 + gap - all.mn.x;
-    else side.y = ay0 + gap - all.mn.y;
-  }
+  rs::arrangeOnPlatform(meshes, printer, gap, warnings, align);
   for (size_t k = 0; k < idx.size(); ++k) {
     ModelItem& it = items_[static_cast<size_t>(idx[k])];
-    const rs::Vec3 nc = meshes[k].bounds().center() + side;
+    const rs::Vec3 nc = meshes[k].bounds().center();
     it.pl.position.x += nc.x - oldCenter[k].x;
     it.pl.position.y += nc.y - oldCenter[k].y;
     recompute(idx[k]);

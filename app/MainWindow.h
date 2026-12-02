@@ -256,7 +256,7 @@ class MainWindow : public QMainWindow {
   void refreshSupportInfo();
 
   // the solid itself: the "Ремонт" mode and the hollow and hole panels of the toolbar
-  enum class ToolPanel { None, Hollow, Hole, Copy, Cut };
+  enum class ToolPanel { None, Hollow, Hole, Copy, Cut, Arrange };
   enum class MeshAction { Check, Repair, Hollow };
   QWidget* buildRepairToolbar();
   QWidget* buildRepairPage(QWidget* header);

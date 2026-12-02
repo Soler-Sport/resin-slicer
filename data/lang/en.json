@@ -1007,8 +1007,9 @@
  ", все поддержки на месте": ", all supports kept",
  "Модель не помещается на плиту дважды": "The model does not fit on the plate twice",
  "Нагрузка на плёнку позволяет %1 копий (предел %2 кгс): лишние красные": "The film load allows %1 copies (limit %2 kgf): the extra ones are red",
- "Край X": "X side",
- "Край Y": "Y side",
- "Авто-раскладка к краю X": "Auto arrange to the X side",
- "Авто-раскладка к краю Y": "Auto arrange to the Y side"
+ "Сторона X": "X side",
+ "Сторона Y": "Y side",
+ "Авто-раскладка к стороне X": "Auto arrange to the X side",
+ "Авто-раскладка к стороне Y": "Auto arrange to the Y side",
+ "Раскладка…": "Arrange…"
 }
