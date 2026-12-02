@@ -3119,6 +3119,7 @@ void MainWindow::refreshStatus() {
     if (b.valid() && loadTimer_) loadTimer_->start();
   }
   double shownKgf = -1;
+  if (slicePage_) slicePage_->setLoadEstimate(liveKgf_, liveLayer_);
   if (const rs::SliceReport* load = slicePage_ ? slicePage_->filmLoad() : nullptr) {
     shownKgf = load->peakKgf;
     ovLoad_->setText(u8("%1 кгс · слой %2").arg(load->peakKgf, 0, 'f', 1).arg(load->peakLayer + 1));

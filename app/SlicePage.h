@@ -55,7 +55,13 @@ class SlicePage : public QWidget {
     if (stale_ && !running_ && !allActive_ && layerCount_ > 0) sliceWithoutSaving();
   }
   // The film load of the last slice, or null when there is none or the scene changed since.
-  const rs::SliceReport* filmLoad() const { return stale_ || load_.peakLayer < 0 ? nullptr : &load_; }
+  const rs::SliceReport* filmLoad() const { return running_ || stale_ || load_.peakLayer < 0 ? nullptr : &load_; }
+  // The main window's estimate from the contours (kgf < 0: none), shown until a slice gives the exact load.
+  void setLoadEstimate(double kgf, int layer) {
+    estKgf_ = kgf;
+    estLayer_ = layer;
+    showLoad();
+  }
 
  signals:
   void finished(bool ok, const QString& message);
@@ -89,6 +95,7 @@ class SlicePage : public QWidget {
   void releaseTempFolder(const QString& dir);
   QString autoOutputPath() const;
   void updateButtons();
+  void showLoad();  // the film load label: exact from the slice, else the estimate
   void writeSidecar(const QString& slicePath) const;
   void pullProfile();
   void updateNumbers();
@@ -126,6 +133,8 @@ class SlicePage : public QWidget {
   bool stale_ = true;         // the scene or the profile changed since the file was written
   rs::SliceReport load_;      // the report of the last finished job: its film load
   QLabel* loadInfo_ = nullptr;
+  double estKgf_ = -1;  // setLoadEstimate
+  int estLayer_ = -1;
   class FilmLoadChart* loadChart_ = nullptr;
 
   rs::Mesh mesh_, cuts_;

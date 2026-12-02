@@ -438,6 +438,22 @@ void SlicePage::updateButtons() {
   sendBtn_->setEnabled(canSend() && !chain);
   profileBox_->setEnabled(!running_ && !chain);
   plateBox_->setEnabled(!running_ && !chain);
+  showLoad();
+}
+
+void SlicePage::showLoad() {
+  const rs::PrinterProfile& pr = state_->printer;
+  loadInfo_->setToolTip(lang::tr("Допустимая нагрузка принтера: %1 кгс").arg(pr.filmLimitKgf, 0, 'f', 1));
+  if (const rs::SliceReport* l = filmLoad())
+    loadInfo_->setText(lang::tr("макс. %1 кгс · слой %2 · %3 см² · %4")
+                           .arg(l->peakKgf, 0, 'f', 1)
+                           .arg(l->peakLayer + 1)
+                           .arg(l->peakAreaMm2 / 100, 0, 'f', 1)
+                           .arg(pr.film == rs::FilmType::Acf ? "ACF" : "NFEP"));
+  else if (estKgf_ >= 0)
+    loadInfo_->setText(lang::tr("≈%1 кгс · слой %2 (оценка по контурам)").arg(estKgf_, 0, 'f', 1).arg(estLayer_ + 1));
+  else
+    loadInfo_->setText(running_ ? lang::tr("считается…") : lang::tr("после нарезки"));
 }
 
 void SlicePage::fillPlateBox() {
@@ -526,7 +542,10 @@ void SlicePage::sliceWithoutSaving() {
 // The send button works without a manual save: the last slice when nothing changed since, otherwise a new one
 // in the temporary folder; then the "Отправка в ScaleX" window for it.
 void SlicePage::sendToScaleX() {
-  if (running_) return;
+  if (running_) {  // the slice of this scene is already being made (opening the tab starts it): no second one
+    pendingSend_ = true;
+    return;
+  }
   if (!lastFile_.isEmpty() && !stale_ && QFileInfo::exists(lastFile_)) {
     openSendWindow();
     return;
@@ -541,7 +560,7 @@ void SlicePage::sendToScaleX() {
 }
 
 void SlicePage::openSendWindow() {
-  auto* w = new ScaleXSendWindow({lastFile_, QFileInfo(lastFile_).fileName(), lastModels_, lastMachine_}, this);
+  auto* w = new ScaleXSendWindow({lastFile_, sx::defaultUploadName(lastModels_, lastFile_), lastModels_, lastMachine_}, this);
   if (sx::isTempFile(lastFile_)) {
     const QString dir = QFileInfo(lastFile_).absolutePath();
     ++tempUsers_[dir];
@@ -586,7 +605,7 @@ QString SlicePage::outputFile() const {
   return out;
 }
 
-bool SlicePage::canSend() const { return layerCount_ > 0 && !running_; }
+bool SlicePage::canSend() const { return layerCount_ > 0; }  // while a job runs: its file is sent when it is done
 
 void SlicePage::pullProfile() {
   rs::PrintProfile& p = state_->print;
@@ -773,6 +792,7 @@ void SlicePage::runJob(const QString& out, bool forSending) {
   if (running_ || layerCount_ == 0) return;
   jobOut_ = out;
   jobForSending_ = forSending;
+  stale_ = false;  // a change during the job makes it stale again (Scene::changed), so its file is not reused
   sliceModels_.clear();
   for (int i = 0; i < scene_->count(); ++i)
     if (scene_->at(i).visible) sliceModels_ << scene_->at(i).fileName;
@@ -854,20 +874,14 @@ void SlicePage::onDone(bool ok, double secs, int layers, double grams, const QSt
     // the machine written into the file (as CHITUBOX names it), not the display name of the printer tab
     lastMachine_ = QString::fromStdString(state_->printer.machineType.empty() ? state_->printer.name
                                                                              : state_->printer.machineType);
-    stale_ = false;
     const rs::PrinterProfile& pr = state_->printer;
     std::vector<float> kgf;
     kgf.reserve(load_.layerAreaMm2.size());
     for (float a : load_.layerAreaMm2) kgf.push_back(static_cast<float>(rs::filmPeelKgf(pr.film, a)));
     loadChart_->set(std::move(kgf), pr.filmLimitKgf);
     loadChart_->setCurrent(slider_->value() - 1);
-    loadInfo_->setText(lang::tr("макс. %1 кгс · слой %2 · %3 см² · %4")
-                           .arg(load_.peakKgf, 0, 'f', 1)
-                           .arg(load_.peakLayer + 1)
-                           .arg(load_.peakAreaMm2 / 100, 0, 'f', 1)
-                           .arg(pr.film == rs::FilmType::Acf ? "ACF" : "NFEP"));
-    loadInfo_->setToolTip(lang::tr("Допустимая нагрузка принтера: %1 кгс").arg(pr.filmLimitKgf, 0, 'f', 1));
   } else {
+    stale_ = true;
     progress_->setValue(0);
     msg = err == "cancelled" ? lang::tr("Нарезка прервана") : lang::tr("✖ Ошибка: ") + err;
   }

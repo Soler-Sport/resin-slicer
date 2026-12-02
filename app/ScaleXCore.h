@@ -58,6 +58,9 @@ QJsonObject recommendationPatch(const QJsonObject& p);
 
 // File name as ScaleX can store it: characters Windows forbids become "_" (ScaleX answers HTTP 500 to them).
 QString sanitizeUploadName(const QString& name);
+// The name offered for a slice: the first model's name with the slice's extension ("WW-35021W_L_A.ctb"), no printer
+// prefix; without models, the file's own name less a "_<8 hex>" uniqueness tail (slm_chitu_send's display name).
+QString defaultUploadName(const QStringList& modelFiles, const QString& sliceFile);
 
 // ---------------------------------------------------------------------------------------------------- composition
 // Warehouse components come from two ScaleX warehouses ("warehouse" and "orders", the X-Warehouse-Context

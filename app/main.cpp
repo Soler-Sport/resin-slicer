@@ -201,8 +201,8 @@ int main(int argc, char** argv) {
 
   if (parser.isSet(scalexOpt)) {
     const QString file = parser.value(scalexOpt);
-    auto* win = new ScaleXSendWindow({file, QFileInfo(file).fileName(), parser.value(scalexModels).split(',', Qt::SkipEmptyParts),
-                                      QStringLiteral("ELEGOO Saturn 4 Ultra 16K")});
+    const QStringList models = parser.value(scalexModels).split(',', Qt::SkipEmptyParts);
+    auto* win = new ScaleXSendWindow({file, sx::defaultUploadName(models, file), models, QStringLiteral("ELEGOO Saturn 4 Ultra 16K")});
     if (parser.isSet(scalexUpload)) {  // a real upload, used only on request: the picture once it has ended
       win->setAttribute(Qt::WA_ShowWithoutActivating);
       win->move(-20000, -20000);
@@ -318,9 +318,14 @@ int main(int argc, char** argv) {
     for (const QString& id : parser.value(cmdOpt).split(',', Qt::SkipEmptyParts)) w.runCommand(id);
     w.waitForSupports();
     w.showSlicePage();
-    QTimer::singleShot(0, [&w] { w.slicePage()->sendNow(); });
+    QObject::connect(w.slicePage(), &SlicePage::finished, &app, [](bool ok, const QString&) { qInfo("slice job ended: %d", ok); });
+    QTimer::singleShot(0, [&w] {  // as a person does it: opening the tab starts the slice, Send is pressed meanwhile
+      w.slicePage()->sliceIfStale();
+      w.slicePage()->sendNow();
+    });
     const QString out = parser.value(shot);
-    QTimer::singleShot(15000, [&app, out] {
+    QTimer::singleShot(15000, [&app, &w, out] {
+      if (!out.isEmpty()) w.grab().save(QFileInfo(out).path() + "/" + QFileInfo(out).completeBaseName() + "_page.png");
       for (QWidget* t : QApplication::topLevelWidgets())
         if (auto* sw = qobject_cast<ScaleXSendWindow*>(t); sw && !out.isEmpty()) sw->grab().save(out);
       app.quit();
