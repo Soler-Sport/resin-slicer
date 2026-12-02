@@ -509,6 +509,7 @@ void Viewport::setShading(Shading s) {
 QVector3D Viewport::limitMove(const QVector3D& wanted, const QVector3D& last) {
   if (freeOverlap_) return wanted;
   if (!guard_) {
+    const profile::Scope guardNote("guard");
     guard_ = std::make_unique<OverlapGuard>(scene_->overlapGuard());
     guardStartsClear_ = !guard_->hits(0, 0);
   }
@@ -2269,6 +2270,7 @@ void Viewport::endDrag(bool commit) {
 // ------------------------------------------------------------------ input
 
 void Viewport::mousePressEvent(QMouseEvent* e) {
+  const profile::Scope pressNote("press");
   setFocus();
   lastPos_ = pressPos_ = e->pos();
   moved_ = false;

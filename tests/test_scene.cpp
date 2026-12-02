@@ -486,6 +486,30 @@ TEST(overlap_guard_follows_silhouettes) {
   CHECK(!s.overlapGuard().hits(-60, -30));
 }
 
+// A model of many triangles is marked by several workers: the guard must be the same as with one.
+TEST(overlap_guard_of_a_big_mesh) {
+  Scene s;
+  rs::Mesh tiles;  // 100 x 100 boxes of 0.4 mm side by side: 40 x 40 mm, 120000 triangles
+  for (int y = 0; y < 100; ++y)
+    for (int x = 0; x < 100; ++x) {
+      rs::Mesh b = rs::Mesh::makeBox(0.4, 0.4, 1);
+      b.translate({x * 0.4 + 0.2, y * 0.4 + 0.2, 0});
+      tiles.append(b);
+    }
+  const int a = s.add("tiles", tiles);
+  const int b = addBox(s, 10);
+  s.at(a).pl.position = {0, 0, 0};
+  s.touch(a);
+  s.at(b).pl.position = {60, 0, 0};
+  s.touch(b);
+  s.select(b);
+  const OverlapGuard g = s.overlapGuard();
+  CHECK(!g.hits(0, 0));
+  CHECK(g.hits(-60, 0));
+  CHECK(g.hits(-80, 18));
+  CHECK(!g.hits(-60, 30));
+}
+
 TEST(supports_by_hand) {
   Scene s;
   const int i = addBox(s, 10);

@@ -6,6 +6,7 @@
 #include <mutex>
 
 #include "rs/job.h"
+#include "rs/parallel.h"
 #include "rs/boolean.h"
 #include "rs/meshcut.h"
 #include "rs/slicer.h"
@@ -990,13 +991,20 @@ constexpr double kOverlapCell = 0.5;  // mm
 
 // Marks the cells of the grid that the triangles of `m` cover seen from above (half a cell of margin), and the cells of
 // their corners, so that thin parts are not lost between the cell centres.
-void markSilhouette(const rs::Mesh& m, double x0, double y0, int w, int h, std::vector<uint8_t>& grid) {
+void markSilhouette(const rs::Mesh& m, double x0, double y0, int cols, int h, std::vector<uint8_t>& grid) {
   auto cellX = [&](double x) { return static_cast<int>(std::floor((x - x0) / kOverlapCell)); };
   auto cellY = [&](double y) { return static_cast<int>(std::floor((y - y0) / kOverlapCell)); };
+  // big meshes in parallel, each worker in a grid of its own (merged below): the guard is made when a drag starts,
+  // and a plate of millions of triangles held the model still for seconds
+  const int workers = static_cast<int>(std::min<size_t>(static_cast<size_t>(rs::maxThreads()), m.t.size() / 20000 + 1));
+  std::vector<std::vector<uint8_t>> parts(static_cast<size_t>(workers - 1), std::vector<uint8_t>(grid.size(), 0));
+  rs::runWorkers(workers, [&](int w) {
+  std::vector<uint8_t>& out = w ? parts[static_cast<size_t>(w - 1)] : grid;
   auto mark = [&](int x, int y) {
-    if (x >= 0 && y >= 0 && x < w && y < h) grid[static_cast<size_t>(y) * w + x] = 1;
+    if (x >= 0 && y >= 0 && x < cols && y < h) out[static_cast<size_t>(y) * cols + x] = 1;
   };
-  for (const rs::Tri& t : m.t) {
+  for (size_t i = m.t.size() * w / workers, end = m.t.size() * (w + 1) / workers; i < end; ++i) {
+    const rs::Tri& t = m.t[i];
     const rs::Vec3* v[3] = {&m.v[t.a], &m.v[t.b], &m.v[t.c]};
     for (const rs::Vec3* p : v) mark(cellX(p->x), cellY(p->y));
     const double area = (v[1]->x - v[0]->x) * (v[2]->y - v[0]->y) - (v[2]->x - v[0]->x) * (v[1]->y - v[0]->y);
@@ -1005,7 +1013,7 @@ void markSilhouette(const rs::Mesh& m, double x0, double y0, int w, int h, std::
     const int cx0 = cellX(std::min({v[0]->x, v[1]->x, v[2]->x})), cx1 = cellX(std::max({v[0]->x, v[1]->x, v[2]->x}));
     const int cy0 = cellY(std::min({v[0]->y, v[1]->y, v[2]->y})), cy1 = cellY(std::max({v[0]->y, v[1]->y, v[2]->y}));
     for (int y = std::max(cy0, 0); y <= std::min(cy1, h - 1); ++y)
-      for (int x = std::max(cx0, 0); x <= std::min(cx1, w - 1); ++x) {
+      for (int x = std::max(cx0, 0); x <= std::min(cx1, cols - 1); ++x) {
         const double px = x0 + (x + 0.5) * kOverlapCell, py = y0 + (y + 0.5) * kOverlapCell;
         bool in = true;
         for (int e = 0; e < 3 && in; ++e) {
@@ -1016,6 +1024,9 @@ void markSilhouette(const rs::Mesh& m, double x0, double y0, int w, int h, std::
         if (in) mark(x, y);
       }
   }
+  });
+  for (const std::vector<uint8_t>& part : parts)
+    for (size_t k = 0; k < grid.size(); ++k) grid[k] |= part[k];
 }
 
 }  // namespace
