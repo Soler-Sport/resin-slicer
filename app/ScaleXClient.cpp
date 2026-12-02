@@ -2,11 +2,14 @@
 #include "Lang.h"
 
 #include <QDateTime>
+#include <QDir>
 #include <QFile>
 #include <QFileInfo>
 #include <QJsonArray>
 #include <QNetworkCookie>
 #include <QNetworkCookieJar>
+#include <QSaveFile>
+#include <QStandardPaths>
 #include <QUrl>
 
 #include "Settings.h"
@@ -37,15 +40,40 @@ QFile* openBody(const QString& path) {
 
 ScaleXClient::ScaleXClient(const sx::Address& address, QObject* parent) : QObject(parent), address_(address) {
   // each cookie keeps the domain it was stored with, so one saved for another server address is never sent here
-  for (const QString& raw : appSettings().value("scalex/cookies").toStringList())
+  QStringList saved;
+  if (QFile f(deviceFile()); f.open(QIODevice::ReadOnly | QIODevice::Text))
+    saved = QString::fromUtf8(f.readAll()).split('\n', Qt::SkipEmptyParts);
+  const bool fromSettings = saved.isEmpty();  // kept there before the file: moved into it
+  if (fromSettings) saved = appSettings().value("scalex/cookies").toStringList();
+  for (const QString& raw : saved)
     for (const QNetworkCookie& c : QNetworkCookie::parseCookies(raw.toUtf8())) nam_.cookieJar()->insertCookie(c);
+  if (fromSettings && !saved.isEmpty()) writeDeviceFile(saved);
+}
+
+QString ScaleXClient::deviceFile() {
+#ifdef _WIN32
+  return QDir(qEnvironmentVariable("ProgramData", "C:/ProgramData")).filePath("ResinSlicer/scalex_device.txt");
+#else
+  return QDir(QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation)).filePath("ResinSlicer/scalex_device.txt");
+#endif
+}
+
+void ScaleXClient::writeDeviceFile(const QStringList& cookies) {
+  QDir().mkpath(QFileInfo(deviceFile()).path());
+  QSaveFile f(deviceFile());
+  if (f.open(QIODevice::WriteOnly | QIODevice::Text)) {
+    f.write(cookies.join('\n').toUtf8());
+    f.commit();
+  }
 }
 
 void ScaleXClient::saveCookies() {
   QStringList raw;
   for (const QNetworkCookie& c : nam_.cookieJar()->cookiesForUrl(QUrl(address_.base())))
     raw << QString::fromUtf8(c.toRawForm(QNetworkCookie::Full));
-  if (!raw.isEmpty()) appSettings().setValue("scalex/cookies", raw);
+  if (raw.isEmpty()) return;
+  appSettings().setValue("scalex/cookies", raw);
+  writeDeviceFile(raw);
 }
 
 void ScaleXClient::fetchAccess(ObjectCallback cb) {
