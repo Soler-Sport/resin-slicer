@@ -92,6 +92,12 @@ TEST(upload_names) {
   CHECK(sx::sanitizeUploadName("WW-35001* x5.ctb") == "WW-35001_ x5.ctb");
   CHECK(sx::sanitizeUploadName("a/b\\c:d?.goo") == "a_b_c_d_.goo");
   CHECK(sx::sanitizeUploadName("plate. ") == "plate");
+  // the offered name: the model, no printer prefix; without models the file less slm_chitu_send's "_<8 hex>" tail
+  const QString temp = "C:/tmp/rs-send-1/ELEGOO Saturn 4 Ultra 16K WW-35021W_L_A.ctb";
+  CHECK(sx::defaultUploadName({"WW-35021W_L_A.stl", "WW-35021W_L_A.stl"}, temp) == "WW-35021W_L_A.ctb");
+  CHECK(sx::defaultUploadName({"WW-35001*.stl"}, "plate.goo") == "WW-35001_.goo");
+  CHECK(sx::defaultUploadName({}, "C:/x/Box F x8_1a2b3c4d.ctb") == "Box F x8.ctb");
+  CHECK(sx::defaultUploadName({}, "C:/x/WW-35042.ctb") == "WW-35042.ctb");
 }
 
 TEST(composition_matching) {

@@ -6,6 +6,7 @@
  "Допустимая нагрузка принтера: %1 кгс": "Load the printer allows: %1 kgf",
  "%1 кгс · слой %2": "%1 kgf · layer %2",
  "≈%1 кгс · слой %2": "≈%1 kgf · layer %2",
+ "≈%1 кгс · слой %2 (оценка по контурам)": "≈%1 kgf · layer %2 (estimated from the contours)",
  "считается…": "calculating…",
  "Свет пикселей края: от самого слабого (едва задетый пиксель) до полного (закрытый целиком), из 255": "The light of edge pixels: from the least (a barely touched pixel) to the full (a covered one), of 255",
  "Мощность засветки (ШИМ): 255 — полная": "Light power (PWM): 255 is full",

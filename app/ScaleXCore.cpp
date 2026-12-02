@@ -195,6 +195,19 @@ QString sanitizeUploadName(const QString& name) {
   return stripped.isEmpty() ? cleaned : stripped;
 }
 
+QString defaultUploadName(const QStringList& modelFiles, const QString& sliceFile) {
+  static const QRegularExpression hexTail(QStringLiteral("_[0-9a-fA-F]{8}$"));
+  const QFileInfo slice(sliceFile);
+  QString stem = modelFiles.isEmpty() ? QString() : QFileInfo(modelFiles.first()).completeBaseName();
+  if (stem.trimmed().isEmpty()) {
+    stem = slice.completeBaseName();
+    const QString cut = QString(stem).remove(hexTail);
+    if (!cut.isEmpty()) stem = cut;
+  }
+  const QString ext = slice.suffix();
+  return sanitizeUploadName(ext.isEmpty() ? stem : stem + "." + ext);
+}
+
 // ---------------------------------------------------------------------------------------------------- composition
 
 Composition matchComposition(const QStringList& modelNames, const QVector<QJsonObject>& components) {
