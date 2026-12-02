@@ -939,6 +939,11 @@ TEST(film_load_of_the_heaviest_layer) {
   CHECK(std::fabs(live.front() - 400) < 1e-6 && std::fabs(live.back() - 100) < 1e-6);
   std::atomic<bool> stop{true};
   CHECK(layerAreas(in.mesh, 0.1, &stop).empty());  // cancelled: nothing
+  // shells standing in one another (support discs, cones, raft) count once, as the raster counts them
+  Mesh twice = in.mesh;
+  twice.append(in.mesh);
+  const std::vector<float> both = layerAreas(twice, 0.1);
+  CHECK(both.size() == live.size() && std::fabs(both.front() - live.front()) < 1e-3 && std::fabs(both.back() - live.back()) < 1e-3);
 }
 
 TEST(gray_scale_maps_the_edge_into_its_range) {

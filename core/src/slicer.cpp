@@ -144,6 +144,41 @@ double signedArea(const Contour& c) {
 
 }  // namespace
 
+namespace {
+
+// The area inside any of the contours (non-zero winding), so shells that overlap — the discs, cones and raft of
+// supports — count once, as the raster of the real slice counts them. Exact along x, sampled in rows along y.
+double unionArea(const std::vector<Contour>& cs) {
+  constexpr double kRowMm = 0.02;  // finer than any printer's pixel
+  struct Cross {
+    int64_t row;
+    double x;
+    int dir;
+  };
+  std::vector<Cross> xs;
+  for (const Contour& c : cs)
+    for (size_t i = 0; i < c.size(); ++i) {
+      const Vec2 &p = c[i], &q = c[(i + 1) % c.size()];
+      if (p.y == q.y) continue;
+      const Vec2 &lo = p.y < q.y ? p : q, &hi = p.y < q.y ? q : p;
+      for (auto r = static_cast<int64_t>(std::ceil(lo.y / kRowMm - 0.5)); (r + 0.5) * kRowMm < hi.y; ++r) {
+        const double y = (r + 0.5) * kRowMm;
+        xs.push_back({r, lo.x + (hi.x - lo.x) * (y - lo.y) / (hi.y - lo.y), q.y > p.y ? 1 : -1});
+      }
+    }
+  std::sort(xs.begin(), xs.end(), [](const Cross& a, const Cross& b) { return a.row != b.row ? a.row < b.row : a.x < b.x; });
+  double len = 0;
+  int wind = 0;
+  for (size_t k = 0; k < xs.size(); ++k) {
+    if (k > 0 && xs[k].row != xs[k - 1].row) wind = 0;
+    if (wind != 0) len += xs[k].x - xs[k - 1].x;
+    wind += xs[k].dir;
+  }
+  return len * kRowMm;
+}
+
+}  // namespace
+
 std::vector<float> layerAreas(const Mesh& mesh, double layerHeight, const std::atomic<bool>* cancel) {
   if (mesh.empty() || !(layerHeight > 0)) return {};
   const int n = MeshSlicer::layerCountFor(mesh.bounds().mx.z, layerHeight);
@@ -153,9 +188,7 @@ std::vector<float> layerAreas(const Mesh& mesh, double layerHeight, const std::a
     std::vector<Contour> cs;
     for (size_t i = lo; i < hi && !(cancel && *cancel); ++i) {
       slicer.slice(static_cast<int>(i), cs);
-      double a = 0;  // outer boundaries one way, holes the other: their sum is what is cured
-      for (const Contour& c : cs) a += signedArea(c);
-      out[i] = static_cast<float>(std::fabs(a));
+      out[i] = static_cast<float>(unionArea(cs));
     }
   });
   if (cancel && *cancel) return {};
