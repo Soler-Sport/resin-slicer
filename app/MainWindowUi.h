@@ -22,7 +22,7 @@ namespace {
 // The tabs at the top.
 constexpr int kModePrepare = 0, kModeSupports = 1, kModeRepair = 2, kModeSlice = 3;
 // The pages of the floating tool window after the move, turn and scale ones.
-constexpr int kPageHollow = 3, kPageHole = 4;
+constexpr int kPageHollow = 3, kPageHole = 4, kPageCopy = 5, kPageCut = 6;
 
 // The dimensions of a support size that can be edited: the key is the one of the catalog file and of the saved settings.
 struct SizeField {

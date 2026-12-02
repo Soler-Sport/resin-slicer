@@ -787,6 +787,13 @@ void Viewport::setShowLayers(bool on) {
   update();
 }
 
+void Viewport::setCopyGhosts(std::vector<rs::Vec3> offsets, int allowed) {
+  if (offsets.empty() && copyGhosts_.empty()) return;
+  copyGhosts_ = std::move(offsets);
+  copyGhostsAllowed_ = allowed;
+  update();
+}
+
 QVector3D Viewport::eyePos() const { return target_ + dist_ * eyeDir_; }
 
 QMatrix4x4 Viewport::viewMatrix() const {
@@ -1063,6 +1070,25 @@ void Viewport::paintGL() {
     }
   }
   if (seeThrough) glDepthMask(GL_TRUE);
+  if (!copyGhosts_.empty()) {
+    // see-through and writing no depth, so the ghosts hide neither each other nor the models
+    constexpr float kGhostAlpha = 0.35f;
+    const QVector4D okCol(0.05f, 0.48f, 0.82f, kGhostAlpha), overCol(0.90f, 0.35f, 0.35f, kGhostAlpha);
+    glDepthMask(GL_FALSE);
+    for (int i = 0; i < scene_->count(); ++i) {
+      const ModelItem& it = scene_->at(i);
+      if (!it.visible || !it.selected) continue;
+      const auto gpu = baseGpu_.find(it.base.get());
+      if (gpu == baseGpu_.end()) continue;
+      for (size_t k = 0; k < copyGhosts_.size(); ++k) {
+        QMatrix4x4 at;
+        at.translate(static_cast<float>(copyGhosts_[k].x), static_cast<float>(copyGhosts_[k].y), 0.f);
+        setModel(at * placementMatrix(it.pl));
+        drawSolid(gpu->second.gpu, static_cast<int>(k) < copyGhostsAllowed_ ? okCol : overCol);
+      }
+    }
+    glDepthMask(GL_TRUE);
+  }
   // past the models: the supports drawn over them (picked, under the cursor, the ghost) have no layers either
   prog_.setUniformValue("layerH", 0.f);
 

@@ -756,9 +756,18 @@ QWidget* MainWindow::buildTransformPages() {
   gap_ = dspin(0, 100, 1, 1);
   gap_->setValue(5);
   pf->addRow(u8("Зазор раскладки, мм"), gap_);
-  auto* arrBtn = new QPushButton(u8("Разложить все"));
-  connect(arrBtn, &QPushButton::clicked, this, &MainWindow::autoArrange);
-  pf->addRow(arrBtn);
+  // arrange all: in the middle of the plate or against its left (X) or front (Y) edge
+  pf->addRow(new QLabel(u8("Разложить все")));
+  auto* arrange = new QHBoxLayout;
+  const std::pair<const char*, Scene::ArrangeAlign> arrangeBtns[] = {{"По центру", Scene::ArrangeAlign::Center},
+                                                                     {"Край X", Scene::ArrangeAlign::XSide},
+                                                                     {"Край Y", Scene::ArrangeAlign::YSide}};
+  for (const auto& [label, align] : arrangeBtns) {
+    auto* b = new QPushButton(u8(label));
+    connect(b, &QPushButton::clicked, this, [this, align = align] { autoArrange(align); });
+    arrange->addWidget(b);
+  }
+  pf->addRow(arrange);
   transformPages_->addWidget(pos);
 
   rotX_ = dspin(-360, 360, 5, 1);
@@ -811,6 +820,8 @@ QWidget* MainWindow::buildTransformPages() {
     });
   transformPages_->addWidget(buildHollowPage());
   transformPages_->addWidget(buildHolePage());
+  transformPages_->addWidget(buildCopyPage());
+  transformPages_->addWidget(buildCutPage());
   return transformPages_;
 }
 
@@ -1161,6 +1172,7 @@ void MainWindow::setTool(Viewport::Tool t) {
   tool_ = t;
   panel_ = ToolPanel::None;
   view_->setHoleEdit(false);
+  view_->setCopyGhosts({}, 0);  // leaving copying drops its preview
   view_->setTool(t);
   // the buttons form an exclusive group: checking one unchecks the others
   (t == Viewport::Tool::Move     ? moveBtn_
@@ -1188,6 +1200,8 @@ void MainWindow::setPanel(ToolPanel p) {
   view_->setHoleEdit(p == ToolPanel::Hole);
   if (p == ToolPanel::Hollow) showToolPage(kPageHollow, u8("Полость"));
   if (p == ToolPanel::Hole) showToolPage(kPageHole, u8("Отверстие"));
+  if (p == ToolPanel::Copy) showToolPage(kPageCopy, u8("Копирование"));
+  if (p == ToolPanel::Cut) showToolPage(kPageCut, u8("Разрез плоскостью"));
   refreshToolPanels();
   updateFloatPanel();
 }
@@ -1509,7 +1523,7 @@ void MainWindow::buildCommands() {
   });
   addCmd(mEdit, gEdit, "edit.paste", u8("Вставить"), "Ctrl+V", [this] { pasteModels(); });
   addCmd(mEdit, gEdit, "edit.copyDialog", u8("Копирование: массив или заполнение платы…"), "Ctrl+Shift+C",
-         [this] { copyDialog(); });
+         [this] { togglePanel(ToolPanel::Copy); });
   addCmd(mEdit, gEdit, "edit.duplicate", u8("Дублировать выбранные"), "", [this, need] {
     if (need()) scene_.duplicateSelected();
   });
@@ -1557,7 +1571,7 @@ void MainWindow::buildCommands() {
     if (need()) scene_.mirrorSelected();
   });
   addCmd(mModel, gModel, "model.cut", u8("Разрезать плоскостью…"), "Ctrl+Shift+X", [this, need] {
-    if (need()) cutDialog();
+    if (need()) togglePanel(ToolPanel::Cut);
   });
   for (const auto& [id, op, title] : {std::tuple<const char*, rs::BoolOp, QString>{"model.union", rs::BoolOp::Union, u8("Объединить выбранные")},
                                       {"model.subtract", rs::BoolOp::Difference, u8("Вычесть из главной остальные")},
@@ -1625,6 +1639,10 @@ void MainWindow::buildCommands() {
   });
   addCmd(mModel, gModel, "tf.showAll", u8("Показать все"), "Alt+H", [this] { scene_.showAll(); });
   addCmd(mModel, gModel, "tf.arrange", u8("Авто-раскладка"), "Shift+A", [this] { autoArrange(); });
+  addCmd(mModel, gModel, "tf.arrangeX", u8("Авто-раскладка к краю X"), "",
+         [this] { autoArrange(Scene::ArrangeAlign::XSide); });
+  addCmd(mModel, gModel, "tf.arrangeY", u8("Авто-раскладка к краю Y"), "",
+         [this] { autoArrange(Scene::ArrangeAlign::YSide); });
   if (auto* pm = findChild<QMenu*>("primitiveMenu")) {
     mModel->addSeparator();
     mModel->addMenu(pm);
@@ -2050,120 +2068,177 @@ void MainWindow::pasteModels() {
 
 // --------------------------------------------------------------------------- copying
 
-void MainWindow::copyDialog() {
+QWidget* MainWindow::buildCopyPage() {
+  QSettings s = appSettings();
+  auto* page = new QWidget;
+  auto* v = new QVBoxLayout(page);
+  v->setContentsMargins(14, 6, 14, 8);
+  v->setSpacing(6);
+
+  copySum_ = new QSpinBox;
+  copySum_->setRange(1, 100000);
+  copyMode_ = new QComboBox;
+  copyMode_->addItem(u8("Массив"));
+  copyMode_->addItem(u8("Заполнить плиту"));
+  auto* top = new QFormLayout;
+  top->setContentsMargins(0, 0, 0, 0);
+  top->addRow(u8("Копий"), copySum_);
+  top->addRow(u8("Режим"), copyMode_);
+  v->addLayout(top);
+
+  copyStack_ = new QStackedWidget;
+  copyNx_ = new QSpinBox;
+  copyNy_ = new QSpinBox;
+  for (auto* b : {copyNx_, copyNy_}) b->setRange(1, 5000);
+  copyNx_->setValue(s.value("copy/nx", 2).toInt());
+  copyNy_->setValue(s.value("copy/ny", 2).toInt());
+  copyDx_ = dspin(-5000, 5000, 0.1, 2, u8(" мм"));
+  copyDy_ = dspin(-5000, 5000, 0.1, 2, u8(" мм"));
+  copyDx_->setValue(s.value("copy/dx", 0.5).toDouble());
+  copyDy_->setValue(s.value("copy/dy", 0.5).toDouble());
+  auto* arr = new QWidget;
+  auto* ag = new QGridLayout(arr);
+  ag->setContentsMargins(0, 0, 0, 0);
+  ag->addWidget(new QLabel(u8("Количество")), 0, 1, Qt::AlignHCenter);
+  ag->addWidget(new QLabel(u8("Интервал")), 0, 2, Qt::AlignHCenter);
+  auto* xl = new QLabel("X");
+  auto* yl = new QLabel("Y");
+  xl->setStyleSheet("color: #e26a6a; font-weight: 600;");
+  yl->setStyleSheet("color: #4cc38a; font-weight: 600;");
+  ag->addWidget(xl, 1, 0);
+  ag->addWidget(copyNx_, 1, 1);
+  ag->addWidget(copyDx_, 1, 2);
+  ag->addWidget(yl, 2, 0);
+  ag->addWidget(copyNy_, 2, 1);
+  ag->addWidget(copyDy_, 2, 2);
+  copyStack_->addWidget(arr);
+
+  copyGap_ = dspin(0, 500, 0.5, 2, u8(" мм"));
+  copyMargin_ = dspin(0, 500, 0.5, 2, u8(" мм"));
+  copyGap_->setValue(s.value("copy/fgap", 2.0).toDouble());
+  copyMargin_->setValue(s.value("copy/fmargin", 5.0).toDouble());
+  auto* fill = new QWidget;
+  auto* ff = new QFormLayout(fill);
+  ff->setContentsMargins(0, 0, 0, 0);
+  ff->addRow(u8("Зазор между копиями"), copyGap_);
+  ff->addRow(u8("Отступ от краёв платы"), copyMargin_);
+  copyStack_->addWidget(fill);
+  v->addWidget(copyStack_);
+
+  copyNote_ = new QLabel;
+  copyNote_->setObjectName("muted");
+  copyNote_->setWordWrap(true);
+  v->addWidget(copyNote_);
+  copyApply_ = new QPushButton(u8("Применить"));
+  copyApply_->setObjectName("primary");
+  auto* cancel = new QPushButton(u8("Отмена"));
+  auto* buttons = new QHBoxLayout;
+  buttons->addWidget(copyApply_);
+  buttons->addWidget(cancel);
+  v->addLayout(buttons);
+
+  connect(copyApply_, &QPushButton::clicked, this, &MainWindow::applyCopy);
+  connect(cancel, &QPushButton::clicked, this, [this] { setPanel(ToolPanel::None); });
+  connect(copySum_, &QSpinBox::editingFinished, this, [this] { copySumEdited_ = true; });
+  connect(copySum_, qOverload<int>(&QSpinBox::valueChanged), this, [this](int) {
+    if (copySum_->isEnabled()) refreshCopyPanel();
+  });
+  connect(copyMode_, qOverload<int>(&QComboBox::currentIndexChanged), this, [this](int i) {
+    copyStack_->setCurrentIndex(i);
+    refreshCopyPanel();
+  });
+  for (auto* b : {copyNx_, copyNy_})
+    connect(b, qOverload<int>(&QSpinBox::valueChanged), this, [this](int) {
+      copySumEdited_ = false;
+      refreshCopyPanel();
+    });
+  for (auto* b : {copyDx_, copyDy_, copyGap_, copyMargin_})
+    connect(b, qOverload<double>(&QDoubleSpinBox::valueChanged), this, [this](double) { refreshCopyPanel(); });
+  return page;
+}
+
+int MainWindow::copyLoadLimit() {
+  std::pair<long long, std::vector<int>> key{sceneRev_, scene_.selection()};
+  if (key != copyLoadKey_) {
+    copyByLoad_ = copiesWithinFilmLimit();
+    copyLoadKey_ = std::move(key);
+  }
+  return copyByLoad_;
+}
+
+void MainWindow::refreshCopyPanel() {
+  if (panel_ != ToolPanel::Copy) return;
+  const bool any = scene_.selectedCount() > 0;
+  copyApply_->setEnabled(any);
+  if (!any) {
+    copyNote_->setText(u8("Выберите модель"));
+    copyNote_->show();
+    view_->setCopyGhosts({}, 0);
+    return;
+  }
+  double ax0, ay0, ax1, ay1;  // the usable part of the plate
+  state_.printer.usableArea(ax0, ay0, ax1, ay1);
+  const double platX = ax1 - ax0, platY = ay1 - ay0;
+  const int byLoad = copyLoadLimit();  // -1: unknown, no limit
+  const int allowed = byLoad >= 0 ? byLoad : std::numeric_limits<int>::max();
+  QSignalBlocker block(copySum_);  // the count set here is no edit of the user's
+  std::vector<rs::Vec3> ghosts;
+  QString note;
+  int ghostsAllowed = 0;
+  if (copyMode_->currentIndex() == 1) {
+    const int room = scene_.fillCount(platX, platY, copyGap_->value(), copyMargin_->value());
+    const bool limited = byLoad >= 0 && byLoad < room;
+    // what filling makes: a whole rectangle of copies within what the film takes
+    ghosts = scene_.fillOffsets(platX, platY, copyGap_->value(), copyMargin_->value(), (ax0 + ax1) / 2,
+                                (ay0 + ay1) / 2, allowed);
+    const int made = std::max(0, static_cast<int>(ghosts.size()) - 1);
+    if (limited)
+      note = u8("Нагрузка на плёнку позволяет %1 из %2 копий (предел %3 кгс), прямоугольником: %4")
+                 .arg(byLoad).arg(room).arg(state_.printer.filmLimitKgf, 0, 'f', 1).arg(made);
+    else if (made == 0)
+      note = u8("Модель не помещается на плиту дважды");
+    copySum_->setEnabled(false);
+    copySum_->setValue(std::max(1, made));
+    ghostsAllowed = static_cast<int>(ghosts.size());
+  } else {
+    copySum_->setEnabled(true);
+    if (!copySumEdited_) copySum_->setValue(std::max(1, copyNx_->value() * copyNy_->value() - 1));
+    ghosts = scene_.copyArrayOffsets(copyNx_->value(), copyNy_->value(), copyDx_->value(), copyDy_->value(),
+                                     copySum_->value());
+    ghostsAllowed = std::min(allowed, static_cast<int>(ghosts.size()));
+    if (ghostsAllowed < static_cast<int>(ghosts.size()))
+      note = u8("Нагрузка на плёнку позволяет %1 копий (предел %2 кгс): лишние красные")
+                 .arg(byLoad).arg(state_.printer.filmLimitKgf, 0, 'f', 1);
+  }
+  copyNote_->setText(note);
+  copyNote_->setVisible(!note.isEmpty());
+  view_->setCopyGhosts(std::move(ghosts), ghostsAllowed);
+  if (floatPanel_->isVisible()) floatPanel_->adjustSize();
+}
+
+void MainWindow::applyCopy() {
   if (scene_.selectedCount() == 0) {
     statusBar()->showMessage(u8("Выберите модель"), 4000);
     return;
   }
   QSettings s = appSettings();
-  QDialog dlg(this);
-  dlg.setWindowTitle(u8("Копирование"));
-  dlg.setMinimumWidth(420);
-  auto* v = new QVBoxLayout(&dlg);
-
-  auto* sum = new QSpinBox;
-  sum->setRange(1, 100000);
-  auto* mode = new QComboBox;
-  mode->addItem(u8("Массив"));
-  mode->addItem(u8("Заполнить плиту"));
-  auto* top = new QFormLayout;
-  top->addRow(u8("Копий"), sum);
-  top->addRow(u8("Режим"), mode);
-  v->addLayout(top);
-
-  auto* stack = new QStackedWidget;
-  auto* nx = new QSpinBox, *ny = new QSpinBox;
-  for (auto* b : {nx, ny}) b->setRange(1, 5000);
-  nx->setValue(s.value("copy/nx", 2).toInt());
-  ny->setValue(s.value("copy/ny", 2).toInt());
-  auto* dx = dspin(-5000, 5000, 0.1, 2, u8(" мм")), *dy = dspin(-5000, 5000, 0.1, 2, u8(" мм"));
-  dx->setValue(s.value("copy/dx", 0.5).toDouble());
-  dy->setValue(s.value("copy/dy", 0.5).toDouble());
-  auto* arr = new QWidget;
-  auto* ag = new QGridLayout(arr);
-  ag->addWidget(new QLabel(u8("Количество")), 0, 1, Qt::AlignHCenter);
-  ag->addWidget(new QLabel(u8("Интервал")), 0, 2, Qt::AlignHCenter);
-  auto* xl = new QLabel("X"), *yl = new QLabel("Y");
-  xl->setStyleSheet("color: #e26a6a; font-weight: 600;");
-  yl->setStyleSheet("color: #4cc38a; font-weight: 600;");
-  ag->addWidget(xl, 1, 0);
-  ag->addWidget(nx, 1, 1);
-  ag->addWidget(dx, 1, 2);
-  ag->addWidget(yl, 2, 0);
-  ag->addWidget(ny, 2, 1);
-  ag->addWidget(dy, 2, 2);
-  stack->addWidget(arr);
-
-  auto* fgap = dspin(0, 500, 0.5, 2, u8(" мм")), *fmargin = dspin(0, 500, 0.5, 2, u8(" мм"));
-  fgap->setValue(s.value("copy/fgap", 2.0).toDouble());
-  fmargin->setValue(s.value("copy/fmargin", 5.0).toDouble());
-  auto* fill = new QWidget;
-  auto* ff = new QFormLayout(fill);
-  ff->addRow(u8("Зазор между копиями"), fgap);
-  ff->addRow(u8("Отступ от краёв платы"), fmargin);
-  stack->addWidget(fill);
-  v->addWidget(stack);
-
-  double ax0, ay0, ax1, ay1;  // the usable part of the plate
+  s.setValue("copy/nx", copyNx_->value());
+  s.setValue("copy/ny", copyNy_->value());
+  s.setValue("copy/dx", copyDx_->value());
+  s.setValue("copy/dy", copyDy_->value());
+  s.setValue("copy/fgap", copyGap_->value());
+  s.setValue("copy/fmargin", copyMargin_->value());
+  double ax0, ay0, ax1, ay1;
   state_.printer.usableArea(ax0, ay0, ax1, ay1);
-  const double platX = ax1 - ax0, platY = ay1 - ay0, platCx = (ax0 + ax1) / 2, platCy = (ay0 + ay1) / 2;
-  // the film takes only so many: worked out once, when filling is first asked for (it slices the selection)
-  int byLoad = -2;
-  auto* loadNote = new QLabel;
-  loadNote->setObjectName("muted");
-  loadNote->setWordWrap(true);
-  ff->addRow(loadNote);
-  bool sumEdited = false;
-  auto syncSum = [&] {
-    if (mode->currentIndex() == 1) {
-      if (byLoad == -2) byLoad = copiesWithinFilmLimit();
-      const int room = scene_.fillCount(platX, platY, fgap->value(), fmargin->value());
-      const bool limited = byLoad >= 0 && byLoad < room;
-      // what filling makes: a whole rectangle of copies within what the film takes
-      const int made = limited ? scene_.fillCount(platX, platY, fgap->value(), fmargin->value(), byLoad) : room;
-      loadNote->setText(limited ? u8("Нагрузка на плёнку позволяет %1 из %2 копий (предел %3 кгс), прямоугольником: %4")
-                                      .arg(byLoad).arg(room).arg(state_.printer.filmLimitKgf, 0, 'f', 1).arg(made)
-                                : QString());
-      loadNote->setVisible(limited);
-      sum->setEnabled(false);
-      sum->setValue(std::max(1, made));
-    } else {
-      sum->setEnabled(true);
-      if (!sumEdited) sum->setValue(std::max(1, nx->value() * ny->value() - 1));
-    }
-  };
-  syncSum();
-  QObject::connect(sum, &QSpinBox::editingFinished, &dlg, [&] { sumEdited = true; });
-  QObject::connect(mode, qOverload<int>(&QComboBox::currentIndexChanged), &dlg, [&](int i) {
-    stack->setCurrentIndex(i);
-    syncSum();
-  });
-  for (auto* b : {nx, ny}) QObject::connect(b, qOverload<int>(&QSpinBox::valueChanged), &dlg, [&](int) {
-    sumEdited = false;
-    syncSum();
-  });
-  for (auto* b : {fgap, fmargin}) QObject::connect(b, qOverload<double>(&QDoubleSpinBox::valueChanged), &dlg, [&](double) { syncSum(); });
-
-  auto* box = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
-  box->button(QDialogButtonBox::Ok)->setText(u8("Применить"));
-  box->button(QDialogButtonBox::Ok)->setObjectName("primary");
-  box->button(QDialogButtonBox::Cancel)->setText(u8("Отмена"));
-  v->addWidget(box);
-  QObject::connect(box, &QDialogButtonBox::accepted, &dlg, &QDialog::accept);
-  QObject::connect(box, &QDialogButtonBox::rejected, &dlg, &QDialog::reject);
-  if (dlg.exec() != QDialog::Accepted) return;
-
-  s.setValue("copy/nx", nx->value());
-  s.setValue("copy/ny", ny->value());
-  s.setValue("copy/dx", dx->value());
-  s.setValue("copy/dy", dy->value());
-  s.setValue("copy/fgap", fgap->value());
-  s.setValue("copy/fmargin", fmargin->value());
-  const int made = mode->currentIndex() == 1
-                       ? scene_.fillPlatform(platX, platY, fgap->value(), fmargin->value(), platCx, platCy,
+  const int byLoad = copyLoadLimit();
+  const int made = copyMode_->currentIndex() == 1
+                       ? scene_.fillPlatform(ax1 - ax0, ay1 - ay0, copyGap_->value(), copyMargin_->value(),
+                                             (ax0 + ax1) / 2, (ay0 + ay1) / 2,
                                              byLoad >= 0 ? byLoad : std::numeric_limits<int>::max())
-                       : scene_.copyArray(nx->value(), ny->value(), dx->value(), dy->value(), sum->value());
+                       : scene_.copyArray(copyNx_->value(), copyNy_->value(), copyDx_->value(), copyDy_->value(),
+                                          copySum_->value());
   statusBar()->showMessage(made > 0 ? u8("Создано копий: %1").arg(made) : u8("Копии не созданы: модель не помещается или сетка пуста"), 6000);
+  if (made > 0) setPanel(ToolPanel::None);  // done: the copies stand where the preview was
 }
 
 // --------------------------------------------------------------------------- primitives
@@ -2302,66 +2377,86 @@ void MainWindow::addTextPrimitive() {
 
 // --------------------------------------------------------------------------- cut
 
-void MainWindow::cutDialog() {
-  const int row = scene_.selected();
-  if (row < 0 || row >= scene_.count()) return;
-  const rs::Box box = scene_.at(row).box;
-  QDialog dlg(this);
-  dlg.setWindowTitle(u8("Разрез плоскостью"));
-  auto* form = new QFormLayout(&dlg);
+QWidget* MainWindow::buildCutPage() {
+  auto* page = new QWidget;
+  auto* form = new QFormLayout(page);
+  form->setContentsMargins(14, 6, 14, 8);
   auto* note = new QLabel(u8("Модель режется плоскостью, обе части закрываются ровной крышкой. Поддержки и дренажные "
                              "отверстия модели снимаются: к новой форме они не подходят."));
   note->setWordWrap(true);
-  note->setMinimumWidth(340);
   note->setObjectName("muted");
   form->addRow(note);
-  auto* axis = new QComboBox;
-  axis->addItem(u8("Горизонтальная (по высоте Z)"), 2);
-  axis->addItem(u8("Вертикальная, поперёк X"), 0);
-  axis->addItem(u8("Вертикальная, поперёк Y"), 1);
-  form->addRow(u8("Плоскость"), axis);
-  auto* pos = new QDoubleSpinBox;
-  pos->setDecimals(2);
-  pos->setSuffix(u8(" мм"));
-  form->addRow(u8("Положение"), pos);
-  auto* hint = new QLabel;
-  hint->setObjectName("muted");
-  form->addRow(hint);
-  auto* keep = new QComboBox;
-  keep->addItem(u8("Обе части"), static_cast<int>(Scene::CutKeep::Both));
-  keep->addItem(u8("Только верхнюю (по направлению нормали)"), static_cast<int>(Scene::CutKeep::Above));
-  keep->addItem(u8("Только нижнюю"), static_cast<int>(Scene::CutKeep::Below));
-  form->addRow(u8("Оставить"), keep);
-  auto* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
-  buttons->button(QDialogButtonBox::Ok)->setText(u8("Разрезать"));
-  buttons->button(QDialogButtonBox::Cancel)->setText(u8("Отмена"));
+  cutAxis_ = new QComboBox;
+  cutAxis_->addItem(u8("Горизонтальная (по высоте Z)"), 2);
+  cutAxis_->addItem(u8("Вертикальная, поперёк X"), 0);
+  cutAxis_->addItem(u8("Вертикальная, поперёк Y"), 1);
+  form->addRow(u8("Плоскость"), cutAxis_);
+  cutPos_ = new QDoubleSpinBox;
+  cutPos_->setDecimals(2);
+  cutPos_->setSuffix(u8(" мм"));
+  form->addRow(u8("Положение"), cutPos_);
+  cutHint_ = new QLabel;
+  cutHint_->setObjectName("muted");
+  cutHint_->setWordWrap(true);
+  form->addRow(cutHint_);
+  cutKeep_ = new QComboBox;
+  cutKeep_->addItem(u8("Обе части"), static_cast<int>(Scene::CutKeep::Both));
+  cutKeep_->addItem(u8("Только верхнюю (по направлению нормали)"), static_cast<int>(Scene::CutKeep::Above));
+  cutKeep_->addItem(u8("Только нижнюю"), static_cast<int>(Scene::CutKeep::Below));
+  form->addRow(u8("Оставить"), cutKeep_);
+  constexpr int kComboChars = 10;  // long items: the combo takes the panel's width, not the text's
+  for (QComboBox* c : {cutAxis_, cutKeep_}) {
+    c->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+    c->setMinimumContentsLength(kComboChars);
+  }
+  cutApply_ = new QPushButton(u8("Разрезать"));
+  cutApply_->setObjectName("primary");
+  auto* cancel = new QPushButton(u8("Отмена"));
+  auto* buttons = new QHBoxLayout;
+  buttons->addWidget(cutApply_);
+  buttons->addWidget(cancel);
   form->addRow(buttons);
+  connect(cutAxis_, qOverload<int>(&QComboBox::currentIndexChanged), this, [this](int) { refreshCutPanel(); });
+  connect(cutApply_, &QPushButton::clicked, this, &MainWindow::applyCut);
+  connect(cancel, &QPushButton::clicked, this, [this] { setPanel(ToolPanel::None); });
+  return page;
+}
 
-  auto lo = [&](int a) { return a == 0 ? box.mn.x : a == 1 ? box.mn.y : box.mn.z; };
-  auto hi = [&](int a) { return a == 0 ? box.mx.x : a == 1 ? box.mx.y : box.mx.z; };
-  auto refresh = [&] {
-    const int a = axis->currentData().toInt();
-    pos->setRange(lo(a), hi(a));
-    pos->setValue((lo(a) + hi(a)) / 2);
-    hint->setText(u8("Модель занимает от %1 до %2 мм по этой оси.").arg(lo(a), 0, 'f', 2).arg(hi(a), 0, 'f', 2));
-  };
-  connect(axis, qOverload<int>(&QComboBox::currentIndexChanged), &dlg, refresh);
-  refresh();
-  connect(buttons, &QDialogButtonBox::accepted, &dlg, &QDialog::accept);
-  connect(buttons, &QDialogButtonBox::rejected, &dlg, &QDialog::reject);
-  if (dlg.exec() != QDialog::Accepted) return;
+void MainWindow::refreshCutPanel() {
+  if (panel_ != ToolPanel::Cut) return;
+  const int row = scene_.selected();
+  const bool any = row >= 0 && row < scene_.count();
+  cutApply_->setEnabled(any);
+  cutPos_->setEnabled(any);
+  if (!any) {
+    cutHint_->setText(u8("Выберите модель"));
+    cutFor_ = {-1, -1};
+    return;
+  }
+  const rs::Box& box = scene_.at(row).box;
+  const int a = cutAxis_->currentData().toInt();
+  const double lo = a == 0 ? box.mn.x : a == 1 ? box.mn.y : box.mn.z, hi = a == 0 ? box.mx.x : a == 1 ? box.mx.y : box.mx.z;
+  cutPos_->setRange(lo, hi);
+  if (cutFor_ != std::make_pair(row, a)) cutPos_->setValue((lo + hi) / 2);  // another model or axis: start in the middle
+  cutFor_ = {row, a};
+  cutHint_->setText(u8("Модель занимает от %1 до %2 мм по этой оси.").arg(lo, 0, 'f', 2).arg(hi, 0, 'f', 2));
+}
 
-  const int a = axis->currentData().toInt();
+void MainWindow::applyCut() {
+  const int row = scene_.selected();
+  if (row < 0 || row >= scene_.count()) return;
+  const int a = cutAxis_->currentData().toInt();
   const rs::Vec3 normal{a == 0 ? 1.0 : 0.0, a == 1 ? 1.0 : 0.0, a == 2 ? 1.0 : 0.0};
-  const rs::Vec3 point = normal * pos->value();
+  const rs::Vec3 point = normal * cutPos_->value();
   QString why;
   rs::CutResult cut;
   const rs::Mesh& world = scene_.at(row).world();
   runBusy(u8("Разрез…"), [&] { cut = rs::cutMesh(world, point, normal); });
-  const int made = scene_.applyCut(row, std::move(cut), static_cast<Scene::CutKeep>(keep->currentData().toInt()), &why);
+  const int made = scene_.applyCut(row, std::move(cut), static_cast<Scene::CutKeep>(cutKeep_->currentData().toInt()), &why);
   const QString line = made ? u8("Разрез: моделей %1").arg(made) : why;
   showToast({line}, made > 0);
   statusBar()->showMessage(line, 5000);
+  if (made > 0) setPanel(ToolPanel::None);
 }
 
 // --------------------------------------------------------------------------- calibration
@@ -3391,9 +3486,9 @@ void MainWindow::exportStl() {
     statusBar()->showMessage(u8("Отверстия вырезаются только при нарезке: в этом STL их нет"), 8000);
 }
 
-void MainWindow::autoArrange() {
+void MainWindow::autoArrange(Scene::ArrangeAlign align) {
   std::vector<std::string> warnings;
-  scene_.arrange(state_.printer, gap_ ? gap_->value() : 5.0, &warnings);
+  scene_.arrange(state_.printer, gap_ ? gap_->value() : 5.0, &warnings, align);
   if (!warnings.empty()) statusBar()->showMessage(u8("Модели не помещаются на платформе"), 5000);
 }
 
@@ -3609,6 +3704,8 @@ QWidget* MainWindow::buildHolePage() {
 
 void MainWindow::refreshToolPanels() {
   if (panel_ == ToolPanel::None) return;
+  if (panel_ == ToolPanel::Copy) return refreshCopyPanel();
+  if (panel_ == ToolPanel::Cut) return refreshCutPanel();
   const std::vector<int> rows = supportTargets();
   if (panel_ == ToolPanel::Hollow && hollowInfo_) {
     if (rows.empty()) {

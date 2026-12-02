@@ -166,6 +166,11 @@ class Scene : public QObject {
   // Copies of the whole selection on an nx x ny grid (the original stays in cell 0,0); the step is the size of
   // the selection plus the gaps. Makes at most `sum` copies, fills the grid row by row, returns how many.
   int copyArray(int nx, int ny, double gapX, double gapY, int sum);
+  // Where copyArray would put the copies: the shift of each from the selection, nothing made (the live preview).
+  std::vector<rs::Vec3> copyArrayOffsets(int nx, int ny, double gapX, double gapY, int sum) const;
+  // Where fillPlatform would put every cell of its grid, the original's first (it moves to the centred set too).
+  std::vector<rs::Vec3> fillOffsets(double platformX, double platformY, double gap, double margin, double cx = 0,
+                                    double cy = 0, int maxCopies = std::numeric_limits<int>::max()) const;
   // Fills the platform (centred, `margin` kept free at the edges) with copies of the selection on a grid with the
   // given gap, then centres the whole set. Returns the number of copies made (0 when not even two fit).
   // The filled set is centred on (cx, cy): the middle of the usable part of the plate.
@@ -271,7 +276,10 @@ class Scene : public QObject {
 
   rs::Mesh combinedWorld() const;  // visible models with their supports
   rs::Box combinedBox() const;
-  void arrange(const rs::PrinterProfile& printer, double gap, std::vector<std::string>* warnings = nullptr);
+  // Center: the set in the middle of the plate; XSide / YSide: against its left / front edge (`gap` from it).
+  enum class ArrangeAlign { Center, XSide, YSide };
+  void arrange(const rs::PrinterProfile& printer, double gap, std::vector<std::string>* warnings = nullptr,
+               ArrangeAlign align = ArrangeAlign::Center);
 
   // --- undo / redo. Edits that follow each other with the same key within a short time share one step.
   void pushUndo(const QString& coalesceKey = {});

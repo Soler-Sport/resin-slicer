@@ -84,6 +84,9 @@ class Viewport : public QOpenGLWidget, protected QOpenGLFunctions {
   void setClipHeight(double zMm);
   void setLayerHeight(double mm);  // the layer lines drawn on the models
   void setShowLayers(bool on);     // off: no layer lines or steps, the surface as smooth as the mesh
+  // The copying preview: see-through copies of the selected models shifted by each offset (the models' own uploaded
+  // meshes, nothing rebuilt); those from `allowed` on are red, past what the film takes. Empty: none.
+  void setCopyGhosts(std::vector<rs::Vec3> offsets, int allowed);
   bool preparing() const;          // a big model's vertex data is still being made on another thread
   // The camera orientation: unit vector from the point looked at towards the eye, and the screen's up direction.
   QVector3D eyeDir() const { return eyeDir_; }
@@ -368,6 +371,8 @@ class Viewport : public QOpenGLWidget, protected QOpenGLFunctions {
   bool showLayers_ = true;
 
   Tool tool_ = Tool::None;
+  std::vector<rs::Vec3> copyGhosts_;
+  int copyGhostsAllowed_ = 0;
   int hover_ = -1;
   Drag drag_;
   QMatrix4x4 preview_;  // applied to the selected models while a gizmo drag is in progress
