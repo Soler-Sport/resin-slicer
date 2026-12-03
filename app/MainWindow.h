@@ -300,6 +300,7 @@ class MainWindow : public QMainWindow {
   // print profiles of the current printer (list in the configuration panel)
   void refreshProfiles();
   void profilesChanged();
+  void refreshSlicePageIfShown();
   void profileNew();
   void profileImport();
   void profileExport(bool all);
@@ -455,10 +456,13 @@ class MainWindow : public QMainWindow {
   QToolButton* maxBtn_ = nullptr;
   QToolButton* langBtn_ = nullptr;  // on the title bar: the language menu
   QLabel *sbSel_ = nullptr, *sbFit_ = nullptr, *sbVerts_ = nullptr, *sbTris_ = nullptr, *sbVolume_ = nullptr;
-  QLabel* sbProgressText_ = nullptr;
-  QProgressBar* sbProgress_ = nullptr;
-  QToolButton* sbCancel_ = nullptr;
   std::function<void()> cancelAction_;
+  // the progress of a long job: a card over the dimmed work area
+  QWidget* busyDim_ = nullptr;
+  QLabel* busyText_ = nullptr;
+  QProgressBar* busyBar_ = nullptr;
+  QPushButton* busyCancel_ = nullptr;
+  void placeBusyCard();
 
   QDoubleSpinBox *posX_, *posY_, *lift_, *rotX_, *rotY_, *rotZ_, *scaleX_, *scaleY_, *scaleZ_, *gap_;
   std::vector<Cmd> cmds_;

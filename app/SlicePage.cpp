@@ -1,5 +1,6 @@
 #include "SlicePage.h"
 #include "Lang.h"
+#include "Profile.h"
 
 #include <QDir>
 #include <QFileDialog>
@@ -560,7 +561,9 @@ void SlicePage::sendToScaleX() {
 }
 
 void SlicePage::openSendWindow() {
-  auto* w = new ScaleXSendWindow({lastFile_, sx::defaultUploadName(lastModels_, lastFile_), lastModels_, lastMachine_}, this);
+  // no owner: an owned window gets no button of its own in the Windows taskbar; the main window closes it (closeEvent)
+  auto* w = new ScaleXSendWindow({lastFile_, sx::defaultUploadName(lastModels_, lastFile_), lastModels_, lastMachine_});
+  connect(this, &QObject::destroyed, w, [w] { delete w; });
   if (sx::isTempFile(lastFile_)) {
     const QString dir = QFileInfo(lastFile_).absolutePath();
     ++tempUsers_[dir];
@@ -658,6 +661,7 @@ void SlicePage::refresh() {
   // the whole plate as one mesh and its slicer for the layer preview: made again only when the scene or the layer
   // height changed (opening the tab of a big plate that was already sliced must not wait for it)
   if (meshDirty_ || builtLayerH_ != p.layerHeight) {
+    const profile::Scope n("slicePage.mesh");
     mesh_ = scene_->combinedWorld();
     cuts_ = scene_->combinedCuts();
     slicer_.reset();

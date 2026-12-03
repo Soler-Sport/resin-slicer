@@ -36,7 +36,9 @@ class ScaleXClient : public QObject {
   using DoneCallback = std::function<void(const QString& error)>;
   void fetchPrinters(ListCallback cb);
   // Device access (see sx::accessState). The server knows the device by the cookie it sets on enrolment: the
-  // client keeps ScaleX's cookies in the settings ("scalex/cookies") and sends them with every request.
+  // client keeps ScaleX's cookies in deviceFile(), one for the whole computer (every user, settings file and copy
+  // of the program is the same device), and sends them with every request; "scalex/cookies" is the older place.
+  static QString deviceFile();
   using ObjectCallback = std::function<void(const QJsonObject& obj, const QString& error)>;
   void fetchAccess(ObjectCallback cb);
   void requestAccess(const QString& deviceName, DoneCallback cb);
@@ -53,6 +55,7 @@ class ScaleXClient : public QObject {
  private:
   void getList(const QString& path, const QByteArray& context, const QString& key, ListCallback cb);
   void saveCookies();
+  static void writeDeviceFile(const QStringList& cookies);
 
   sx::Address address_;
   QNetworkAccessManager nam_;

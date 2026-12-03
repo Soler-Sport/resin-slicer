@@ -98,9 +98,6 @@ QProgressBar::chunk { background: #1a8cff; border-radius: 3px; }
 QProgressBar#bigProgress { background: #2c2c2c; border: 1px solid #383838; border-radius: 5px; color: #ffffff;
                            font-weight: 600; min-height: 20px; max-height: 20px; text-align: center; }
 QProgressBar#bigProgress::chunk { background: #1a8cff; border-radius: 4px; }
-QProgressBar#statusProgress { background: #2c2c2c; border: 0; border-radius: 3px; color: #ffffff; font-size: 10px;
-                              min-height: 14px; max-height: 14px; min-width: 140px; max-width: 140px; text-align: center; }
-QProgressBar#statusProgress::chunk { background: #1a8cff; border-radius: 3px; }
 QSlider::groove:vertical { background: #2c2c2c; width: 4px; border-radius: 2px; }
 QSlider::sub-page:vertical { background: #2c2c2c; border-radius: 2px; }
 QSlider::add-page:vertical { background: #1a8cff; border-radius: 2px; }
