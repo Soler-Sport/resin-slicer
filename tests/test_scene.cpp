@@ -992,3 +992,16 @@ TEST(replaced_model_keeps_its_supports_on_the_new_surface) {
   CHECK(s.replaceMesh(i, rs::Mesh::makeBox(2, 2, 10), "small", "small.stl") == 1);
   CHECK(s.supportsWorld(i).size() == 1);
 }
+
+TEST(individual_stl_files_get_unique_names) {
+  const QStringList got = uniqueFileStems({"Cube", "cube", "Cube", "a/b:c", "", " dot. ", "Cube_2"});
+  CHECK(got == QStringList({"Cube", "cube_2", "Cube_3", "a_b_c", "model", "dot", "Cube_2_2"}));
+}
+
+TEST(selected_only_export_mesh) {
+  Scene s;
+  const int a = s.add("a", rs::Mesh::makeBox(10, 10, 10));
+  s.add("b", rs::Mesh::makeBox(10, 10, 10));
+  s.select(a);
+  CHECK(s.combinedWorld(true).t.size() * 2 == s.combinedWorld().t.size());
+}

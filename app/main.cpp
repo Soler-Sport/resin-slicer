@@ -9,7 +9,9 @@
 #include <QFileInfo>
 #include <QImage>
 #include <QStandardPaths>
+#include <QMenu>
 #include <QMouseEvent>
+#include <QPainter>
 #include <QSettings>
 #include <QSurfaceFormat>
 #include <QTimer>
@@ -117,6 +119,12 @@ int main(int argc, char** argv) {
   parser.addOption(cmdOpt);
   QCommandLineOption saveProjectOpt("save-project", "After the --cmd commands, save the project into this file", "rsproj");
   parser.addOption(saveProjectOpt);
+  QCommandLineOption exportDirOpt("export-dir", "The STL exports of --cmd (file.export, file.exportSelected, "
+                                               "file.exportEach) write into this folder without asking", "dir");
+  parser.addOption(exportDirOpt);
+  QCommandLineOption menuOpt("menu", "With --screenshot: draw the drop-down menu with this object name (e.g. exportMenu) "
+                                     "open under its button", "name");
+  parser.addOption(menuOpt);
   QCommandLineOption holeOpt("hole", "Add a drain hole to a model: model,x,y,z,nx,ny,nz,diameter,depth (world coordinates, n: surface normal)", "spec");
   parser.addOption(holeOpt);
   parser.addOption(selectOpt);
@@ -248,6 +256,7 @@ int main(int argc, char** argv) {
   }
   w.show();
   if (firstRun && !scripted) QTimer::singleShot(0, &w, [&w] { w.runSetupWizard(); });
+  w.exportDir = parser.value(exportDirOpt);
   if (parser.isSet(printerId)) w.selectPrinter(parser.value(printerId).toStdString());
   if (!parser.positionalArguments().isEmpty()) {
     w.loadModels(parser.positionalArguments());
@@ -412,13 +421,21 @@ int main(int argc, char** argv) {
     }
   }
   if (parser.isSet(shot)) {
-    const QString out = parser.value(shot);
-    QTimer::singleShot(1500, [&w, &app, out] {
+    const QString out = parser.value(shot), menuName = parser.value(menuOpt);
+    QTimer::singleShot(1500, [&w, &app, out, menuName] {
       w.grab();  // the first frame starts preparing big models on other threads: wait for them
       QElapsedTimer t;
       t.start();
       while (w.viewport()->preparing() && t.elapsed() < 60000) QCoreApplication::processEvents(QEventLoop::AllEvents, 20);
-      w.grab().save(out);
+      QPixmap pic = w.grab();
+      // painted into the picture rather than popped up: a real popup would show on screen and take the mouse
+      if (auto* m = menuName.isEmpty() ? nullptr : w.findChild<QMenu*>(menuName))
+        if (auto* btn = qobject_cast<QWidget*>(m->parent())) {
+          m->ensurePolished();
+          m->adjustSize();
+          QPainter(&pic).drawPixmap(btn->mapTo(&w, QPoint(0, btn->height())), m->grab());
+        }
+      pic.save(out);
       app.quit();
     });
   }

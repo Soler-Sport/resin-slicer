@@ -1,6 +1,7 @@
 #include "Scene.h"
 #include "Lang.h"
 
+#include <QSet>
 #include <algorithm>
 #include <cmath>
 #include <mutex>
@@ -559,6 +560,24 @@ rs::Mesh placedCopy(const ModelItem& m) {
   return w;
 }
 
+QStringList uniqueFileStems(const QStringList& names) {
+  static const QString kBad = QStringLiteral("\\/:*?\"<>|");
+  QStringList out;
+  QSet<QString> used;
+  for (QString n : names) {
+    for (QChar& c : n)
+      if (c < QChar(' ') || kBad.contains(c)) c = '_';
+    while (n.endsWith('.') || n.endsWith(' ')) n.chop(1);  // Windows drops them from file names
+    n = n.trimmed();
+    if (n.isEmpty()) n = QStringLiteral("model");
+    QString s = n;
+    for (int k = 2; used.contains(s.toLower()); ++k) s = n + QStringLiteral("_%1").arg(k);
+    used.insert(s.toLower());
+    out << s;
+  }
+  return out;
+}
+
 const rs::Mesh& ModelItem::world() const {
   static const rs::Mesh kNone;
   if (!local) return kNone;
@@ -1108,10 +1127,10 @@ OverlapGuard Scene::overlapGuard() const {
   return g;
 }
 
-rs::Mesh Scene::combinedWorld() const {
+rs::Mesh Scene::combinedWorld(bool selectedOnly) const {
   rs::Mesh all;
   for (int i = 0; i < count(); ++i)
-    if (items_[static_cast<size_t>(i)].visible) {
+    if (const ModelItem& m = items_[static_cast<size_t>(i)]; m.visible && (!selectedOnly || m.selected)) {
       appendPlaced(all, items_[static_cast<size_t>(i)]);
       all.append(supportWorld(i));
     }
