@@ -51,6 +51,7 @@
 #include <QStatusBar>
 #include <QThread>
 #include <QVBoxLayout>
+#include <QWidgetAction>
 #include <QDesktopServices>
 #include <QStandardPaths>
 #include <QJsonDocument>
@@ -445,7 +446,30 @@ QWidget* MainWindow::buildToolbar() {
   vsep();
   h->addWidget(toolbarButton(u8("Открыть"), Ico::Open, "file.open"));
   h->addWidget(toolbarButton(u8("Папка"), Ico::Folder, "file.openFolder"));
-  h->addWidget(toolbarButton(u8("Экспорт"), Ico::Export, "file.export"));
+  {  // the three ways to export STL as a row of buttons under the button, as in CHITUBOX
+    auto* exp = toolbarButton(u8("Экспорт"), Ico::Export, {});
+    auto* em = new QMenu(exp);
+    em->setObjectName("exportMenu");
+    auto* row = new QWidget(em);
+    auto* rh = new QHBoxLayout(row);
+    rh->setContentsMargins(4, 4, 4, 4);
+    const std::tuple<const char*, Ico, const char*> items[] = {
+        {"Экспортировать всё", Ico::ExportAll, "file.export"},
+        {"Экспорт выбранных", Ico::ExportSelected, "file.exportSelected"},
+        {"Экспорт отдельными файлами", Ico::ExportEach, "file.exportEach"}};
+    for (const auto& [title, icon, id] : items) {
+      auto* b = toolbarButton(u8(title), icon, QString::fromLatin1(id));
+      connect(b, &QToolButton::clicked, em, &QMenu::close);
+      rh->addWidget(b);
+    }
+    auto* wa = new QWidgetAction(em);
+    wa->setDefaultWidget(row);
+    em->addAction(wa);
+    exp->setMenu(em);
+    exp->setPopupMode(QToolButton::InstantPopup);
+    exp->setToolTip(u8("Экспорт STL"));
+    h->addWidget(exp);
+  }
   h->addWidget(toolbarButton(u8("Сохранить"), Ico::Save, "file.save"));
   vsep();
   h->addWidget(toolbarButton(u8("Копия"), Ico::Copy, "edit.copyDialog"));
@@ -1512,7 +1536,11 @@ void MainWindow::buildCommands() {
   mFile->addSeparator();
   addCmd(mFile, gFile, "file.open", u8("Открыть модели…"), "Ctrl+O", [this] { openFiles(); });
   addCmd(mFile, gFile, "file.openFolder", u8("Открыть папку с моделями…"), "Ctrl+Shift+O", [this] { openFolder(); });
-  addCmd(mFile, gFile, "file.export", u8("Экспорт STL…"), "Ctrl+E", [this] { exportStl(); });
+  addCmd(mFile, gFile, "file.export", u8("Экспорт STL…"), "Ctrl+E", [this] { exportStl(StlExport::All); });
+  addCmd(mFile, gFile, "file.exportSelected", u8("Экспорт выбранных моделей одним STL…"), {},
+         [this] { exportStl(StlExport::Selected); });
+  addCmd(mFile, gFile, "file.exportEach", u8("Экспорт STL отдельными файлами…"), {},
+         [this] { exportStl(StlExport::Each); });
   addCmd(mFile, gFile, "support.importLychee", u8("Импорт профилей поддержек из Lychee…"), "",
          [this] { importLycheeSupports(); }, false);
   addCmd(mFile, gFile, "calib.matrix", u8("Калибровка: матрица экспозиций…"), "", [this] { calibrationDialog(); }, false);
@@ -3510,20 +3538,49 @@ void MainWindow::openFolder() {
   state_.save();
 }
 
-void MainWindow::exportStl() {
-  const rs::Mesh m = scene_.combinedWorld();
-  if (m.empty()) {
-    statusBar()->showMessage(u8("Нет моделей для экспорта"), 4000);
+void MainWindow::exportStl(StlExport mode) {
+  constexpr int kMessageMs = 4000, kHolesMessageMs = 8000;
+  std::vector<int> rows;  // the models that go out
+  for (int i = 0; i < scene_.count(); ++i)
+    if (scene_.at(i).visible && (mode != StlExport::Selected || scene_.at(i).selected)) rows.push_back(i);
+  if (rows.empty()) {
+    statusBar()->showMessage(mode == StlExport::Selected ? u8("Нет выбранных моделей") : u8("Нет моделей для экспорта"),
+                             kMessageMs);
     return;
   }
-  const QString p = QFileDialog::getSaveFileName(this, u8("Экспорт STL"), state_.lastDir + "/export.stl", "STL (*.stl)");
-  if (p.isEmpty()) return;
+  QStringList paths;  // one per model in the Each mode, else the single file
+  if (mode == StlExport::Each) {
+    const QString dir = !exportDir.isEmpty() ? exportDir
+                        : QFileDialog::getExistingDirectory(this, u8("Папка для STL"), state_.lastDir);
+    if (dir.isEmpty()) return;
+    QStringList names;
+    for (int i : rows) names << scene_.at(i).name;
+    for (const QString& stem : uniqueFileStems(names)) paths << QDir(dir).filePath(stem + ".stl");
+  } else {
+    const QString p = !exportDir.isEmpty() ? QDir(exportDir).filePath("export.stl")
+                      : QFileDialog::getSaveFileName(this, u8("Экспорт STL"), state_.lastDir + "/export.stl", "STL (*.stl)");
+    if (p.isEmpty()) return;
+    paths << p;
+  }
   std::string err;
-  bool ok = false;
-  runBusy(u8("Экспорт STL…"), [&] { ok = rs::saveSTL(p.toStdString(), m, err); });
-  if (!ok) warn("STL", QString::fromStdString(err));
-  else if (!scene_.combinedCuts().empty())
-    statusBar()->showMessage(u8("Отверстия вырезаются только при нарезке: в этом STL их нет"), 8000);
+  bool ok = true;
+  // the meshes are put together in the background too: a full plate is millions of triangles
+  runBusy(u8("Экспорт STL…"), [&] {
+    if (mode != StlExport::Each) {
+      ok = rs::saveSTL(paths[0].toStdString(), scene_.combinedWorld(mode == StlExport::Selected), err);
+      return;
+    }
+    for (size_t k = 0; k < rows.size() && ok; ++k) {
+      rs::Mesh m = placedCopy(scene_.at(rows[k]));
+      m.append(scene_.supportWorld(rows[k]));
+      ok = rs::saveSTL(paths[static_cast<int>(k)].toStdString(), m, err);
+    }
+  });
+  if (!ok) return warn("STL", QString::fromStdString(err));
+  if (!scene_.combinedCuts().empty())
+    statusBar()->showMessage(u8("Отверстия вырезаются только при нарезке: в этом STL их нет"), kHolesMessageMs);
+  else if (mode == StlExport::Each)
+    statusBar()->showMessage(u8("Сохранено файлов STL: %1").arg(paths.size()), kMessageMs);
 }
 
 void MainWindow::autoArrange(Scene::ArrangeAlign align) {

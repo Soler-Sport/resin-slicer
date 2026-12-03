@@ -107,6 +107,9 @@ std::vector<float> groupAreas(const std::vector<LoadGroup>& groups, double h, co
 // on many models at once, which would otherwise leave every copy holding its own moved mesh.
 void appendPlaced(rs::Mesh& to, const ModelItem& m);
 rs::Mesh placedCopy(const ModelItem& m);
+// File names (without extension) for one file per model: characters a file name cannot hold become '_', an empty
+// name becomes "model", repeats (case aside, as on Windows) get _2, _3, ...
+QStringList uniqueFileStems(const QStringList& names);
 
 // One end of a measurement: a point fixed on a model (it moves, turns and scales with it; `base` tells whether the model
 // is still the same one), or a point of the plate floor (model -1).
@@ -274,7 +277,7 @@ class Scene : public QObject {
   // For a drag: built once when it starts, the scene must not change while it is used.
   OverlapGuard overlapGuard() const;
 
-  rs::Mesh combinedWorld() const;  // visible models with their supports
+  rs::Mesh combinedWorld(bool selectedOnly = false) const;  // visible (and selected) models with their supports
   rs::Box combinedBox() const;
   using ArrangeAlign = rs::ArrangeAlign;  // the middle of the plate, or against its X (front) or Y (left) side
   void arrange(const rs::PrinterProfile& printer, double gap, std::vector<std::string>* warnings = nullptr,

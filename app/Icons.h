@@ -13,7 +13,7 @@ enum class Ico {
   Select, Move, Rotate, Scale, Mirror, Bolt, Menu, Undo, Redo, Open, Folder, Export, Copy, Cube, Layout, Drop,
   Printer, Gear, Trash, Layers, List, Plus, Home, Fit, Xray, Persp, Ortho, Import, Reset, Edit,
   Minimize, Maximize, Restore, Close, Plate, Save, Hollow, Hole, CloseHoles, Orient, Shells, Iso, Shading, Overlap, ShadowView, DetailView,
-  Overhang, Feedback, Language
+  Overhang, Feedback, Language, ExportAll, ExportSelected, ExportEach
 };
 
 namespace icons_detail {
@@ -96,6 +96,12 @@ inline const char* body(Ico k) {
       return R"(<line x1="5" y1="12" x2="19" y2="12"/>)";
     case Ico::Language:  // a globe
       return R"(<circle cx="12" cy="12" r="8"/><line x1="4" y1="12" x2="20" y2="12"/><path d="M12 4c2.5 2.2 3.5 5 3.5 8s-1 5.8-3.5 8c-2.5-2.2-3.5-5-3.5-8s1-5.8 3.5-8z"/>)";
+    case Ico::ExportAll:  // a box with an arrow out of it
+      return R"(<rect x="4" y="9" width="16" height="12" rx="1"/><polyline points="9 6 12 3 15 6"/><line x1="12" y1="3" x2="12" y2="15"/>)";
+    case Ico::ExportSelected:  // a dashed selection frame with two boxes inside
+      return R"(<rect x="3" y="3" width="18" height="18" rx="1" stroke-dasharray="3 2"/><rect x="7" y="7" width="5" height="5"/><rect x="12" y="12" width="5" height="5"/>)";
+    case Ico::ExportEach:  // three separate boxes
+      return R"(<rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="8.5" y="14" width="7" height="7"/>)";
     case Ico::Feedback:  // a speech bubble with two lines of text
       return R"(<path d="M5 5h14a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1h-8l-4 3v-3H5a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1z"/><line x1="8" y1="9" x2="16" y2="9"/><line x1="8" y1="12" x2="13" y2="12"/>)";
     case Ico::Maximize:
