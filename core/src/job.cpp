@@ -255,23 +255,8 @@ bool sliceToFile(const SliceJobInput& in, const std::string& outPath, JobControl
   stats.grams = static_cast<float>(rep.grams);
   stats.cost = static_cast<float>(rep.cost);
 
-  // The pictures in the file are a few hundred pixels wide: a plate of copies is drawn from every k-th triangle,
-  // still several to a pixel, instead of all of its tens of millions.
-  constexpr size_t kPreviewTris = 2000000;
-  Mesh thin;
+  // every triangle: drawing every k-th one left the models full of holes on the printer's screen
   const Mesh* pictured = &in.mesh;
-  if (in.mesh.t.size() > kPreviewTris) {
-    const size_t step = (in.mesh.t.size() + kPreviewTris - 1) / kPreviewTris;
-    thin.v.reserve(in.mesh.t.size() / step * 3 + 3);
-    thin.t.reserve(in.mesh.t.size() / step + 1);
-    for (size_t k = 0; k < in.mesh.t.size(); k += step) {
-      const Tri& t = in.mesh.t[k];
-      const uint32_t n = static_cast<uint32_t>(thin.v.size());
-      for (uint32_t c : {t.a, t.b, t.c}) thin.v.push_back(in.mesh.v[c]);
-      thin.t.push_back({n, n + 1, n + 2});
-    }
-    pictured = &thin;
-  }
   if (ctb) {
     cw.printer = pr;
     cw.print = in.print;
