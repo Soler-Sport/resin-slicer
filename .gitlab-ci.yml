@@ -46,6 +46,12 @@ test:linux:
 build:windows:
   stage: build
   tags: [windows]
+  # the Windows runner is a PC that is often off: by hand outside a tag, so MRs and main pass on the Linux jobs;
+  # a tag still builds it, the release needs its zip
+  rules:
+    - if: $CI_COMMIT_TAG
+    - when: manual
+      allow_failure: true
   variables:
     # all the cores of the Xeon at once leave cl.exe with no memory on the VM: it then fails without a word
     CMAKE_BUILD_PARALLEL_LEVEL: "4"
