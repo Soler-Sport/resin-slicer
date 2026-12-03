@@ -2132,6 +2132,10 @@ QWidget* MainWindow::buildCopyPage() {
   copyNote_ = new QLabel;
   copyNote_->setObjectName("muted");
   copyNote_->setWordWrap(true);
+  copyNote_->setAlignment(Qt::AlignLeft | Qt::AlignTop);
+  // room for the longest note kept always, so the panel does not jump as the selection or the note changes
+  constexpr int kNoteLines = 3;
+  copyNote_->setFixedHeight(copyNote_->fontMetrics().lineSpacing() * kNoteLines);
   v->addWidget(copyNote_);
   copyApply_ = new QPushButton(u8("Применить"));
   copyApply_->setObjectName("primary");
@@ -2149,8 +2153,12 @@ QWidget* MainWindow::buildCopyPage() {
   });
   connect(copyMode_, qOverload<int>(&QComboBox::currentIndexChanged), this, [this](int i) {
     copyStack_->setCurrentIndex(i);
+    for (int k = 0; k < copyStack_->count(); ++k)  // only the shown mode sizes the panel
+      copyStack_->widget(k)->setSizePolicy(k == i ? QSizePolicy::Preferred : QSizePolicy::Ignored,
+                                           k == i ? QSizePolicy::Preferred : QSizePolicy::Ignored);
     refreshCopyPanel();
   });
+  copyStack_->widget(1)->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Ignored);
   for (auto* b : {copyNx_, copyNy_})
     connect(b, qOverload<int>(&QSpinBox::valueChanged), this, [this](int) {
       copySumEdited_ = false;
@@ -2176,7 +2184,6 @@ void MainWindow::refreshCopyPanel() {
   copyApply_->setEnabled(any);
   if (!any) {
     copyNote_->setText(u8("Выберите модель"));
-    copyNote_->show();
     view_->setCopyGhosts({}, 0);
     return;
   }
@@ -2215,9 +2222,7 @@ void MainWindow::refreshCopyPanel() {
                  .arg(byLoad).arg(state_.printer.filmLimitKgf, 0, 'f', 1);
   }
   copyNote_->setText(note);
-  copyNote_->setVisible(!note.isEmpty());
   view_->setCopyGhosts(std::move(ghosts), ghostsAllowed);
-  if (floatPanel_->isVisible()) floatPanel_->adjustSize();
 }
 
 void MainWindow::applyCopy() {
@@ -2402,6 +2407,9 @@ QWidget* MainWindow::buildCutPage() {
   cutHint_ = new QLabel;
   cutHint_->setObjectName("muted");
   cutHint_->setWordWrap(true);
+  cutHint_->setAlignment(Qt::AlignLeft | Qt::AlignTop);
+  constexpr int kHintLines = 2;  // the same height with or without a model: the panel does not jump
+  cutHint_->setFixedHeight(cutHint_->fontMetrics().lineSpacing() * kHintLines);
   form->addRow(cutHint_);
   cutKeep_ = new QComboBox;
   cutKeep_->addItem(u8("Обе части"), static_cast<int>(Scene::CutKeep::Both));
