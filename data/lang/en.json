@@ -1019,5 +1019,18 @@
  "Сторона Y": "Y side",
  "Авто-раскладка к стороне X": "Auto arrange to the X side",
  "Авто-раскладка к стороне Y": "Auto arrange to the Y side",
- "Раскладка…": "Arrange…"
+ "Раскладка…": "Arrange…",
+ "МОДЕЛЬ": "MODEL",
+ "БУЛЕВЫ ОПЕРАЦИИ": "BOOLEAN OPERATIONS",
+ "Разделить": "Split",
+ "Заменить": "Replace",
+ "Объединить": "Union",
+ "Вычесть": "Subtract",
+ "Пересечение": "Intersect",
+ "Разрезать модель плоскостью на две части (Ctrl+Shift+X)": "Cut the model into two parts with a plane (Ctrl+Shift+X)",
+ "Несвязанные части модели станут отдельными моделями": "Unconnected parts of the model become separate models",
+ "Загрузить другой файл на место модели, поддержки останутся": "Load another file in place of the model, the supports stay",
+ "Выбранные модели сливаются в одно тело": "The selected models merge into one body",
+ "Из главной модели (выбранной последней) вырезаются остальные выбранные": "The other selected models are cut out of the main one (the last selected)",
+ "Остаётся только объём, общий для всех выбранных моделей": "Only the volume shared by all the selected models remains"
 }
