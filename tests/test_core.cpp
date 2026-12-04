@@ -1738,6 +1738,10 @@ TEST(support_catalog_file_matches_builtin) {
     CHECK(f && f->name == p.name && f->stabilization == p.stabilization && f->autolift == p.autolift);
     CHECK(f && f->learned == p.learned && std::fabs(f->learnedSpacing - p.learnedSpacing) < 1e-9 &&
           std::fabs(f->learnedThreshold - p.learnedThreshold) < 1e-9);
+    CHECK(f && std::fabs(f->joinTips - p.joinTips) < 1e-9 && std::fabs(f->joinAngle - p.joinAngle) < 1e-9 &&
+          f->braces == p.braces && f->brace.levels == p.brace.levels && f->brace.ends == p.brace.ends &&
+          std::fabs(f->brace.stepZ - p.brace.stepZ) < 1e-9 && std::fabs(f->brace.diameter - p.brace.diameter) < 1e-9 &&
+          std::fabs(f->brace.maxDistance - p.brace.maxDistance) < 1e-9 && f->brace.neighbours == p.brace.neighbours);
     CHECK(f && std::fabs(f->ignoreOverhangUnder - p.ignoreOverhangUnder) < 1e-9 &&
           std::fabs(f->searchGround - p.searchGround) < 1e-9);
     for (size_t i = 0; f && i < 3; ++i)
@@ -1920,6 +1924,38 @@ TEST(braces_join_neighbouring_columns) {
   const std::vector<Support> bars = makeBraces(none, two, o);
   all.insert(all.end(), bars.begin(), bars.end());
   CHECK(supportMesh(all).volume() > supportMesh(two).volume());
+}
+
+TEST(braces_as_people_put_them_one_x_at_the_foot) {
+  const Mesh none;
+  // Олежка's braces: one X 5 mm high over the base cone, no level bars
+  const std::vector<Support> b = makeBraces(none, {testPillar(0, 0, 20), testPillar(2, 0, 20)}, olegBraces());
+  CHECK(b.size() == 2);
+  for (const Support& s : b) CHECK(std::fabs(std::fabs(s.tip.z - s.base.z) - 5) < 1e-9 && s.size.columnD == 0.5 && s.tip.z < 8);
+}
+
+TEST(near_supports_join_onto_a_lower_column) {
+  // a floor far below, so the model is not in the way
+  Mesh floor = Mesh::makeBox(40, 40, 1);
+  floor.translate({0, 0, 30});
+  std::vector<Support> sup = {testPillar(0, 0, 10), testPillar(0.8, 0, 10.3), testPillar(10, 0, 12)};
+  CHECK(joinNearSupports(floor, sup, kOlegJoinTips, kOlegJoinAngle) == 1);
+  // the higher of the two near ones leans onto the lower one's axis, at the angle, under its tip
+  const Support& j = sup[1];
+  CHECK(j.joined && !sup[0].joined && !sup[2].joined);
+  CHECK(std::fabs(j.base.x) < 1e-9 && std::fabs(j.base.y) < 1e-9 && j.base.z < sup[0].knee.z);
+  const double angle = std::atan2(std::hypot(j.tipJoin.x - j.base.x, j.tipJoin.y - j.base.y), j.tipJoin.z - j.base.z) * 180 / 3.14159265358979323846;
+  CHECK(std::fabs(angle - kOlegJoinAngle) < 1e-6);
+  // a pillar carries one: a third near one is left standing; none at all past the distance
+  std::vector<Support> three = {testPillar(0, 0, 10), testPillar(0.8, 0, 10.3), testPillar(-0.8, 0, 10.5)};
+  CHECK(joinNearSupports(floor, three, kOlegJoinTips, kOlegJoinAngle) == 1);
+  std::vector<Support> far = {testPillar(0, 0, 10), testPillar(3, 0, 10.3)};
+  CHECK(joinNearSupports(floor, far, kOlegJoinTips, kOlegJoinAngle) == 0);
+  // the slanted part would go through the model: no join
+  Mesh wall = Mesh::makeBox(0.2, 4, 20);
+  wall.translate({0.4, 0, 0.5});
+  std::vector<Support> blocked = {testPillar(0, 0, 10), testPillar(0.8, 0, 10.3)};
+  CHECK(joinNearSupports(wall, blocked, kOlegJoinTips, kOlegJoinAngle) == 0);
 }
 
 TEST(raft_covers_the_bases_and_the_footprint) {

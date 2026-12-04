@@ -38,6 +38,22 @@ struct SupportClass {
   std::string size;
 };
 
+// Braces between the columns of neighbouring supports on the plate (the plain pillars and the vertical part of the
+// leaning ones): bars at heights `stepZ` apart, horizontal or crossed. Pairs of near columns are joined (each support
+// with its `neighbours` nearest within `maxDistance` mm), a bar that would run through the model or through another
+// column is left out. Returns supports of kind Reinforcement with `brace` set, tip and base being the ends.
+struct BraceOptions {
+  double stepZ = 6;         // height between levels of bars, mm
+  double maxDistance = 14;  // longest bar (distance of the two columns), mm
+  int neighbours = 3;       // how many nearest columns each one is joined to
+  bool cross = true;        // diagonals between levels (an X) instead of a bar at every level
+  bool ends = true;         // crossed: a bar at the lowest and the highest level too
+  int levels = 0;           // at most this many gaps between levels, from the lowest one (0: up the whole column)
+  double diameter = 0.8;    // thickness of the bars, mm
+  // When not empty: only these supports (indices into the list given) are joined, among themselves; the others
+  // still stand in the way of a bar.
+  std::vector<size_t> only;
+};
 // An auto-support preset (handbook 4.1).
 struct AutoSupportPreset {
   std::string id, name;
@@ -58,6 +74,11 @@ struct AutoSupportPreset {
   // above, the rest by learnedSupportPoints; the overhang and stabilization settings are not used)
   std::string learned;
   double learnedThreshold = 0.5, learnedSpacing = 0.8;  // picked on projects kept out of the training
+  // Supports tied together as people do in Lychee ("links"; fitted with rs_cli lyslinks): joinNearSupports with
+  // `joinTips` mm and `joinAngle` degrees (0 mm: none), then, with `braces`, makeBraces with `brace`.
+  double joinTips = 0, joinAngle = 27;
+  bool braces = false;
+  BraceOptions brace;
 };
 
 struct SupportCatalog {
@@ -137,6 +158,20 @@ enum class LearnedSet { Wheels, Other, Oleg };
 // Олежка's preset: the least likelihood of a tip and the spacing of its points, mm (also in data/supports/supports.json)
 inline constexpr double kOlegThreshold = 0.4, kOlegSpacing = 0.8;
 inline constexpr double kOlegBaseD = 3.5;  // the base people put, mm: the median of the 2026 projects
+// How people tie supports in the 2026 projects (rs_cli lyslinks; also in data/supports/supports.json): a tip about 1 mm
+// from a lower one leans onto its column, 27 degrees from the vertical (medians); a braced pair of columns (1.7 mm apart,
+// 3.6 at most) gets one X 5 mm high near its foot, bars 0.5 mm thick, each column with 2 neighbours.
+inline constexpr double kOlegJoinTips = 1.0, kOlegJoinAngle = 27;
+inline BraceOptions olegBraces() {
+  BraceOptions o;
+  o.stepZ = 5;
+  o.maxDistance = 3.6;
+  o.neighbours = 2;
+  o.diameter = 0.5;
+  o.ends = false;
+  o.levels = 1;
+  return o;
+}
 struct LearnedOptions {
   LearnedSet set = LearnedSet::Other;
   double threshold = 0.5;  // the least likelihood of a tip there, 0..1
@@ -240,21 +275,14 @@ bool nearestSurface(const Mesh& m, const Vec3& p, double maxDist, double maxNz, 
 // as do braces left off the column they were on. Returns how many went.
 int snapSupports(const Mesh& model, std::vector<Support>& supports, double reach);
 
-// Braces between the columns of neighbouring supports on the plate (the plain pillars and the vertical part of the
-// leaning ones): bars at heights `stepZ` apart, horizontal or crossed. Pairs of near columns are joined (each support
-// with its `neighbours` nearest within `maxDistance` mm), a bar that would run through the model or through another
-// column is left out. Returns supports of kind Reinforcement with `brace` set, tip and base being the ends.
-struct BraceOptions {
-  double stepZ = 6;         // height between levels of bars, mm
-  double maxDistance = 14;  // longest bar (distance of the two columns), mm
-  int neighbours = 3;       // how many nearest columns each one is joined to
-  bool cross = true;        // diagonals between levels (an X) instead of a bar at every level
-  double diameter = 0.8;    // thickness of the bars, mm
-  // When not empty: only these supports (indices into the list given) are joined, among themselves; the others
-  // still stand in the way of a bar.
-  std::vector<size_t> only;
-};
 std::vector<Support> makeBraces(const Mesh& model, const std::vector<Support>& supports, const BraceOptions& o = {});
+
+// Supports leaning onto a near column, as people join them in Lychee: a straight pillar on the plate whose tip is within
+// `tipDist` mm of the tip of a lower straight pillar gets, instead of its own column, a slanted part from the end of its
+// tip down to that pillar's axis, `angle` degrees from the vertical (it is then `joined`). Only where the slanted part
+// stays out of the model and meets the column between its base cone and its tip; a pillar carries one such support, and
+// the highest tips lean first. Returns how many were joined.
+int joinNearSupports(const Mesh& model, std::vector<Support>& supports, double tipDist, double angle);
 
 // A raft: a slab on the plate, `thickness` mm high, under all the supports that stand on the plate (their base discs
 // and `margin` mm around them) and under `footprint`, the outline of the model seen from above (convex hull points,

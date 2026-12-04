@@ -100,6 +100,20 @@ void readPreset(const Json& j, AutoSupportPreset& p) {
     p.learnedThreshold = l->num("threshold", p.learnedThreshold);
     p.learnedSpacing = l->num("spacing", p.learnedSpacing);
   }
+  if (const Json* l = j.find("links"); l && l->type == Json::Obj) {
+    p.joinTips = l->num("joinTips", p.joinTips);
+    p.joinAngle = l->num("joinAngle", p.joinAngle);
+    if (const Json* b = l->find("braces"); b && b->type == Json::Obj) {
+      p.braces = b->boolean("enabled", true);
+      p.brace.stepZ = b->num("step", p.brace.stepZ);
+      p.brace.maxDistance = b->num("distance", p.brace.maxDistance);
+      p.brace.neighbours = static_cast<int>(b->num("neighbours", p.brace.neighbours));
+      p.brace.diameter = b->num("diameter", p.brace.diameter);
+      p.brace.cross = b->boolean("cross", p.brace.cross);
+      p.brace.ends = b->boolean("ends", p.brace.ends);
+      p.brace.levels = static_cast<int>(b->num("levels", p.brace.levels));
+    }
+  }
 }
 
 // --- geometry helpers
@@ -839,6 +853,12 @@ SupportCatalog defaultSupportCatalog() {
     l.learned = set;
     l.learnedThreshold = threshold;
     l.learnedSpacing = spacing;
+    if (l.id == "oleg") {  // tied as people tie them in our 2026 projects (rs_cli lyslinks, also in supports.json)
+      l.joinTips = kOlegJoinTips;
+      l.joinAngle = kOlegJoinAngle;
+      l.braces = true;
+      l.brace = olegBraces();
+    }
     for (SupportClass& k : l.islandClasses) k.size = size;
     c.presets.push_back(l);
   }
@@ -1332,6 +1352,7 @@ std::vector<Support> makeBraces(const Mesh& model, const std::vector<Support>& s
     for (double z = zlo; z <= zhi + 1e-9; z += o.stepZ) levels.push_back(z);
     if (levels.back() < zhi - o.stepZ / 2) levels.push_back(zhi);
     if (levels.size() == 1 && zhi - zlo >= 0.5) levels.push_back(zhi);
+    if (o.levels > 0 && levels.size() > static_cast<size_t>(o.levels) + 1) levels.resize(static_cast<size_t>(o.levels) + 1);
     SupportSize size = supports[A.at].size;
     size.columnD = o.diameter;
     auto bar = [&](double za, double zb) {
@@ -1347,8 +1368,10 @@ std::vector<Support> makeBraces(const Mesh& model, const std::vector<Support>& s
       out.push_back(s);
     };
     if (o.cross && levels.size() > 1) {
-      bar(levels.front(), levels.front());
-      bar(levels.back(), levels.back());
+      if (o.ends) {
+        bar(levels.front(), levels.front());
+        bar(levels.back(), levels.back());
+      }
       for (size_t k = 0; k + 1 < levels.size(); ++k) {
         bar(levels[k], levels[k + 1]);
         bar(levels[k + 1], levels[k]);
@@ -1358,6 +1381,49 @@ std::vector<Support> makeBraces(const Mesh& model, const std::vector<Support>& s
     }
   }
   return out;
+}
+
+int joinNearSupports(const Mesh& model, std::vector<Support>& supports, double tipDist, double angle) {
+  constexpr double kBelowTip = 0.5;   // the slanted part meets the column at least this far under its tip, mm
+  constexpr double kOverCone = 0.5;   // and this far over its base cone, mm
+  if (!(tipDist > 0) || !(angle > 0 && angle < 90) || model.empty()) return 0;
+  const TriGrid grid(model, 2.0);
+  std::vector<size_t> pillars;
+  for (size_t k = 0; k < supports.size(); ++k) {
+    const Support& s = supports[k];
+    if (!s.brace && !s.onModel && !s.joined && length(s.knee - s.tipJoin) < 1e-9) pillars.push_back(k);
+  }
+  std::stable_sort(pillars.begin(), pillars.end(), [&](size_t a, size_t b) { return supports[a].tipJoin.z > supports[b].tipJoin.z; });
+  std::vector<char> taken(supports.size());  // joined, or carrying one
+  const double slope = 1 / std::tan(angle * kDeg);  // down per mm across
+  int joined = 0;
+  for (size_t k : pillars) {
+    if (taken[k]) continue;
+    Support& s = supports[k];
+    size_t best = SIZE_MAX;
+    double bestD = tipDist;
+    Vec3 bestMeet;
+    for (size_t h : pillars) {
+      const Support& p = supports[h];
+      if (h == k || taken[h] || p.tipJoin.z >= s.tipJoin.z) continue;
+      const double d = length(p.tip - s.tip);
+      if (d > bestD) continue;
+      const Vec3 meet{p.knee.x, p.knee.y, s.tipJoin.z - std::hypot(s.tipJoin.x - p.knee.x, s.tipJoin.y - p.knee.y) * slope};
+      if (meet.z > p.knee.z - kBelowTip || meet.z < p.size.baseH + p.size.coneH + kOverCone || grid.segmentHits(s.tipJoin, meet))
+        continue;
+      best = h;
+      bestD = d;
+      bestMeet = meet;
+    }
+    if (best == SIZE_MAX) continue;
+    s.joined = true;
+    s.knee = s.tipJoin;
+    s.base = bestMeet;
+    s.footDir = {0, 0, 1};  // the column it meets runs straight up
+    taken[k] = taken[best] = 1;
+    ++joined;
+  }
+  return joined;
 }
 
 Vec3 nearestOnSegment(const Vec3& p, const Vec3& a, const Vec3& b) {
@@ -1772,7 +1838,13 @@ std::vector<Support> autoSupport(const Mesh& model, const AutoSupportPreset& pre
                                  double layerHeight, SupportReport* report, SupportControl* ctl) {
   const std::vector<SupportPoint> pts = findSupportPoints(model, preset, cat, layerHeight, ctl);
   if (ctl && ctl->cancel) return {};
-  return buildSupports(model, pts, preset, report);
+  std::vector<Support> out = buildSupports(model, pts, preset, report);
+  if (preset.joinTips > 0) joinNearSupports(model, out, preset.joinTips, preset.joinAngle);
+  if (preset.braces) {
+    const std::vector<Support> bars = makeBraces(model, out, preset.brace);
+    out.insert(out.end(), bars.begin(), bars.end());
+  }
+  return out;
 }
 
 std::vector<SupportCandidate> supportCandidates(const Mesh& model) {
