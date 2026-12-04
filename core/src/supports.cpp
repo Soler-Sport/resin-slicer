@@ -28,6 +28,7 @@ constexpr double kDeg = kPi / 180.0;
 constexpr double kPlateClearance = 0.3;  // points this close to the plate are carried by it
 constexpr double kSafeDist = 0.3;        // extra clearance of a column from the model (Lychee: 0.3 mm)
 constexpr double kMaxTipAngle = 60;      // tip axis from the vertical (Lychee: support.max_tip_angle)
+constexpr double kTipToNormal = 60;      // straight tips: at most this far from the surface normal, degrees
 thread_local int gRound = 10;            // segments of the round parts (set by supportMesh)
 
 // --- catalog
@@ -93,6 +94,7 @@ void readPreset(const Json& j, AutoSupportPreset& p) {
   }
   p.searchGround = j.num("searchGround", p.searchGround);
   p.onlyOnGround = j.boolean("onlyOnGround", p.onlyOnGround);
+  p.straightTips = j.boolean("straightTips", p.straightTips);
   p.autolift = j.boolean("autolift", p.autolift);
   p.liftHeight = j.num("liftHeight", p.liftHeight);
   if (const Json* l = j.find("learned"); l && l->type == Json::Obj) {
@@ -859,6 +861,7 @@ SupportCatalog defaultSupportCatalog() {
       l.joinAngle = kOlegJoinAngle;
       l.braces = true;
       l.brace = olegBraces();
+      l.straightTips = true;
     }
     for (SupportClass& k : l.islandClasses) k.size = size;
     c.presets.push_back(l);
@@ -1034,6 +1037,22 @@ Vec3 tipDirection(const Vec3& n) {
   return d;
 }
 
+// The most vertical tip direction, from straight down towards `along` (the tip along the normal), that leaves the
+// surface at most kTipToNormal from its normal with the tip's cone clear of the model; else `along`.
+template <class Clear>
+Vec3 straightTip(const SupportPoint& pt, const Vec3& along, Clear clear) {
+  constexpr int kSteps = 6;
+  constexpr double kOffSurface = 0.3;  // mm along the tip before the cone is checked: the contact touches the model
+  const Vec3 n = normalized(pt.n);
+  for (int i = 0; i < kSteps; ++i) {
+    const Vec3 d = normalized(Vec3{0, 0, -1} * (1 - double(i) / kSteps) + along * (double(i) / kSteps));
+    if (dot(d, n) < std::cos(kTipToNormal * kDeg)) continue;
+    const Vec3 mid = pt.p + d * (pt.size.tipLength / 2), end = pt.p + d * pt.size.tipLength;
+    if (clear(pt.p + d * kOffSurface, mid, 0.0) && clear(mid, end, pt.size.tipD / 2)) return d;
+  }
+  return along;
+}
+
 // Pass 1: a straight pillar; pass 2: a tilted column (at least 60 degrees with the floor) to a point from where the
 // floor is free; pass 3: standing on the model below.
 // `modelTris`: how many of the grid's first triangles are the model; the supports appended after them are in the way
@@ -1071,7 +1090,8 @@ Placed placeSupport(const TriGrid& grid, const SupportPoint& pt, const AutoSuppo
   s.size = pt.size;
   s.tip = pt.p;
   s.onModel = false;
-  const Vec3 d = tipDirection(pt.n);
+  Vec3 d = tipDirection(pt.n);
+  if (preset.straightTips) d = straightTip(pt, d, [&](const Vec3& a, const Vec3& b, double rr) { return tubeClear(a, b, rr); });
   s.tipJoin = pt.p + d * pt.size.tipLength;
   const double floorZ = pt.size.baseH + 0.3;
   if (s.tipJoin.z < floorZ)  // too close to the plate for a whole tip: a short straight one

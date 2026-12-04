@@ -1738,6 +1738,7 @@ TEST(support_catalog_file_matches_builtin) {
     CHECK(f && f->name == p.name && f->stabilization == p.stabilization && f->autolift == p.autolift);
     CHECK(f && f->learned == p.learned && std::fabs(f->learnedSpacing - p.learnedSpacing) < 1e-9 &&
           std::fabs(f->learnedThreshold - p.learnedThreshold) < 1e-9);
+    CHECK(f && f->straightTips == p.straightTips);
     CHECK(f && std::fabs(f->joinTips - p.joinTips) < 1e-9 && std::fabs(f->joinAngle - p.joinAngle) < 1e-9 &&
           f->braces == p.braces && f->brace.levels == p.brace.levels && f->brace.ends == p.brace.ends &&
           std::fabs(f->brace.stepZ - p.brace.stepZ) < 1e-9 && std::fabs(f->brace.diameter - p.brace.diameter) < 1e-9 &&
@@ -1947,6 +1948,35 @@ TEST(braces_as_people_put_them_one_x_at_the_foot) {
   const std::vector<Support> b = makeBraces(none, {testPillar(0, 0, 20), testPillar(2, 0, 20)}, olegBraces());
   CHECK(b.size() == 2);
   for (const Support& s : b) CHECK(std::fabs(std::fabs(s.tip.z - s.base.z) - 5) < 1e-9 && s.size.columnD == 0.5 && s.tip.z < 8);
+}
+
+TEST(straight_tips_stand_as_upright_as_the_model_lets_them) {
+  // a slab with its underside at z 10; the point's normal leans 45 degrees, so a tip along it would be slanted
+  Mesh slab = Mesh::makeBox(20, 20, 2);
+  slab.translate({0, 0, 10});
+  SupportPoint pt;
+  pt.p = {0, 0, 10};
+  pt.n = Vec3{1, 0, -1} * (1 / std::sqrt(2.0));
+  pt.size = defaultSupportCatalog().sizes[0];
+  AutoSupportPreset preset;
+  std::vector<Support> along = buildSupports(slab, {pt}, preset);
+  preset.straightTips = true;
+  std::vector<Support> straight = buildSupports(slab, {pt}, preset);
+  CHECK(along.size() == 1 && straight.size() == 1);
+  if (along.size() != 1 || straight.size() != 1) return;
+  CHECK(along[0].tipJoin.x - along[0].tip.x > 0.5);                                      // along the normal: slanted
+  CHECK(std::fabs(straight[0].tipJoin.x - straight[0].tip.x) < 1e-9);                     // nothing in the way: upright
+  // a ledge right under the point: the tip leans out only as far as it must
+  Mesh ledged = slab;
+  Mesh ledge = Mesh::makeBox(0.4, 20, 0.3);
+  ledge.translate({0, 0, 9.3});
+  ledged.append(ledge);
+  std::vector<Support> past = buildSupports(ledged, {pt}, preset);
+  CHECK(past.size() == 1);
+  if (past.size() == 1) {
+    const double lean = past[0].tipJoin.x - past[0].tip.x;
+    CHECK(lean > 0 && lean < along[0].tipJoin.x - along[0].tip.x + 1e-9);
+  }
 }
 
 TEST(near_supports_join_onto_a_lower_column) {

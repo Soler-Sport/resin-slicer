@@ -68,6 +68,9 @@ struct AutoSupportPreset {
   std::string stabilizationSize;
   double searchGround = 20;  // longest tilted column part when a straight one can't reach the floor, mm
   bool onlyOnGround = false;
+  // the tip as near the vertical as it stays clear of the model (and at most kTipToNormal from the surface normal),
+  // not along the normal: a slanted tip along a wall breaks a piece off when the support is pulled away
+  bool straightTips = false;
   bool autolift = true;
   double liftHeight = 5;
   // "wheels", "other" or "oleg" (Олежка, for any model, sizes too): the points come from the placement learned on projects people supported (the islands as
