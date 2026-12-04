@@ -840,7 +840,7 @@ SupportCatalog defaultSupportCatalog() {
   SupportSize oleg = makeSize("oleg", "Олежка", 0.2, kOlegBaseD, 0.25, 1.0);
   oleg.tipD = oleg.columnD = 0.7;
   oleg.tipLength = 1.3;
-  oleg.breakD = 0;  // a plain cone: the tips people place in Lychee have no ball
+  oleg.breakD = 0;  // a plain cone; wheels get a ball (olegWheel)
   c.sizes.push_back(oleg);
   // thresholds and spacings picked on projects kept out of the training (build_m/fit_learned.ps1; Олежка: the
   // validation half of build_m/lys_eval_*.txt, tools/lychee_eval.py)
@@ -2030,6 +2030,22 @@ OlegCheck olegCheck() {
   return c;
 }
 
+bool olegWheel(const Mesh& model) {
+  const Box b = model.bounds();
+  const Vec3 s = b.size(), c = (b.mn + b.mx) * 0.5;
+  // the thin side is the axle; the other two make the disc
+  const Vec3 across = s.x <= s.y && s.x <= s.z ? Vec3{0, 1, 1} : s.y <= s.z ? Vec3{1, 0, 1} : Vec3{1, 1, 0};
+  const double big = std::max({s.x * across.x, s.y * across.y, s.z * across.z});
+  const double other = s.x * across.x + s.y * across.y + s.z * across.z - big;
+  if (big < kOlegWheelD || other < kOlegWheelSquare * big) return false;
+  double far = 0;
+  for (const Vec3& v : model.v) {
+    const Vec3 d = v - c;
+    far = std::max(far, d.x * d.x * across.x + d.y * d.y * across.y + d.z * d.z * across.z);
+  }
+  return std::sqrt(far) <= kOlegWheelRound * big / 2;
+}
+
 std::vector<SupportPoint> learnedSupportPoints(const Mesh& model, const LearnedOptions& o, const AutoSupportPreset& preset,
                                                const SupportCatalog& cat, double layerHeight, SupportControl* ctl) {
   AutoSupportPreset islandsOnly = preset;
@@ -2052,6 +2068,8 @@ std::vector<SupportPoint> learnedSupportPoints(const Mesh& model, const LearnedO
     taken.add(cs[i].p);
     pts.push_back({cs[i].p, cs[i].n, SupportKind::Overhang, o.set == LearnedSet::Oleg ? olegSize(cs[i].f, o.size) : o.size});
   }
+  if (o.set == LearnedSet::Oleg && olegWheel(model))
+    for (SupportPoint& p : pts) p.size.breakD = kOlegWheelBreakD;
   return pts;
 }
 

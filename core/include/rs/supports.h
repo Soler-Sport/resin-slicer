@@ -158,6 +158,11 @@ enum class LearnedSet { Wheels, Other, Oleg };
 // Олежка's preset: the least likelihood of a tip and the spacing of its points, mm (also in data/supports/supports.json)
 inline constexpr double kOlegThreshold = 0.4, kOlegSpacing = 0.8;
 inline constexpr double kOlegBaseD = 3.5;  // the base people put, mm: the median of the 2026 projects
+// People give tips a break point only on wheels (build_m/lys_sample: discs 17 mm and wider, 0.35 mm the usual ball);
+// a wheel here: the two larger box sides within 10%, nothing farther from the box centre across them than 1.15 of the
+// half side, the larger side at least 15 mm. Other models get a plain cone.
+inline constexpr double kOlegWheelD = 15, kOlegWheelSquare = 0.9, kOlegWheelRound = 1.15, kOlegWheelBreakD = 0.35;
+bool olegWheel(const Mesh& model);
 // How people tie supports in the 2026 projects (rs_cli lyslinks; also in data/supports/supports.json): a tip about 1 mm
 // from a lower one leans onto its column, 27 degrees from the vertical (medians); a braced pair of columns (1.7 mm apart,
 // 3.6 at most) gets one X 5 mm high near its foot, bars 0.5 mm thick, each column with 2 neighbours.

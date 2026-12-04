@@ -1797,6 +1797,21 @@ TEST(oleg_reproducible) {
   for (const SupportPoint& q : a) CHECK(q.size.columnD <= q.size.tipD + 1e-9 && q.size.baseD == kOlegBaseD && q.size.breakD == 0);
 }
 
+TEST(oleg_puts_a_break_point_only_on_wheels) {
+  CHECK(olegWheel(makePrimitive(PrimitiveKind::Cylinder, 30, 30, 10)));   // a wheel lying flat
+  Mesh standing = makePrimitive(PrimitiveKind::Cylinder, 30, 30, 10);
+  standing.transform(Mat3::rotationX(90));
+  CHECK(olegWheel(standing));                                             // and standing
+  CHECK(!olegWheel(makePrimitive(PrimitiveKind::Cylinder, 12, 12, 5)));   // too small
+  CHECK(!olegWheel(Mesh::makeBox(30, 30, 10)));                           // a square plate
+  CHECK(!olegWheel(Mesh::makeBox(4, 4, 14)));                             // a track link
+  const SupportCatalog cat = defaultSupportCatalog();
+  const AutoSupportPreset* p = cat.preset("oleg");
+  if (!p) return;
+  for (const SupportPoint& q : findSupportPoints(makePrimitive(PrimitiveKind::Cylinder, 30, 30, 10), *p, cat, 0.05))
+    CHECK(q.size.breakD == kOlegWheelBreakD);
+}
+
 TEST(support_geometry_is_closed) {
   Support s;
   s.size = *defaultSupportCatalog().size("spl1");
