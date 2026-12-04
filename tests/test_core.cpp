@@ -1794,7 +1794,7 @@ TEST(oleg_reproducible) {
     CHECK(length(a[i].p - b[i].p) == 0 && a[i].size.contactD == b[i].size.contactD && a[i].size.tipD == b[i].size.tipD);
   for (const SupportPoint& q : a) CHECK(q.size.contactD >= 0.1 && q.size.contactD <= 0.6 && q.n.z < 0);
   // the column of Lychee is as thick as the tip, the base what people put
-  for (const SupportPoint& q : a) CHECK(q.size.columnD <= q.size.tipD + 1e-9 && q.size.baseD == kOlegBaseD);
+  for (const SupportPoint& q : a) CHECK(q.size.columnD <= q.size.tipD + 1e-9 && q.size.baseD == kOlegBaseD && q.size.breakD == 0);
 }
 
 TEST(support_geometry_is_closed) {

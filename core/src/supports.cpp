@@ -840,6 +840,7 @@ SupportCatalog defaultSupportCatalog() {
   SupportSize oleg = makeSize("oleg", "Олежка", 0.2, kOlegBaseD, 0.25, 1.0);
   oleg.tipD = oleg.columnD = 0.7;
   oleg.tipLength = 1.3;
+  oleg.breakD = 0;  // a plain cone: the tips people place in Lychee have no ball
   c.sizes.push_back(oleg);
   // thresholds and spacings picked on projects kept out of the training (build_m/fit_learned.ps1; Олежка: the
   // validation half of build_m/lys_eval_*.txt, tools/lychee_eval.py)

@@ -16,7 +16,7 @@
     {"id": "learned-o", "name": "Learned Other", "contactD": 0.2, "tipD": 0.7, "tipLength": 1.3, "columnD": 1.2, "baseD": 5, "baseH": 0.25,
      "baseTipContactD": 0.2, "baseTipD": 1.0, "baseTipLength": 2, "breakD": 0.4},
     {"id": "oleg", "name": "Олежка", "contactD": 0.2, "tipD": 0.7, "tipLength": 1.3, "columnD": 0.7, "baseD": 3.5, "baseH": 0.25,
-     "baseTipContactD": 0.2, "baseTipD": 1.0, "baseTipLength": 2, "breakD": 0.4}
+     "baseTipContactD": 0.2, "baseTipD": 1.0, "baseTipLength": 2, "breakD": 0}
   ],
   "presets": [
     {
