@@ -5,6 +5,7 @@
 #pragma once
 
 #include <QCheckBox>
+#include <QComboBox>
 #include <QDialog>
 #include <vector>
 #include <QLabel>
@@ -65,4 +66,6 @@ class GeneralSettingsDialog : public QDialog {
   QLineEdit* dir_;
   ScaleXAccessBox* access_;
   QSpinBox* tempHours_;
+  QComboBox* channel_;  // updates: release or nightly
+  QCheckBox* updateOnStart_;
 };

@@ -57,16 +57,9 @@ build:windows:
     CMAKE_BUILD_PARALLEL_LEVEL: "4"
   script:
     - cmd /c build_msvc.bat
-    # a tag or main: the program alone (no tests, no command-line tools) packed for the registry
-    - |
-      if ($env:CHANNEL) {
-        $name = "resin-slicer-$($env:CHANNEL)-windows-x64"
-        New-Item -ItemType Directory -Force "pkg\$name" | Out-Null
-        Copy-Item build\bin\* "pkg\$name" -Recurse
-        Get-ChildItem "pkg\$name" -Recurse -Include *_tests.exe, rs_bench.exe, rs_cli.exe, rs_send.exe | Remove-Item
-        Compress-Archive -Path "pkg\$name" -DestinationPath "$name.zip" -Force
-        Invoke-RestMethod -Method Put -Headers @{ "JOB-TOKEN" = $env:CI_JOB_TOKEN } -InFile "$name.zip" -Uri "$($env:PACKAGE_BASE)/$name.zip"
-      }
+    # a tag or main: the program alone (no tests, no command-line tools) packed for the registry; main also gets
+    # nightly-windows.json for the nightly update channel (the same script publishes it from a PC when this is off)
+    - if ($env:CHANNEL) { powershell -NoProfile -ExecutionPolicy Bypass -File packaging\windows\package.ps1 -Channel $env:CHANNEL; if ($LASTEXITCODE) { exit 1 } }
   artifacts:
     name: resin-slicer-windows-$CI_COMMIT_SHORT_SHA
     paths:
