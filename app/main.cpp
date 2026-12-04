@@ -32,6 +32,9 @@
 #include "SendDialog.h"
 #include "Settings.h"
 #include "Theme.h"
+#include "Updater.h"
+
+constexpr int kUpdateCheckDelayMs = 3000;  // the update check at start waits for the window and the models
 
 int main(int argc, char** argv) {
   QSurfaceFormat fmt;
@@ -138,7 +141,21 @@ int main(int argc, char** argv) {
   QCommandLineOption exportCtbx("export-chitubox", "Convert CHITUBOX machine files (folders given as arguments, by default "
                                                   "the installed CHITUBOX) into this printer file, then exit", "json");
   parser.addOption(exportCtbx);
+  QCommandLineOption checkUpdateOpt("check-update", "Ask GitLab for an update of the saved channel as if this were "
+                                                    "the given version, print it and exit (0 found, 1 none, 2 error)",
+                                    "version");
+  parser.addOption(checkUpdateOpt);
   parser.process(app);
+
+  if (parser.isSet(checkUpdateOpt)) {  // no window: the answer goes to stdout (redirect it, a GUI program has no console)
+    upd::fetch(&app, upd::savedChannel(), parser.value(checkUpdateOpt), RS_GIT_REV,
+               [](std::optional<upd::Update> u, const QString& error) {
+                 const QString line = !error.isEmpty() ? "error " + error : u ? "update " + u->version + ' ' + u->url : "none";
+                 std::fputs(qPrintable(line + QChar('\n')), stdout);
+                 QCoreApplication::exit(!error.isEmpty() ? 2 : u ? 0 : 1);
+               });
+    return app.exec();
+  }
 
   if (parser.isSet(exportCtbx)) {
     QStringList dirs = parser.positionalArguments();
@@ -256,6 +273,8 @@ int main(int argc, char** argv) {
   }
   w.show();
   if (firstRun && !scripted) QTimer::singleShot(0, &w, [&w] { w.runSetupWizard(); });
+  else if (!scripted && upd::checkOnStart())  // after the window is up; says nothing unless there is an update
+    QTimer::singleShot(kUpdateCheckDelayMs, &w, [&w] { upd::check(&w, upd::savedChannel(), true); });
   w.exportDir = parser.value(exportDirOpt);
   if (parser.isSet(printerId)) w.selectPrinter(parser.value(printerId).toStdString());
   if (!parser.positionalArguments().isEmpty()) {

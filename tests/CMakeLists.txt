@@ -48,6 +48,13 @@ if(RS_BUILD_APP)
     target_include_directories(rs_scalex_tests PRIVATE ${CMAKE_SOURCE_DIR}/app)
     add_test(NAME rs_scalex_tests COMMAND rs_scalex_tests)
 
+    # what counts as an update: version order, the GitLab releases answer and the nightly manifest
+    add_executable(rs_update_tests test_update.cpp ${CMAKE_SOURCE_DIR}/app/UpdateCore.cpp)
+    target_link_libraries(rs_update_tests PRIVATE Qt6::Core)
+    target_include_directories(rs_update_tests PRIVATE ${CMAKE_SOURCE_DIR}/app)
+    target_compile_definitions(rs_update_tests PRIVATE RS_TEST_DATA="${CMAKE_CURRENT_SOURCE_DIR}/data")
+    add_test(NAME rs_update_tests COMMAND rs_update_tests)
+
     # input helpers of the GUI on real widgets, drawn off-screen
     find_package(Qt6 COMPONENTS Widgets QUIET)
     add_executable(rs_widget_tests test_widgets.cpp ${CMAKE_SOURCE_DIR}/app/QuickActions.cpp)

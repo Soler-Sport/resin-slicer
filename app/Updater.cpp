@@ -1,0 +1,238 @@
+#include "Updater.h"
+
+#include <QApplication>
+#include <QDesktopServices>
+#include <QDialog>
+#include <QDialogButtonBox>
+#include <QDir>
+#include <QFile>
+#include <QFileInfo>
+#include <QJsonDocument>
+#include <QLabel>
+#include <QMessageBox>
+#include <QNetworkAccessManager>
+#include <QNetworkReply>
+#include <QProcess>
+#include <QProgressDialog>
+#include <QPushButton>
+#include <QTextBrowser>
+#include <QUrl>
+#include <QVBoxLayout>
+#include <cstdio>
+
+#include "Lang.h"
+#include "Settings.h"
+
+namespace upd {
+namespace {
+
+QString u8(const char* s) { return lang::tr(s); }
+
+constexpr int kTimeoutMs = 20000;           // no answer from GitLab in this time: the check fails
+constexpr int kNotesWidth = 560, kNotesHeight = 360;
+constexpr qint64 kProgressUnit = 1024;      // the progress bar counts kilobytes (an int)
+
+// Waits for the program to exit, unpacks the archive next to its folder, swaps the folders (the old one comes back
+// if the swap fails) and starts the program again. Written with a BOM: Windows PowerShell reads a file without one
+// in the ANSI code page.
+constexpr char kWindowsScript[] = R"ps1(param([int]$ProcessId, [string]$Zip, [string]$Dest, [string]$Exe, [string]$Failed)
+$ErrorActionPreference = 'Stop'
+$new = "$Dest.new"; $old = "$Dest.old"
+try {
+  Wait-Process -Id $ProcessId -Timeout 120 -ErrorAction SilentlyContinue
+  Start-Sleep -Seconds 1
+  Remove-Item -LiteralPath $new, $old -Recurse -Force -ErrorAction SilentlyContinue
+  Expand-Archive -LiteralPath $Zip -DestinationPath $new
+  $src = $new
+  $inner = @(Get-ChildItem -LiteralPath $new)
+  if ($inner.Count -eq 1 -and $inner[0].PSIsContainer) { $src = $inner[0].FullName }
+  if (-not (Test-Path -LiteralPath (Join-Path $src $Exe))) { throw "no $Exe in $Zip" }
+  Move-Item -LiteralPath $Dest -Destination $old
+  try { Move-Item -LiteralPath $src -Destination $Dest } catch { Move-Item -LiteralPath $old -Destination $Dest; throw }
+  Remove-Item -LiteralPath $old, $new, $Zip -Recurse -Force -ErrorAction SilentlyContinue
+} catch {
+  Add-Type -AssemblyName PresentationFramework
+  [System.Windows.MessageBox]::Show("$Failed`n$_", 'Resin Slicer') | Out-Null
+}
+Start-Process -FilePath (Join-Path $Dest $Exe)
+)ps1";
+
+// Closes the windows (the main one may ask to save the project): false when one of them stayed open.
+bool closeProgram() {
+  QApplication::closeAllWindows();
+  for (const QWidget* w : QApplication::topLevelWidgets())
+    if (w->isVisible()) return false;
+  return true;
+}
+
+// The downloaded file replaces the program, which closes and starts again (or a message why not).
+void apply(QWidget* parent, Package p, const QString& file) {
+  if (p == Package::AppImage) {
+    const QString image = qEnvironmentVariable("APPIMAGE");
+    QFile::setPermissions(file, QFile::permissions(file) | QFile::ExeOwner | QFile::ExeGroup | QFile::ExeOther);
+    // rename() over a running file is allowed on Linux and atomic (the new file is in the same folder)
+    if (std::rename(QFile::encodeName(file).constData(), QFile::encodeName(image).constData()) != 0) {
+      QMessageBox::warning(parent, u8("Обновление"), u8("Не удалось заменить %1").arg(image));
+      return;
+    }
+    if (closeProgram()) {
+      QProcess::startDetached(image, {});
+      QCoreApplication::quit();
+    }
+    return;
+  }
+  const QString script = QDir::temp().filePath("resin-slicer-update.ps1");
+  QFile f(script);
+  if (!f.open(QIODevice::WriteOnly) || f.write("\xEF\xBB\xBF") < 0 || f.write(kWindowsScript) < 0) {
+    QMessageBox::warning(parent, u8("Обновление"), u8("Не удалось записать %1").arg(script));
+    return;
+  }
+  f.close();
+  if (!closeProgram()) return;  // the downloaded archive waits for the next "Обновить"
+  QProcess::startDetached("powershell", {"-NoProfile", "-ExecutionPolicy", "Bypass", "-WindowStyle", "Hidden", "-File",
+                                         QDir::toNativeSeparators(script), "-ProcessId",
+                                         QString::number(QCoreApplication::applicationPid()), "-Zip",
+                                         QDir::toNativeSeparators(file), "-Dest",
+                                         QDir::toNativeSeparators(QCoreApplication::applicationDirPath()), "-Exe",
+                                         QFileInfo(QCoreApplication::applicationFilePath()).fileName(), "-Failed",
+                                         u8("Resin Slicer не обновлён, запущена прежняя версия.")});
+  QCoreApplication::quit();
+}
+
+// Can the program replace itself here: the AppImage's folder writable; on Windows the program folder and the one
+// around it (the new folder is unpacked beside the old one).
+bool canReplace(Package p) {
+  if (p == Package::AppImage) return QFileInfo(QFileInfo(qEnvironmentVariable("APPIMAGE")).absolutePath()).isWritable();
+  QDir app(QCoreApplication::applicationDirPath());
+  const bool appWritable = QFileInfo(app.absolutePath()).isWritable();
+  return appWritable && app.cdUp() && QFileInfo(app.absolutePath()).isWritable();
+}
+
+void download(QWidget* parent, const Update& u) {
+  const Package p = thisPackage();
+  const QString name = QFileInfo(QUrl(u.url).path()).fileName();
+  const QString target = p == Package::AppImage ? qEnvironmentVariable("APPIMAGE") + ".new" : QDir::temp().filePath(name);
+  auto* file = new QFile(target);
+  if (!file->open(QIODevice::WriteOnly)) {
+    QMessageBox::warning(parent, u8("Обновление"), u8("Не удалось записать %1").arg(target));
+    delete file;
+    return;
+  }
+  auto* nam = new QNetworkAccessManager(parent);
+  QNetworkReply* reply = nam->get(QNetworkRequest(QUrl(u.url)));
+  auto* progress = new QProgressDialog(u8("Загрузка %1…").arg(name), u8("Отмена"), 0, 0, parent);
+  progress->setWindowTitle(u8("Обновление"));
+  progress->setWindowModality(Qt::WindowModal);
+  progress->setMinimumDuration(0);
+  QObject::connect(reply, &QNetworkReply::readyRead, file, [file, reply] { file->write(reply->readAll()); });
+  QObject::connect(reply, &QNetworkReply::downloadProgress, progress, [progress](qint64 got, qint64 total) {
+    progress->setMaximum(total > 0 ? static_cast<int>(total / kProgressUnit) : 0);
+    progress->setValue(static_cast<int>(got / kProgressUnit));
+  });
+  QObject::connect(progress, &QProgressDialog::canceled, reply, &QNetworkReply::abort);
+  QObject::connect(reply, &QNetworkReply::finished, parent, [=] {
+    file->write(reply->readAll());
+    const bool written = file->flush();
+    file->close();
+    progress->deleteLater();
+    nam->deleteLater();
+    const QNetworkReply::NetworkError error = reply->error();
+    const QString why = !written ? file->errorString() : reply->errorString();
+    if (error != QNetworkReply::NoError || !written) {
+      file->remove();
+      delete file;
+      if (error != QNetworkReply::OperationCanceledError)
+        QMessageBox::warning(parent, u8("Обновление"), u8("Не удалось скачать обновление: %1").arg(why));
+      return;
+    }
+    delete file;
+    apply(parent, p, target);
+  });
+}
+
+// The window of an update found: the version, its notes and what "Обновить" will do.
+void offer(QWidget* parent, const Update& u) {
+  const Package p = thisPackage();
+  const bool byHand = p == Package::System || u.url.isEmpty();
+  QDialog d(parent);
+  d.setWindowTitle(u8("Доступно обновление"));
+  auto* v = new QVBoxLayout(&d);
+  v->addWidget(new QLabel(u8("Доступна версия %1 (установлена %2).").arg(u.version, QCoreApplication::applicationVersion())));
+  auto* notes = new QTextBrowser;
+  notes->setOpenExternalLinks(true);
+  notes->setMarkdown(u.notes);
+  notes->setMinimumSize(kNotesWidth, kNotesHeight);
+  v->addWidget(notes);
+  if (byHand)
+    v->addWidget(new QLabel(u8("Программа установлена пакетом системы: обновите её пакетным менеджером или скачайте "
+                               "файл со страницы загрузки.")));
+  auto* buttons = new QDialogButtonBox;
+  buttons->addButton(byHand ? u8("Открыть страницу загрузки") : u8("Обновить"), QDialogButtonBox::AcceptRole);
+  buttons->addButton(u8("Позже"), QDialogButtonBox::RejectRole);
+  QObject::connect(buttons, &QDialogButtonBox::accepted, &d, &QDialog::accept);
+  QObject::connect(buttons, &QDialogButtonBox::rejected, &d, &QDialog::reject);
+  v->addWidget(buttons);
+  if (d.exec() != QDialog::Accepted) return;
+  if (byHand) {
+    QDesktopServices::openUrl(QUrl(u.page));
+  } else if (!canReplace(p)) {
+    QMessageBox::warning(parent, u8("Обновление"),
+                         u8("Нет прав на запись в папку программы. Скачайте обновление вручную: %1").arg(u.page));
+    QDesktopServices::openUrl(QUrl(u.page));
+  } else {
+    download(parent, u);
+  }
+}
+
+}  // namespace
+
+Channel savedChannel() {
+  return appSettings().value("update/channel").toString() == "nightly" ? Channel::Nightly : Channel::Release;
+}
+
+bool checkOnStart() { return appSettings().value("update/onStart", true).toBool(); }
+
+Package thisPackage() {
+#ifdef _WIN32
+  return Package::WindowsZip;
+#else
+  return qEnvironmentVariableIsSet("APPIMAGE") ? Package::AppImage : Package::System;
+#endif
+}
+
+void fetch(QObject* ctx, Channel ch, const QString& version, const QString& rev,
+           std::function<void(std::optional<Update>, QString)> done) {
+  const QString api = qEnvironmentVariableIsSet("RS_UPDATE_API") ? qEnvironmentVariable("RS_UPDATE_API") : kApi;
+  const QString nightly = api + kNightlyPackage;
+  const Package p = thisPackage();
+  QNetworkRequest req(QUrl(ch == Channel::Release ? api + "/releases" : nightly + '/' + nightlyManifest(p)));
+  req.setTransferTimeout(kTimeoutMs);
+  auto* nam = new QNetworkAccessManager(ctx);
+  QNetworkReply* reply = nam->get(req);
+  QObject::connect(reply, &QNetworkReply::finished, ctx, [=] {
+    nam->deleteLater();
+    if (reply->error() != QNetworkReply::NoError) return done(std::nullopt, reply->errorString());
+    QJsonParseError err;
+    const QJsonDocument doc = QJsonDocument::fromJson(reply->readAll(), &err);
+    if (err.error != QJsonParseError::NoError) return done(std::nullopt, err.errorString());
+    done(ch == Channel::Release ? newerRelease(doc.array(), version, p) : newerNightly(doc.object(), rev, p, nightly), {});
+  });
+}
+
+void check(QWidget* parent, Channel ch, bool quiet) {
+  fetch(parent, ch, QCoreApplication::applicationVersion(), RS_GIT_REV,
+        [parent, quiet](std::optional<Update> u, const QString& error) {
+          if (!error.isEmpty()) {
+            if (!quiet)
+              QMessageBox::warning(parent, u8("Обновление"), u8("Не удалось проверить обновления: %1").arg(error));
+          } else if (!u) {
+            if (!quiet)
+              QMessageBox::information(parent, u8("Обновление"),
+                                       u8("Установлена последняя версия (%1).").arg(QCoreApplication::applicationVersion()));
+          } else {
+            offer(parent, *u);
+          }
+        });
+}
+
+}  // namespace upd

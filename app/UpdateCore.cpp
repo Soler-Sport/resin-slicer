@@ -1,0 +1,66 @@
+#include "UpdateCore.h"
+
+#include <QStringList>
+
+namespace upd {
+
+int compareVersions(const QString& a, const QString& b) {
+  const auto split = [](QString v) {
+    if (v.startsWith('v')) v.remove(0, 1);
+    const int dash = v.indexOf('-');
+    return std::pair{v.left(dash).split('.'), dash < 0 ? QString() : v.mid(dash + 1)};
+  };
+  const auto [na, pa] = split(a);
+  const auto [nb, pb] = split(b);
+  for (int i = 0; i < std::max(na.size(), nb.size()); ++i) {
+    const int x = i < na.size() ? na[i].toInt() : 0, y = i < nb.size() ? nb[i].toInt() : 0;
+    if (x != y) return x < y ? -1 : 1;
+  }
+  if (pa.isEmpty() != pb.isEmpty()) return pa.isEmpty() ? 1 : -1;  // the release after its prereleases
+  return pa < pb ? -1 : pa > pb ? 1 : 0;  // shortcut: prereleases by text, enough for "nightly.<UTC stamp>"
+}
+
+QString fileSuffix(Package p) {
+  switch (p) {
+    case Package::WindowsZip: return "-windows-x64.zip";
+    case Package::AppImage: return "-x86_64.AppImage";
+    case Package::System: return {};
+  }
+  return {};
+}
+
+QString nightlyManifest(Package p) { return p == Package::WindowsZip ? "nightly-windows.json" : "nightly-linux.json"; }
+
+std::optional<Update> newerRelease(const QJsonArray& releases, const QString& current, Package p) {
+  QJsonObject best;
+  for (const QJsonValue& v : releases) {
+    const QJsonObject r = v.toObject();
+    if (r["upcoming_release"].toBool() || r["tag_name"].toString().isEmpty()) continue;
+    if (best.isEmpty() || compareVersions(r["tag_name"].toString(), best.value("tag_name").toString()) > 0) best = r;
+  }
+  if (best.isEmpty() || compareVersions(best.value("tag_name").toString(), current) <= 0) return std::nullopt;
+  Update u{best.value("tag_name").toString(), best.value("description").toString(), {}, best.value("_links")["self"].toString()};
+  const QString suffix = fileSuffix(p);
+  if (!suffix.isEmpty())
+    for (const QJsonValue& l : best.value("assets")["links"].toArray()) {
+      const QString url = l["direct_asset_url"].toString(l["url"].toString());
+      if (url.endsWith(suffix)) u.url = url;
+    }
+  return u;
+}
+
+std::optional<Update> newerNightly(const QJsonObject& manifest, const QString& currentRev, Package p,
+                                   const QString& packageBase) {
+  const QString commit = manifest["commit"].toString();
+  if (commit.isEmpty() || (!currentRev.isEmpty() && commit.startsWith(currentRev))) return std::nullopt;
+  Update u{manifest["version"].toString(),
+           QString("%1 (%2)\n\n%3").arg(manifest["date"].toString(), commit.left(8), manifest["title"].toString()),
+           {}, kPackagesPage};
+  const QString suffix = fileSuffix(p);
+  if (!suffix.isEmpty())
+    for (const QJsonValue& f : manifest["files"].toArray())
+      if (f.toString().endsWith(suffix)) u.url = packageBase + '/' + f.toString();
+  return u;
+}
+
+}  // namespace upd

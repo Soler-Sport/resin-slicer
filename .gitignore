@@ -19,3 +19,8 @@ resin-slicer-*.AppImage
 resin-slicer-*.deb
 resin-slicer-*.rpm
 resin-slicer-*.pkg.tar.zst
+# what packaging/windows/package.ps1 makes
+pkg/
+resin-slicer-*.zip
+# the nightly manifests of both scripts
+nightly-*.json

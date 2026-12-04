@@ -21,6 +21,7 @@
 #include "PrinterDialog.h"
 #include "ScaleXClient.h"
 #include "Settings.h"
+#include "Updater.h"
 
 namespace {
 
@@ -255,6 +256,26 @@ GeneralSettingsDialog::GeneralSettingsDialog(const AppState& state, QWidget* par
   tf->addRow(u8("Хранить временные файлы отправки, ч"), tempHours_);
   sf->addLayout(tf);
 
+  channel_ = new QComboBox;
+  channel_->addItem(u8("Релизы"), "release");
+  channel_->addItem(u8("Ночные сборки (nightly)"), "nightly");
+  channel_->setCurrentIndex(upd::savedChannel() == upd::Channel::Nightly ? 1 : 0);
+  updateOnStart_ = new QCheckBox(u8("Проверять обновления при запуске"));
+  updateOnStart_->setChecked(upd::checkOnStart());
+  auto* checkNow = new QPushButton(u8("Проверить сейчас"));
+  connect(checkNow, &QPushButton::clicked, this, [this] {  // the channel picked here, saved or not
+    upd::check(this, channel_->currentData() == "nightly" ? upd::Channel::Nightly : upd::Channel::Release, false);
+  });
+  auto* updates = new QGroupBox(u8("Обновления"));
+  auto* uf = new QFormLayout(updates);
+  uf->addRow(u8("Канал"), channel_);
+  uf->addRow(updateOnStart_);
+  auto* nowRow = new QHBoxLayout;
+  nowRow->addWidget(new QLabel(u8("Установлена версия %1 (%2)").arg(QString(RS_VERSION), QString(RS_GIT_REV))));
+  nowRow->addStretch();
+  nowRow->addWidget(checkNow);
+  uf->addRow(nowRow);
+
   auto* buttons = new QDialogButtonBox;
   buttons->addButton(u8("Применить"), QDialogButtonBox::AcceptRole);
   buttons->addButton(u8("Отмена"), QDialogButtonBox::RejectRole);
@@ -264,6 +285,7 @@ GeneralSettingsDialog::GeneralSettingsDialog(const AppState& state, QWidget* par
   auto* v = new QVBoxLayout(this);
   v->addWidget(out);
   v->addWidget(scalex);
+  v->addWidget(updates);
   v->addStretch();
   v->addWidget(buttons);
   access_->start();
@@ -284,6 +306,8 @@ void GeneralSettingsDialog::apply() {
   if (dir_->text().trimmed().isEmpty()) s.remove("output/dir");
   else s.setValue("output/dir", QDir::fromNativeSeparators(dir_->text().trimmed()));
   s.setValue("scalex/tempHours", tempHours_->value());
+  s.setValue("update/channel", channel_->currentData());
+  s.setValue("update/onStart", updateOnStart_->isChecked());
   access_->saveName();
   accept();
 }

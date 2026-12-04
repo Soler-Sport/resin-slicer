@@ -1,0 +1,104 @@
+// Tests of what counts as an update: version order, the releases answer of GitLab (tests/data/gitlab_releases.json
+// is its real answer of 2026-12-03, cut to two releases and without the authors) and the nightly manifest.
+#include <QCoreApplication>
+#include <QFile>
+#include <QJsonDocument>
+#include <cstdio>
+
+#include "UpdateCore.h"
+#include "test_main.h"
+
+using upd::Package;
+
+namespace {
+
+QJsonArray releases() {
+  QFile f(RS_TEST_DATA "/gitlab_releases.json");
+  f.open(QIODevice::ReadOnly);
+  return QJsonDocument::fromJson(f.readAll()).array();
+}
+
+QJsonObject manifest() {
+  return QJsonDocument::fromJson(R"({"version": "0.1.6-nightly.202612031530.gc4e9455a",
+    "commit": "c4e9455a1b2c3d4e5f60718293a4b5c6d7e8f901", "date": "2026-12-03T15:30:00Z",
+    "title": "Merge branch 'claude/stl-export-modes' into 'main'",
+    "files": ["resin-slicer-nightly-x86_64.AppImage", "resin-slicer-nightly-amd64.deb",
+              "resin-slicer-nightly-windows-x64.zip"]})").object();
+}
+
+}  // namespace
+
+TEST(version_order) {
+  using upd::compareVersions;
+  CHECK(compareVersions("v0.1.6", "0.1.5") > 0);
+  CHECK(compareVersions("0.1.5", "v0.1.6") < 0);
+  CHECK(compareVersions("v0.1.6", "0.1.6") == 0);
+  CHECK(compareVersions("0.1.10", "0.1.9") > 0);  // numbers, not text
+  CHECK(compareVersions("0.2", "0.1.9") > 0);
+  CHECK(compareVersions("1.0", "1.0.0") == 0);
+  CHECK(compareVersions("0.1.6-nightly.202612031530.gabc", "0.1.6") < 0);  // a prerelease before its release
+  CHECK(compareVersions("0.1.6-nightly.202612041530.gabc", "0.1.6-nightly.202612031530.gdef") > 0);
+}
+
+TEST(release_found_for_each_package) {
+  const QJsonArray r = releases();
+  CHECK(r.size() == 2);
+  const auto win = upd::newerRelease(r, "0.1.5", Package::WindowsZip);
+  CHECK(win && win->version == "v0.1.6");
+  CHECK(win && win->url.endsWith("/packages/generic/resin-slicer/v0.1.6/resin-slicer-v0.1.6-windows-x64.zip"));
+  CHECK(win && win->page == "https://gitlab.vorten.ru/so1er/resin-slicer/-/releases/v0.1.6");
+  CHECK(win && win->notes.startsWith("Resin Slicer 0.1.6"));
+  const auto image = upd::newerRelease(r, "0.1.5", Package::AppImage);
+  CHECK(image && image->url.endsWith("resin-slicer-v0.1.6-x86_64.AppImage"));
+  const auto deb = upd::newerRelease(r, "0.1.5", Package::System);  // a system package: the page only
+  CHECK(deb && deb->url.isEmpty() && !deb->page.isEmpty());
+}
+
+TEST(release_not_newer) {
+  const QJsonArray r = releases();
+  CHECK(!upd::newerRelease(r, "0.1.6", Package::WindowsZip));
+  CHECK(!upd::newerRelease(r, "0.2.0", Package::WindowsZip));
+  CHECK(!upd::newerRelease({}, "0.1.5", Package::WindowsZip));
+  // an upcoming release (released_at in the future) is not offered
+  QJsonObject next = r[0].toObject();
+  next["tag_name"] = "v0.1.7";
+  next["upcoming_release"] = true;
+  QJsonArray withNext = r;
+  withNext.prepend(next);
+  const auto u = upd::newerRelease(withNext, "0.1.5", Package::WindowsZip);
+  CHECK(u && u->version == "v0.1.6");
+  // the order of the answer does not matter
+  const QJsonArray reversed{r[1], r[0]};
+  const auto v = upd::newerRelease(reversed, "0.1.5", Package::WindowsZip);
+  CHECK(v && v->version == "v0.1.6");
+}
+
+TEST(nightly_manifest) {
+  const QString base = "https://example.org/nightly";
+  const auto u = upd::newerNightly(manifest(), "3c11702", Package::WindowsZip, base);
+  CHECK(u && u->version == "0.1.6-nightly.202612031530.gc4e9455a");
+  CHECK(u && u->url == base + "/resin-slicer-nightly-windows-x64.zip");
+  CHECK(u && u->notes.contains("c4e9455a") && u->notes.contains("stl-export-modes"));
+  const auto image = upd::newerNightly(manifest(), "3c11702", Package::AppImage, base);
+  CHECK(image && image->url.endsWith("-x86_64.AppImage"));
+  const auto deb = upd::newerNightly(manifest(), "3c11702", Package::System, base);
+  CHECK(deb && deb->url.isEmpty());
+  CHECK(!upd::newerNightly(manifest(), "c4e9455", Package::WindowsZip, base));     // this very build
+  CHECK(!upd::newerNightly(QJsonObject{}, "c4e9455", Package::WindowsZip, base));  // no commit: nothing to offer
+  CHECK(upd::nightlyManifest(Package::WindowsZip) == "nightly-windows.json");
+  CHECK(upd::nightlyManifest(Package::AppImage) == "nightly-linux.json");
+}
+
+int main(int argc, char** argv) {
+  QCoreApplication app(argc, argv);
+  int ran = 0;
+  for (const TestCase& t : testRegistry()) {
+    const int before = testFailures();
+    std::printf("[ RUN  ] %s\n", t.name);
+    t.fn();
+    std::printf("[ %s ] %s\n", testFailures() == before ? " OK " : "FAIL", t.name);
+    ++ran;
+  }
+  std::printf("%d tests, %d failed check(s)\n", ran, testFailures());
+  return testFailures() ? 1 : 0;
+}

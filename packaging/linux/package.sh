@@ -44,8 +44,16 @@ nfpm package -f packaging/linux/nfpm.yaml -p rpm -t "$name-x86_64.rpm"
 nfpm package -f packaging/linux/nfpm.yaml -p archlinux -t "$name-x86_64.pkg.tar.zst"
 ls -la "$name"-*
 
+files=("$name-x86_64.AppImage" "$name-amd64.deb" "$name-x86_64.rpm" "$name-x86_64.pkg.tar.zst")
+if [ "$channel" = nightly ]; then  # what the nightly channel of the program reads (app/UpdateCore.h); sent last
+  python3 -c 'import json, os, sys; json.dump({"version": os.environ["VERSION"], "commit": os.environ.get("CI_COMMIT_SHA", ""),
+    "date": os.environ.get("CI_COMMIT_TIMESTAMP", ""), "title": os.environ.get("CI_COMMIT_TITLE", ""),
+    "files": sys.argv[1:]}, sys.stdout)' "${files[@]}" > nightly-linux.json
+  files+=(nightly-linux.json)
+fi
+
 if [ -n "${CHANNEL:-}" ]; then
-  for f in "$name-x86_64.AppImage" "$name-amd64.deb" "$name-x86_64.rpm" "$name-x86_64.pkg.tar.zst"; do
+  for f in "${files[@]}"; do
     curl --fail -sS --header "JOB-TOKEN: $CI_JOB_TOKEN" --upload-file "$f" "$PACKAGE_BASE/$f"
     echo
   done
