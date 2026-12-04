@@ -60,6 +60,7 @@
 #include <QUrl>
 #include <QUrlQuery>
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cmath>
 #include <future>
@@ -484,23 +485,53 @@ QWidget* MainWindow::buildToolbar() {
   prim->setPopupMode(QToolButton::InstantPopup);
   h->addWidget(prim);
   vsep();
-  {  // cutting and boolean operations: one button with a menu instead of items buried in the Model menu
-    auto* ops = toolbarButton(u8("Операции"), Ico::Shells, {});
+  {  // cutting and boolean operations: tiles with a picture of the result under one button, as the export menu
+    auto* ops = toolbarButton(u8("Операции"), Ico::Union, {});
     auto* om = new QMenu(ops);
-    const std::pair<const char*, QString> items[] = {{"model.cut", u8("Разрезать плоскостью…")},
-                                                     {"model.split", u8("Разделить на части")},
-                                                     {"model.replace", u8("Заменить модель, сохранив поддержки…")},
-                                                     {nullptr, {}},
-                                                     {"model.union", u8("Объединить выбранные")},
-                                                     {"model.subtract", u8("Вычесть из главной остальные")},
-                                                     {"model.intersect", u8("Оставить общую часть")}};
-    for (const auto& [id, title] : items) {
-      if (!id) {
-        om->addSeparator();
-        continue;
+    om->setObjectName("operationsMenu");
+    auto* grid = new QWidget(om);
+    auto* g = new QGridLayout(grid);
+    g->setContentsMargins(8, 6, 8, 8);
+    g->setHorizontalSpacing(2);
+    g->setVerticalSpacing(2);
+    constexpr int kTileIcon = 32, kTileWidth = 96, kTileHeight = 64;
+    struct Tile {
+      const char* title;
+      Ico icon;
+      const char* id;
+      const char* tip;
+    };
+    const std::pair<const char*, std::array<Tile, 3>> groups[] = {
+        {"МОДЕЛЬ",
+         {{{"Разрезать", Ico::Cut, "model.cut", "Разрезать модель плоскостью на две части (Ctrl+Shift+X)"},
+           {"Разделить", Ico::Split, "model.split", "Несвязанные части модели станут отдельными моделями"},
+           {"Заменить", Ico::Replace, "model.replace", "Загрузить другой файл на место модели, поддержки останутся"}}}},
+        {"БУЛЕВЫ ОПЕРАЦИИ",
+         {{{"Объединить", Ico::Union, "model.union", "Выбранные модели сливаются в одно тело"},
+           {"Вычесть", Ico::Subtract, "model.subtract",
+            "Из главной модели (выбранной последней) вырезаются остальные выбранные"},
+           {"Пересечение", Ico::Intersect, "model.intersect", "Остаётся только объём, общий для всех выбранных моделей"}}}}};
+    int row = 0;
+    for (const auto& [caption, tiles] : groups) {
+      auto* c = new QLabel(u8(caption));
+      c->setObjectName("caption");
+      g->addWidget(c, row++, 0, 1, 3);
+      for (int col = 0; col < 3; ++col) {
+        const Tile& t = tiles[col];
+        auto* b = toolbarButton(u8(t.title), t.icon, {});
+        b->setIcon(makeIcon(t.icon, kTileIcon));
+        b->setIconSize(QSize(kTileIcon, kTileIcon));
+        b->setFixedSize(kTileWidth, kTileHeight);
+        b->setToolTip(u8(t.tip));
+        connect(b, &QToolButton::clicked, om, &QMenu::close);
+        connect(b, &QToolButton::clicked, this, [this, cmd = QString::fromLatin1(t.id)] { runCommand(cmd); });
+        g->addWidget(b, row, col);
       }
-      connect(om->addAction(title), &QAction::triggered, this, [this, cmd = QString::fromLatin1(id)] { runCommand(cmd); });
+      ++row;
     }
+    auto* wa = new QWidgetAction(om);
+    wa->setDefaultWidget(grid);
+    om->addAction(wa);
     ops->setMenu(om);
     ops->setPopupMode(QToolButton::InstantPopup);
     ops->setToolTip(u8("Разрез, разделение и булевы операции над выбранными моделями"));

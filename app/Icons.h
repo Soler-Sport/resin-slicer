@@ -13,7 +13,7 @@ enum class Ico {
   Select, Move, Rotate, Scale, Mirror, Bolt, Menu, Undo, Redo, Open, Folder, Export, Copy, Cube, Layout, Drop,
   Printer, Gear, Trash, Layers, List, Plus, Home, Fit, Xray, Persp, Ortho, Import, Reset, Edit,
   Minimize, Maximize, Restore, Close, Plate, Save, Hollow, Hole, CloseHoles, Orient, Shells, Iso, Shading, Overlap, ShadowView, DetailView,
-  Overhang, Feedback, Language, ExportAll, ExportSelected, ExportEach
+  Overhang, Feedback, Language, ExportAll, ExportSelected, ExportEach, Cut, Split, Replace, Union, Subtract, Intersect
 };
 
 namespace icons_detail {
@@ -122,6 +122,19 @@ inline const char* body(Ico k) {
       return R"(<path d="M3 20h18"/><line x1="12" y1="20" x2="12" y2="6"/><polyline points="7 11 12 6 17 11"/>)";
     case Ico::Shells:  // one body inside another
       return R"(<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="4" stroke-dasharray="2 2"/>)";
+    // Two overlapping bodies, A (left, the main one) and B; the result is filled with the accent colour.
+    case Ico::Union:  // one outline, the old seam faint: the two became one body
+      return R"(<path d="M12 5.94A7 7 0 1 0 12 18.06A7 7 0 1 0 12 5.94z" fill="#1a8cff" fill-opacity="0.8"/><path d="M12 5.94A7 7 0 0 0 12 18.06A7 7 0 0 0 12 5.94z" stroke-dasharray="1.5 2" stroke-opacity="0.45"/>)";
+    case Ico::Subtract:  // B is dashed: it is taken away
+      return R"(<path d="M12 5.94A7 7 0 1 0 12 18.06A7 7 0 0 1 12 5.94z" fill="#1a8cff" fill-opacity="0.8" stroke="none"/><circle cx="8.5" cy="12" r="7"/><circle cx="15.5" cy="12" r="7" stroke-dasharray="2 2"/>)";
+    case Ico::Intersect:
+      return R"(<path d="M12 5.94A7 7 0 0 0 12 18.06A7 7 0 0 0 12 5.94z" fill="#1a8cff" fill-opacity="0.8" stroke="none"/><circle cx="8.5" cy="12" r="7"/><circle cx="15.5" cy="12" r="7"/>)";
+    case Ico::Cut:  // a body crossed by the cutting plane
+      return R"(<rect x="6" y="3" width="12" height="18" rx="1.5"/><line x1="2" y1="12" x2="22" y2="12" stroke="#1a8cff"/>)";
+    case Ico::Split:  // one model falls apart into separate bodies
+      return R"(<circle cx="7" cy="8" r="4"/><rect x="13" y="13" width="8" height="8" rx="1"/><line x1="19" y1="3" x2="5" y2="21" stroke="#1a8cff" stroke-dasharray="2 2.5"/>)";
+    case Ico::Replace:  // a new model on the same supports
+      return R"(<rect x="5" y="3" width="14" height="9" rx="1.5"/><polyline points="13 5.5 15.5 7.5 13 9.5" stroke="#1a8cff"/><line x1="8.5" y1="7.5" x2="15" y2="7.5" stroke="#1a8cff"/><line x1="8" y1="12" x2="8" y2="20"/><line x1="12" y1="12" x2="12" y2="20"/><line x1="16" y1="12" x2="16" y2="20"/><line x1="4" y1="21" x2="20" y2="21"/>)";
     case Ico::Plate:  // a build plate with a plus
       return R"(<path d="M5 8h14l3 10H2z"/><line x1="12" y1="10.5" x2="12" y2="15.5"/><line x1="9.5" y1="13" x2="14.5" y2="13"/>)";
   }

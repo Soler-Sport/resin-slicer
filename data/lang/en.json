@@ -1039,5 +1039,18 @@
  "Позже": "Later",
  "Нет прав на запись в папку программы. Скачайте обновление вручную: %1": "The program folder is not writable. Download the update by hand: %1",
  "Не удалось проверить обновления: %1": "Could not check for updates: %1",
- "Установлена последняя версия (%1).": "You have the latest version (%1)."
+ "Установлена последняя версия (%1).": "You have the latest version (%1).",
+ "МОДЕЛЬ": "MODEL",
+ "БУЛЕВЫ ОПЕРАЦИИ": "BOOLEAN OPERATIONS",
+ "Разделить": "Split",
+ "Заменить": "Replace",
+ "Объединить": "Union",
+ "Вычесть": "Subtract",
+ "Пересечение": "Intersect",
+ "Разрезать модель плоскостью на две части (Ctrl+Shift+X)": "Cut the model into two parts with a plane (Ctrl+Shift+X)",
+ "Несвязанные части модели станут отдельными моделями": "Unconnected parts of the model become separate models",
+ "Загрузить другой файл на место модели, поддержки останутся": "Load another file in place of the model, the supports stay",
+ "Выбранные модели сливаются в одно тело": "The selected models merge into one body",
+ "Из главной модели (выбранной последней) вырезаются остальные выбранные": "The other selected models are cut out of the main one (the last selected)",
+ "Остаётся только объём, общий для всех выбранных моделей": "Only the volume shared by all the selected models remains"
 }
