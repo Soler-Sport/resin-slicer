@@ -76,6 +76,7 @@ void usage() {
       "      our auto-support points against the supports in Lychee projects (list: one .lys path a line, UTF-8)\n"
       "  rs_cli lysdump <list.txt> <out prefix>   face areas and tips by angle, for fitting presets\n"
       "  rs_cli lyscand <list.txt> <out prefix>   labelled support candidates, for training the learned placement\n"
+      "  rs_cli lyslinks <list.txt> <out prefix> [<preset id>]  braces and joined supports (people's, or ours)\n"
       "  rs_cli lysgate <list.txt> <preset id> <min F1> [<supports.json>]   fails below that matched F1 (lyseval)\n"
       "  rs_cli info  <file.goo>\n"
       "  rs_cli layer <file.goo> <index> <out.pgm>\n"
@@ -527,6 +528,78 @@ int cmdLysCand(const char* list, const std::string& out) {
   }) ? 0 : 1;
 }
 
+// How people tie supports together in Lychee, for fitting the auto placement: every brace and every support standing on
+// the column of another one (joined into a tree) of every model, with the column(s) it is on (`<out>_links.csv`), and per
+// model how many columns, braces and joined supports it has (`<out>_lmodels.csv`). With `presetId`, the same of the
+// supports our auto placement (that preset of the built-in catalog) makes for the model instead.
+int cmdLysLinks(const char* list, const std::string& out, const char* presetId) {
+  const SupportCatalog cat = defaultSupportCatalog();
+  const AutoSupportPreset* preset = presetId ? cat.preset(presetId) : nullptr;
+  if (presetId && !preset) {
+    std::fprintf(stderr, "error: no preset %s\n", presetId);
+    return 1;
+  }
+  const std::string linksCsv = out + "_links.csv", modelsCsv = out + "_lmodels.csv";
+  const bool fresh = !std::filesystem::exists(u8Path(modelsCsv));
+  std::ofstream links(u8Path(linksCsv), std::ios::app), models(u8Path(modelsCsv), std::ios::app);
+  if (fresh) {
+    links << "file,object,kind,a,b,zlo,zhi,horiz,d,tipDist,aOnPlate,bOnPlate\n";
+    models << "file,object,tris,sz,supports,onPlate,onModel,joined,braces\n";
+  }
+  return forEachLycheeModel(list, modelsCsv.c_str(), [&](const std::string& path, const LycheeObject& o, const Mesh& m,
+                                                          const std::vector<Support>& people) {
+    constexpr double kLayer = 0.05;
+    const std::vector<Support> sup = preset ? autoSupport(m, *preset, cat, kLayer) : people;
+    auto host = [&](const Vec3& p, size_t self) {  // the column p is on, else -1
+      for (size_t k = 0; k < sup.size(); ++k)
+        if (k != self && !sup[k].brace && onColumn(p, sup[k])) return static_cast<long>(k);
+      return -1L;
+    };
+    std::string name = o.name;
+    std::replace(name.begin(), name.end(), '"', '\'');
+    const std::string key = '"' + path + "\",\"" + name + '"';
+    int columns = 0, onPlate = 0, onModel = 0, joined = 0, braces = 0;
+    std::ostringstream rows;
+    for (size_t k = 0; k < sup.size(); ++k) {
+      const Support& s = sup[k];
+      long a = -1, b = -1;
+      if (s.brace) {
+        ++braces;
+        a = host(s.tip, k);
+        b = host(s.base, k);
+      } else {
+        ++columns;
+        if (!s.onModel && !s.joined) {
+          ++onPlate;
+          continue;
+        }
+        b = host(s.base, k);
+        if (b < 0) {
+          ++onModel;
+          continue;
+        }
+        ++joined;
+        a = static_cast<long>(k);
+      }
+      const Vec3 lo = s.tip.z < s.base.z ? s.tip : s.base, hi = s.tip.z < s.base.z ? s.base : s.tip;
+      auto plate = [&](long i) { return i >= 0 && !sup[static_cast<size_t>(i)].onModel && !sup[static_cast<size_t>(i)].joined ? 1 : 0; };
+      char row[256];
+      std::snprintf(row, sizeof row, ",%s,%ld,%ld,%.3f,%.3f,%.3f,%.3f,%.3f,%d,%d\n", s.brace ? "brace" : "joined", a, b,
+                    lo.z, hi.z, std::hypot(s.tip.x - s.base.x, s.tip.y - s.base.y), s.size.tipD,
+                    a >= 0 && b >= 0 ? length(sup[static_cast<size_t>(a)].tip - sup[static_cast<size_t>(b)].tip) : -1.0,
+                    plate(a), plate(b));
+      rows << key << row;
+    }
+    links << rows.str();
+    models << key << ',' << m.t.size() << ',' << m.bounds().mx.z << ',' << columns << ',' << onPlate << ',' << onModel
+           << ',' << joined << ',' << braces << '\n';
+    links.flush();
+    models.flush();
+    std::fprintf(stderr, "%s | %s: %d columns, %d joined, %d braces\n", path.c_str(), o.name.c_str(), columns, joined,
+                 braces);
+  }) ? 0 : 1;
+}
+
 // Our auto-support points against the supports people placed in Lychee projects: for every model, how many of their
 // tips have one of our points within 1 and 2 mm (recall) and how many of ours have one of theirs (precision). The
 // preset is Default, or `presetId` from the supports file `catalog`; with `learned`, the learned placement (islands
@@ -666,6 +739,7 @@ int main(int argc, char** argv) {
     return cmdLysEval(argv[2], argv[3], argc >= 6 ? argv[4] : nullptr, argc >= 6 ? argv[5] : nullptr);
   if (cmd == "lysdump" && argc >= 4) return cmdLysDump(argv[2], argv[3]);
   if (cmd == "lyscand" && argc >= 4) return cmdLysCand(argv[2], argv[3]);
+  if (cmd == "lyslinks" && argc >= 4) return cmdLysLinks(argv[2], argv[3], argc >= 5 ? argv[4] : nullptr);
   if (cmd == "lysgate" && argc >= 5) return cmdLysGate(argv[2], argv[3], std::atof(argv[4]), argc >= 6 ? argv[5] : nullptr);
   if (cmd == "lys" && argc >= 3) {  // what a Lychee project holds: per object its triangles and supports
     LycheeProject p;

@@ -28,6 +28,7 @@ constexpr double kDeg = kPi / 180.0;
 constexpr double kPlateClearance = 0.3;  // points this close to the plate are carried by it
 constexpr double kSafeDist = 0.3;        // extra clearance of a column from the model (Lychee: 0.3 mm)
 constexpr double kMaxTipAngle = 60;      // tip axis from the vertical (Lychee: support.max_tip_angle)
+constexpr double kTipToNormal = 60;      // straight tips: at most this far from the surface normal, degrees
 thread_local int gRound = 10;            // segments of the round parts (set by supportMesh)
 
 // --- catalog
@@ -93,12 +94,27 @@ void readPreset(const Json& j, AutoSupportPreset& p) {
   }
   p.searchGround = j.num("searchGround", p.searchGround);
   p.onlyOnGround = j.boolean("onlyOnGround", p.onlyOnGround);
+  p.straightTips = j.boolean("straightTips", p.straightTips);
   p.autolift = j.boolean("autolift", p.autolift);
   p.liftHeight = j.num("liftHeight", p.liftHeight);
   if (const Json* l = j.find("learned"); l && l->type == Json::Obj) {
     p.learned = l->str("set", p.learned);
     p.learnedThreshold = l->num("threshold", p.learnedThreshold);
     p.learnedSpacing = l->num("spacing", p.learnedSpacing);
+  }
+  if (const Json* l = j.find("links"); l && l->type == Json::Obj) {
+    p.joinTips = l->num("joinTips", p.joinTips);
+    p.joinAngle = l->num("joinAngle", p.joinAngle);
+    if (const Json* b = l->find("braces"); b && b->type == Json::Obj) {
+      p.braces = b->boolean("enabled", true);
+      p.brace.stepZ = b->num("step", p.brace.stepZ);
+      p.brace.maxDistance = b->num("distance", p.brace.maxDistance);
+      p.brace.neighbours = static_cast<int>(b->num("neighbours", p.brace.neighbours));
+      p.brace.diameter = b->num("diameter", p.brace.diameter);
+      p.brace.cross = b->boolean("cross", p.brace.cross);
+      p.brace.ends = b->boolean("ends", p.brace.ends);
+      p.brace.levels = static_cast<int>(b->num("levels", p.brace.levels));
+    }
   }
 }
 
@@ -826,6 +842,7 @@ SupportCatalog defaultSupportCatalog() {
   SupportSize oleg = makeSize("oleg", "Олежка", 0.2, kOlegBaseD, 0.25, 1.0);
   oleg.tipD = oleg.columnD = 0.7;
   oleg.tipLength = 1.3;
+  oleg.breakD = 0;  // a plain cone; wheels get a ball (olegWheel)
   c.sizes.push_back(oleg);
   // thresholds and spacings picked on projects kept out of the training (build_m/fit_learned.ps1; Олежка: the
   // validation half of build_m/lys_eval_*.txt, tools/lychee_eval.py)
@@ -839,6 +856,13 @@ SupportCatalog defaultSupportCatalog() {
     l.learned = set;
     l.learnedThreshold = threshold;
     l.learnedSpacing = spacing;
+    if (l.id == "oleg") {  // tied as people tie them in our 2026 projects (rs_cli lyslinks, also in supports.json)
+      l.joinTips = kOlegJoinTips;
+      l.joinAngle = kOlegJoinAngle;
+      l.braces = true;
+      l.brace = olegBraces();
+      l.straightTips = true;
+    }
     for (SupportClass& k : l.islandClasses) k.size = size;
     c.presets.push_back(l);
   }
@@ -1013,6 +1037,22 @@ Vec3 tipDirection(const Vec3& n) {
   return d;
 }
 
+// The most vertical tip direction, from straight down towards `along` (the tip along the normal), that leaves the
+// surface at most kTipToNormal from its normal with the tip's cone clear of the model; else `along`.
+template <class Clear>
+Vec3 straightTip(const SupportPoint& pt, const Vec3& along, Clear clear) {
+  constexpr int kSteps = 6;
+  constexpr double kOffSurface = 0.3;  // mm along the tip before the cone is checked: the contact touches the model
+  const Vec3 n = normalized(pt.n);
+  for (int i = 0; i < kSteps; ++i) {
+    const Vec3 d = normalized(Vec3{0, 0, -1} * (1 - double(i) / kSteps) + along * (double(i) / kSteps));
+    if (dot(d, n) < std::cos(kTipToNormal * kDeg)) continue;
+    const Vec3 mid = pt.p + d * (pt.size.tipLength / 2), end = pt.p + d * pt.size.tipLength;
+    if (clear(pt.p + d * kOffSurface, mid, 0.0) && clear(mid, end, pt.size.tipD / 2)) return d;
+  }
+  return along;
+}
+
 // Pass 1: a straight pillar; pass 2: a tilted column (at least 60 degrees with the floor) to a point from where the
 // floor is free; pass 3: standing on the model below.
 // `modelTris`: how many of the grid's first triangles are the model; the supports appended after them are in the way
@@ -1050,7 +1090,8 @@ Placed placeSupport(const TriGrid& grid, const SupportPoint& pt, const AutoSuppo
   s.size = pt.size;
   s.tip = pt.p;
   s.onModel = false;
-  const Vec3 d = tipDirection(pt.n);
+  Vec3 d = tipDirection(pt.n);
+  if (preset.straightTips) d = straightTip(pt, d, [&](const Vec3& a, const Vec3& b, double rr) { return tubeClear(a, b, rr); });
   s.tipJoin = pt.p + d * pt.size.tipLength;
   const double floorZ = pt.size.baseH + 0.3;
   if (s.tipJoin.z < floorZ)  // too close to the plate for a whole tip: a short straight one
@@ -1332,6 +1373,7 @@ std::vector<Support> makeBraces(const Mesh& model, const std::vector<Support>& s
     for (double z = zlo; z <= zhi + 1e-9; z += o.stepZ) levels.push_back(z);
     if (levels.back() < zhi - o.stepZ / 2) levels.push_back(zhi);
     if (levels.size() == 1 && zhi - zlo >= 0.5) levels.push_back(zhi);
+    if (o.levels > 0 && levels.size() > static_cast<size_t>(o.levels) + 1) levels.resize(static_cast<size_t>(o.levels) + 1);
     SupportSize size = supports[A.at].size;
     size.columnD = o.diameter;
     auto bar = [&](double za, double zb) {
@@ -1347,8 +1389,10 @@ std::vector<Support> makeBraces(const Mesh& model, const std::vector<Support>& s
       out.push_back(s);
     };
     if (o.cross && levels.size() > 1) {
-      bar(levels.front(), levels.front());
-      bar(levels.back(), levels.back());
+      if (o.ends) {
+        bar(levels.front(), levels.front());
+        bar(levels.back(), levels.back());
+      }
       for (size_t k = 0; k + 1 < levels.size(); ++k) {
         bar(levels[k], levels[k + 1]);
         bar(levels[k + 1], levels[k]);
@@ -1358,6 +1402,49 @@ std::vector<Support> makeBraces(const Mesh& model, const std::vector<Support>& s
     }
   }
   return out;
+}
+
+int joinNearSupports(const Mesh& model, std::vector<Support>& supports, double tipDist, double angle) {
+  constexpr double kBelowTip = 0.5;   // the slanted part meets the column at least this far under its tip, mm
+  constexpr double kOverCone = 0.5;   // and this far over its base cone, mm
+  if (!(tipDist > 0) || !(angle > 0 && angle < 90) || model.empty()) return 0;
+  const TriGrid grid(model, 2.0);
+  std::vector<size_t> pillars;
+  for (size_t k = 0; k < supports.size(); ++k) {
+    const Support& s = supports[k];
+    if (!s.brace && !s.onModel && !s.joined && length(s.knee - s.tipJoin) < 1e-9) pillars.push_back(k);
+  }
+  std::stable_sort(pillars.begin(), pillars.end(), [&](size_t a, size_t b) { return supports[a].tipJoin.z > supports[b].tipJoin.z; });
+  std::vector<char> taken(supports.size());  // joined, or carrying one
+  const double slope = 1 / std::tan(angle * kDeg);  // down per mm across
+  int joined = 0;
+  for (size_t k : pillars) {
+    if (taken[k]) continue;
+    Support& s = supports[k];
+    size_t best = SIZE_MAX;
+    double bestD = tipDist;
+    Vec3 bestMeet;
+    for (size_t h : pillars) {
+      const Support& p = supports[h];
+      if (h == k || taken[h] || p.tipJoin.z >= s.tipJoin.z) continue;
+      const double d = length(p.tip - s.tip);
+      if (d > bestD) continue;
+      const Vec3 meet{p.knee.x, p.knee.y, s.tipJoin.z - std::hypot(s.tipJoin.x - p.knee.x, s.tipJoin.y - p.knee.y) * slope};
+      if (meet.z > p.knee.z - kBelowTip || meet.z < p.size.baseH + p.size.coneH + kOverCone || grid.segmentHits(s.tipJoin, meet))
+        continue;
+      best = h;
+      bestD = d;
+      bestMeet = meet;
+    }
+    if (best == SIZE_MAX) continue;
+    s.joined = true;
+    s.knee = s.tipJoin;
+    s.base = bestMeet;
+    s.footDir = {0, 0, 1};  // the column it meets runs straight up
+    taken[k] = taken[best] = 1;
+    ++joined;
+  }
+  return joined;
 }
 
 Vec3 nearestOnSegment(const Vec3& p, const Vec3& a, const Vec3& b) {
@@ -1772,7 +1859,13 @@ std::vector<Support> autoSupport(const Mesh& model, const AutoSupportPreset& pre
                                  double layerHeight, SupportReport* report, SupportControl* ctl) {
   const std::vector<SupportPoint> pts = findSupportPoints(model, preset, cat, layerHeight, ctl);
   if (ctl && ctl->cancel) return {};
-  return buildSupports(model, pts, preset, report);
+  std::vector<Support> out = buildSupports(model, pts, preset, report);
+  if (preset.joinTips > 0) joinNearSupports(model, out, preset.joinTips, preset.joinAngle);
+  if (preset.braces) {
+    const std::vector<Support> bars = makeBraces(model, out, preset.brace);
+    out.insert(out.end(), bars.begin(), bars.end());
+  }
+  return out;
 }
 
 std::vector<SupportCandidate> supportCandidates(const Mesh& model) {
@@ -1957,6 +2050,22 @@ OlegCheck olegCheck() {
   return c;
 }
 
+bool olegWheel(const Mesh& model) {
+  const Box b = model.bounds();
+  const Vec3 s = b.size(), c = (b.mn + b.mx) * 0.5;
+  // the thin side is the axle; the other two make the disc
+  const Vec3 across = s.x <= s.y && s.x <= s.z ? Vec3{0, 1, 1} : s.y <= s.z ? Vec3{1, 0, 1} : Vec3{1, 1, 0};
+  const double big = std::max({s.x * across.x, s.y * across.y, s.z * across.z});
+  const double other = s.x * across.x + s.y * across.y + s.z * across.z - big;
+  if (big < kOlegWheelD || other < kOlegWheelSquare * big) return false;
+  double far = 0;
+  for (const Vec3& v : model.v) {
+    const Vec3 d = v - c;
+    far = std::max(far, d.x * d.x * across.x + d.y * d.y * across.y + d.z * d.z * across.z);
+  }
+  return std::sqrt(far) <= kOlegWheelRound * big / 2;
+}
+
 std::vector<SupportPoint> learnedSupportPoints(const Mesh& model, const LearnedOptions& o, const AutoSupportPreset& preset,
                                                const SupportCatalog& cat, double layerHeight, SupportControl* ctl) {
   AutoSupportPreset islandsOnly = preset;
@@ -1979,6 +2088,8 @@ std::vector<SupportPoint> learnedSupportPoints(const Mesh& model, const LearnedO
     taken.add(cs[i].p);
     pts.push_back({cs[i].p, cs[i].n, SupportKind::Overhang, o.set == LearnedSet::Oleg ? olegSize(cs[i].f, o.size) : o.size});
   }
+  if (o.set == LearnedSet::Oleg && olegWheel(model))
+    for (SupportPoint& p : pts) p.size.breakD = kOlegWheelBreakD;
   return pts;
 }
 
