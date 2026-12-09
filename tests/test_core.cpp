@@ -819,6 +819,42 @@ TEST(slice_file_is_written_through_a_part_file) {
   CHECK(!std::filesystem::exists(rs::fsPath(path + ".part")));
 }
 
+// A slice file that cannot be written or moved over its name fails, both formats, and leaves what was there.
+TEST(failed_slice_write_keeps_the_old_file) {
+  SliceJobInput goo;
+  goo.mesh = Mesh::makeBox(20, 20, 2);
+  goo.printer = smallPrinter();
+  goo.print = defaultPrintProfile();
+  goo.resin = defaultResin();
+  Catalog cat = shippedCatalog();
+  SliceJobInput ctb = goo;
+  ctb.printer = cat.find("elegoo-saturn-4-ultra")->printer;
+  ctb.printer.xres = 1152;  // a tenth of the panel keeps the test quick
+  ctb.printer.yres = 512;
+  ctb.print = cat.find("elegoo-saturn-4-ultra")->print;
+  for (const SliceJobInput* in : {&goo, &ctb}) {
+    const std::string ext = in == &goo ? ".goo" : ".ctb", path = tempPath(("keep_old" + ext).c_str());
+    std::string err;
+    // the .part cannot be created: the old file stays as it was
+    std::filesystem::remove_all(rs::fsPath(path));
+    std::filesystem::create_directories(rs::fsPath(path + ".part"));
+    { std::ofstream(rs::fsPath(path), std::ios::binary) << "old"; }
+    CHECK(!sliceToFile(*in, path, nullptr, nullptr, err) && !err.empty());
+    std::string kept;
+    { std::ifstream(rs::fsPath(path), std::ios::binary) >> kept; }
+    CHECK(kept == "old");
+    std::filesystem::remove_all(rs::fsPath(path + ".part"));
+    // the .part cannot be moved over the name (a folder holds it): the folder stays, the .part goes
+    std::filesystem::remove(rs::fsPath(path));
+    std::filesystem::create_directories(rs::fsPath(path + "/inside"));
+    err.clear();
+    CHECK(!sliceToFile(*in, path, nullptr, nullptr, err) && !err.empty());
+    CHECK(std::filesystem::is_directory(rs::fsPath(path + "/inside")));
+    CHECK(!std::filesystem::exists(rs::fsPath(path + ".part")));
+    std::filesystem::remove_all(rs::fsPath(path));
+  }
+}
+
 TEST(native_sample_regression) {
   const std::string path = std::string(RS_SAMPLE_DIR) + "/jup_v5_satelite.goo";
   std::ifstream probe(path, std::ios::binary);
