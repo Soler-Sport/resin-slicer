@@ -225,6 +225,9 @@ Support moveSupportTip(const Support& old, const Vec3& point, const Vec3& normal
 Vec3 nearestOnSegment(const Vec3& p, const Vec3& a, const Vec3& b);
 // Whether p is on the column of `s` (its parts below the tip), within its radius and 0.2 mm.
 bool onColumn(const Vec3& p, const Support& s);
+// Whether the segment a-b crosses the surface of m, through the triangle grid (cells up to `cell` mm) the supports
+// check their paths with. For the tests to check the grid walk against every triangle.
+bool segmentCrossesMesh(const Mesh& m, const Vec3& a, const Vec3& b, double cell);
 
 // What goes with the supports marked in `drop` (as many as `supports`): the braces with an end on the column of one of
 // them and the supports joined into one, and so on (a support joined into one joined into a dropped one goes too).

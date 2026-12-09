@@ -6,6 +6,7 @@
 #include <filesystem>
 #include <fstream>
 #include <map>
+#include <random>
 #include <string>
 
 #include "fs_path.h"
@@ -2684,6 +2685,50 @@ TEST(braces_see_a_wall_met_from_outside_the_model_box) {
   BraceOptions o;
   o.cross = false;
   CHECK(makeBraces(model, {testPillar(-5, 0.5, 20), testPillar(5, 5.5, 20)}, o).empty());
+}
+
+// Segments starting outside the model's box: the grid walk finds a crossing exactly when one of all the triangles has it.
+TEST(grid_segment_test_matches_every_triangle_from_outside_the_box) {
+  Mesh model = makePrimitive(PrimitiveKind::Sphere, 12, 8, 9);
+  Mesh box = Mesh::makeBox(3, 14, 5);
+  box.translate({7, 2, 0});
+  model.append(box);
+  const Box mb = model.bounds();
+  constexpr double kCell = 0.5, kReach = 15;
+  constexpr int kSegments = 1500;
+  auto brute = [&](const Vec3& a, const Vec3& b) {  // the same test as the grid's, over every triangle
+    const Vec3 dir = b - a;
+    for (const Tri& t : model.t) {
+      const Vec3 &p0 = model.v[t.a], &p1 = model.v[t.b], &p2 = model.v[t.c];
+      const Vec3 e1 = p1 - p0, e2 = p2 - p0, h = cross(dir, e2);
+      const double det = dot(e1, h);
+      if (std::fabs(det) < 1e-14) continue;
+      const double f = 1.0 / det;
+      const Vec3 s = a - p0;
+      const double u = f * dot(s, h);
+      if (u < 0 || u > 1) continue;
+      const Vec3 q = cross(s, e1);
+      const double v = f * dot(dir, q);
+      if (v < 0 || u + v > 1) continue;
+      const double tt = f * dot(e2, q);
+      if (tt > 1e-9 && tt < 1 - 1e-9) return true;
+    }
+    return false;
+  };
+  std::mt19937 rng(12345);
+  std::uniform_real_distribution<double> xy(-kReach, kReach), z(mb.mn.z - 2, mb.mx.z + 2);
+  int hits = 0, mismatches = 0;
+  for (int i = 0; i < kSegments; ++i) {
+    Vec3 a;
+    do a = {xy(rng), xy(rng), z(rng)};
+    while (a.x >= mb.mn.x && a.x <= mb.mx.x && a.y >= mb.mn.y && a.y <= mb.mx.y);
+    const Vec3 b{xy(rng), xy(rng), z(rng)};
+    const bool want = brute(a, b);
+    hits += want;
+    mismatches += want != segmentCrossesMesh(model, a, b, kCell);
+  }
+  CHECK(mismatches == 0);
+  CHECK(hits > kSegments / 10);  // enough of them cross the model to mean something
 }
 
 TEST(braces_join_only_the_supports_asked_for) {

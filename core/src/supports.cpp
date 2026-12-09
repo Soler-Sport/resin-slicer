@@ -282,7 +282,8 @@ class TriGrid {
     }
     if (t0 > t1) return false;
     const Vec3 wa = a + dir * t0, wb = a + dir * t1;
-    const double x0 = (wa.x - box_.mn.x) / cell_, y0 = (wa.y - box_.mn.y) / cell_;
+    // rounding can put the entry a hair below the box: floor would then say cell -1 where cx/cy say 0, and skip a row
+    const double x0 = std::max(0.0, (wa.x - box_.mn.x) / cell_), y0 = std::max(0.0, (wa.y - box_.mn.y) / cell_);
     const double dx = (wb.x - box_.mn.x) / cell_ - x0, dy = (wb.y - box_.mn.y) / cell_ - y0;
     int ix = cx(wa.x), iy = cy(wa.y);
     const int jx = cx(wb.x), jy = cy(wb.y), sx = dx > 0 ? 1 : -1, sy = dy > 0 ? 1 : -1;
@@ -778,6 +779,10 @@ void addSphere(Mesh& m, const Vec3& c, double r) {
 }
 
 }  // namespace
+
+bool segmentCrossesMesh(const Mesh& m, const Vec3& a, const Vec3& b, double cell) {
+  return TriGrid(m, cell).segmentHits(a, b);
+}
 
 const SupportSize* SupportCatalog::size(const std::string& id) const {
   for (const SupportSize& s : sizes)
