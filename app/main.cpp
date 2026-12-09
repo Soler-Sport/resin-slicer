@@ -38,8 +38,9 @@ constexpr int kUpdateCheckDelayMs = 3000;  // the update check at start waits fo
 
 int main(int argc, char** argv) {
   QSurfaceFormat fmt;
-  fmt.setVersion(3, 3);
-  fmt.setProfile(QSurfaceFormat::CoreProfile);
+  // no version/profile request: asking for a Core profile fails with EGL 3009 on NVIDIA's proprietary driver;
+  // the default context accepts the #version 330 core shaders; desktop GL is requested so EGL does not hand out GLES
+  fmt.setRenderableType(QSurfaceFormat::OpenGL);
   fmt.setDepthBufferSize(24);
   fmt.setStencilBufferSize(8);  // the layer slider fills the section through the stencil buffer
   fmt.setSamples(4);
