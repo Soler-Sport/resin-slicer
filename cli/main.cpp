@@ -64,11 +64,11 @@ void usage() {
       "      --bottom-layers <n>\n"
       "      --transition <n>        exposure ramp layers\n"
       "      --aa <1|2>              1 = binary mask, 2 = exact gray coverage\n"
-      "  rs_cli printers [--catalog <file.json>]\n"
-      "      --rotate <rx,ry,rz>     degrees, applied to every model\n"
+      "      --rotate <rx,ry,rz>     degrees, applied to every model (all three are needed)\n"
       "      --scale <factor>\n"
       "      --gap <mm>              spacing between several models (default 5)\n"
       "      --threads <n>\n"
+      "  rs_cli printers [--catalog <file.json>]\n"
       "  rs_cli calib -o out.goo|out.ctb [--printer <id>] [--cols n] [--rows n] [--first <s>] [--step <s>]\n"
       "      [--size <mm>] [--gap <mm>] [--height <mm>]   exposure matrix: a brick per time, one print\n"
       "  rs_cli lys   <file.lys>         objects of a Lychee project and their supports\n"
@@ -731,8 +731,8 @@ int main(int argc, char** argv) {
   if (cmd == "lyseval" && argc >= 8 && std::string(argv[4]) == "learned") {
     LearnedOptions o;
     o.set = learnedSet(argv[5]);
-    o.threshold = std::atof(argv[6]);
-    o.spacing = std::atof(argv[7]);
+    o.threshold = numArg("<threshold>", argv[6]);
+    o.spacing = numArg("<spacing>", argv[7]);
     return cmdLysEval(argv[2], argv[3], nullptr, nullptr, &o);
   }
   if (cmd == "lyseval" && argc >= 4)
@@ -740,7 +740,7 @@ int main(int argc, char** argv) {
   if (cmd == "lysdump" && argc >= 4) return cmdLysDump(argv[2], argv[3]);
   if (cmd == "lyscand" && argc >= 4) return cmdLysCand(argv[2], argv[3]);
   if (cmd == "lyslinks" && argc >= 4) return cmdLysLinks(argv[2], argv[3], argc >= 5 ? argv[4] : nullptr);
-  if (cmd == "lysgate" && argc >= 5) return cmdLysGate(argv[2], argv[3], std::atof(argv[4]), argc >= 6 ? argv[5] : nullptr);
+  if (cmd == "lysgate" && argc >= 5) return cmdLysGate(argv[2], argv[3], numArg("<min F1>", argv[4]), argc >= 6 ? argv[5] : nullptr);
   if (cmd == "lys" && argc >= 3) {  // what a Lychee project holds: per object its triangles and supports
     LycheeProject p;
     std::string err;
@@ -767,10 +767,10 @@ int main(int argc, char** argv) {
     return 0;
   }
   if (cmd == "info" && argc >= 3) return cmdInfo(argv[2]);
-  if (cmd == "layer" && argc >= 5) return cmdLayer(argv[2], std::atoi(argv[3]), argv[4]);
+  if (cmd == "layer" && argc >= 5) return cmdLayer(argv[2], static_cast<int>(numArg("<index>", argv[3])), argv[4]);
   if (cmd == "box" && argc >= 6) {
     std::string err;
-    Mesh m = Mesh::makeBox(std::atof(argv[2]), std::atof(argv[3]), std::atof(argv[4]));
+    Mesh m = Mesh::makeBox(numArg("<sx>", argv[2]), numArg("<sy>", argv[3]), numArg("<sz>", argv[4]));
     if (!saveSTL(argv[5], m, err)) {
       std::fprintf(stderr, "error: %s\n", err.c_str());
       return 1;
