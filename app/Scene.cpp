@@ -134,8 +134,14 @@ void placeItem(ModelItem& it) {
 
 }  // namespace
 
+std::uint64_t newModelId() {
+  static std::atomic<std::uint64_t> next{1};
+  return next++;
+}
+
 Scene::ItemState Scene::stateOf(const ModelItem& m) {
   ItemState s;
+  s.id = m.id;
   s.name = m.name;
   s.fileName = m.fileName;
   s.base = m.base;
@@ -153,6 +159,7 @@ Scene::ItemState Scene::stateOf(const ModelItem& m) {
 
 ModelItem Scene::itemOf(const ItemState& s) {
   ModelItem m;
+  if (s.id) m.id = s.id;
   m.name = s.name;
   m.fileName = s.fileName;
   m.base = s.base;
@@ -612,6 +619,7 @@ int Scene::duplicate(int i) {
   if (i < 0 || i >= count()) return -1;
   pushUndo();
   ModelItem copy = items_[static_cast<size_t>(i)];
+  copy.id = newModelId();
   copy.name += lang::tr(" (копия)");
   copy.pl.position.x += copy.box.size().x + 5.0;
   for (ModelItem& o : items_) o.selected = false;
@@ -741,6 +749,7 @@ void Scene::duplicateSelected() {
   const double step = selectionBox().size().x + 5.0;
   for (int r : rows) {
     ModelItem c = items_[static_cast<size_t>(r)];
+    c.id = newModelId();
     c.name += lang::tr(" (копия)");
     c.pl.position.x += step;
     copies.push_back(std::move(c));
@@ -787,6 +796,12 @@ void Scene::clear() {
   notify(true, true);
 }
 
+int Scene::rowOf(std::uint64_t id) const {
+  for (int i = 0; i < count(); ++i)
+    if (items_[static_cast<size_t>(i)].id == id) return i;
+  return -1;
+}
+
 void Scene::copySelection() {
   clipboard_.clear();
   pasteCount_ = 0;
@@ -805,6 +820,7 @@ int Scene::paste() {
   for (ModelItem& o : items_) o.selected = false;
   for (const ItemState& s : clipboard_) {
     ModelItem m = itemOf(s);
+    m.id = newModelId();
     m.pl.position.x += 15.0 * pasteCount_;
     m.pl.position.y += 15.0 * pasteCount_;
     m.selected = true;
@@ -839,6 +855,7 @@ int Scene::copyArray(int nx, int ny, double gapX, double gapY, int sum) {
   for (const rs::Vec3& o : offsets)
     for (int r : rows) {
       ModelItem c = itemOf(stateOf(items_[static_cast<size_t>(r)]));  // shares the mesh, no world copy
+      c.id = newModelId();
       c.pl.position.x += o.x;
       c.pl.position.y += o.y;
       copies.push_back(std::move(c));

@@ -80,7 +80,7 @@
 
 struct MainWindow::SupportJob {
   struct Task {
-    int row;
+    std::uint64_t id;  // ModelItem::id: rows shift when a model above is removed
     std::shared_ptr<rs::Mesh> base;
     rs::Mesh world;
     std::shared_ptr<SupportSet> set;
@@ -651,7 +651,7 @@ void MainWindow::refreshSupportInfo() {
   fit();
 }
 
-// The auto-support job applies its results by row: what renumbers the rows waits for it.
+// What renumbers or swaps the models waits for the auto-support job (its results find their model by id anyway).
 bool MainWindow::supportBusy() {
   if (!supportJob_) return false;
   statusBar()->showMessage(u8("Дождитесь окончания текущей операции"), 4000);
@@ -695,7 +695,7 @@ void MainWindow::runAutoSupports() {
     set->lift = m.lift;
     set->x = m.pl.position.x;
     set->y = m.pl.position.y;
-    job->tasks.push_back({i, m.base, placedCopy(m), set});
+    job->tasks.push_back({m.id, m.base, placedCopy(m), set});
   }
   SupportJob* j = job.get();
   job->ctl.progress = [j](int done, int total) {
@@ -743,10 +743,10 @@ void MainWindow::supportTick() {
   }
   int total = 0, cancelled = 0, models = 0;
   for (SupportJob::Task& t : job->tasks) {
-    // the model may have been removed, turned or rescaled meanwhile: then its supports are dropped (rows do not shift:
-    // see supportBusy)
-    if (t.row >= scene_.count()) continue;
-    const ModelItem& m = scene_.at(t.row);
+    // the model may have been removed, turned or rescaled meanwhile: then its supports are dropped
+    const int row = scene_.rowOf(t.id);
+    if (row < 0) continue;
+    const ModelItem& m = scene_.at(row);
     const SupportSet& s = *t.set;
     if (m.base != t.base || m.pl.rotationDeg.x != s.rotationDeg.x || m.pl.rotationDeg.y != s.rotationDeg.y ||
         m.pl.rotationDeg.z != s.rotationDeg.z || m.pl.scale.x != s.scale.x || m.pl.scale.y != s.scale.y ||
@@ -755,7 +755,7 @@ void MainWindow::supportTick() {
     total += s.report.total();
     for (int c : s.report.cancelled) cancelled += c;
     ++models;
-    scene_.setSupports(t.row, t.set);
+    scene_.setSupports(row, t.set);
   }
   QString line = u8("Поддержки: %1 на моделях: %2").arg(total).arg(models);
   if (cancelled) line += u8(", не поставлено %1").arg(cancelled);
