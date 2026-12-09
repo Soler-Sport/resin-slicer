@@ -88,7 +88,7 @@ void apply(QWidget* parent, Package p, const QString& file) {
     return;
   }
   f.close();
-  if (!closeProgram()) return;  // the downloaded archive waits for the next "Обновить"
+  if (!closeProgram()) return;  // the downloaded archive waits for the next "Установить обновление"
   QProcess::startDetached("powershell", {"-NoProfile", "-ExecutionPolicy", "Bypass", "-WindowStyle", "Hidden", "-File",
                                          QDir::toNativeSeparators(script), "-ProcessId",
                                          QString::number(QCoreApplication::applicationPid()), "-Zip",
@@ -150,7 +150,8 @@ void download(QWidget* parent, const Update& u) {
   });
 }
 
-// The window of an update found: the version, its notes and what "Обновить" will do.
+// The window of an update found: the version, its notes in the interface language and what "Установить обновление"
+// will do.
 void offer(QWidget* parent, const Update& u) {
   const Package p = thisPackage();
   const bool byHand = p == Package::System || u.url.isEmpty();
@@ -160,14 +161,14 @@ void offer(QWidget* parent, const Update& u) {
   v->addWidget(new QLabel(u8("Доступна версия %1 (установлена %2).").arg(u.version, QCoreApplication::applicationVersion())));
   auto* notes = new QTextBrowser;
   notes->setOpenExternalLinks(true);
-  notes->setMarkdown(u.notes);
+  notes->setMarkdown(notesFor(u.notes, lang::code()));
   notes->setMinimumSize(kNotesWidth, kNotesHeight);
   v->addWidget(notes);
   if (byHand)
     v->addWidget(new QLabel(u8("Программа установлена пакетом системы: обновите её пакетным менеджером или скачайте "
                                "файл со страницы загрузки.")));
   auto* buttons = new QDialogButtonBox;
-  buttons->addButton(byHand ? u8("Открыть страницу загрузки") : u8("Обновить"), QDialogButtonBox::AcceptRole);
+  buttons->addButton(byHand ? u8("Открыть страницу загрузки") : u8("Установить обновление"), QDialogButtonBox::AcceptRole);
   buttons->addButton(u8("Позже"), QDialogButtonBox::RejectRole);
   QObject::connect(buttons, &QDialogButtonBox::accepted, &d, &QDialog::accept);
   QObject::connect(buttons, &QDialogButtonBox::rejected, &d, &QDialog::reject);

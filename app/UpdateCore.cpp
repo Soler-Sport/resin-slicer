@@ -1,5 +1,7 @@
 #include "UpdateCore.h"
 
+#include <QMap>
+#include <QRegularExpression>
 #include <QStringList>
 
 namespace upd {
@@ -61,6 +63,30 @@ std::optional<Update> newerNightly(const QJsonObject& manifest, const QString& c
     for (const QJsonValue& f : manifest["files"].toArray())
       if (f.toString().endsWith(suffix)) u.url = packageBase + '/' + f.toString();
   return u;
+}
+
+QString notesFor(const QString& notes, const QString& code) {
+  static const QRegularExpression marker(R"(^[ \t]*<!--\s*lang:([A-Za-z_-]+)\s*-->[ \t]*\r?$)",
+                                         QRegularExpression::MultilineOption);
+  QMap<QString, QString> parts;
+  QString first;
+  qsizetype start = -1;
+  QString lang;
+  const auto close = [&](qsizetype end) {
+    if (start < 0) return;
+    const QString text = notes.mid(start, end - start).trimmed();
+    if (first.isEmpty()) first = lang;
+    parts.insert(lang, text);
+  };
+  for (auto it = marker.globalMatch(notes); it.hasNext();) {
+    const QRegularExpressionMatch m = it.next();
+    close(m.capturedStart());
+    lang = m.captured(1).toLower();
+    start = m.capturedEnd();
+  }
+  close(notes.size());
+  if (parts.isEmpty()) return notes;
+  return parts.value(code.toLower(), parts.value("en", parts.value(first)));
 }
 
 }  // namespace upd

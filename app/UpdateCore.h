@@ -39,5 +39,9 @@ std::optional<Update> newerRelease(const QJsonArray& releases, const QString& cu
 // nothing. `packageBase` is the URL of the nightly package: the manifest names its files.
 std::optional<Update> newerNightly(const QJsonObject& manifest, const QString& currentRev, Package p,
                                    const QString& packageBase);
+// The part of release notes in the interface language `code`. A release text holds one part per language, each
+// after a line "<!-- lang:ru -->", "<!-- lang:en -->"…; with no part for `code` the English one, then the first, and a
+// text without such lines is returned whole.
+QString notesFor(const QString& notes, const QString& code);
 
 }  // namespace upd

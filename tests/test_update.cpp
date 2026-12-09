@@ -89,6 +89,16 @@ TEST(nightly_manifest) {
   CHECK(upd::nightlyManifest(Package::AppImage) == "nightly-linux.json");
 }
 
+TEST(notes_in_interface_language) {
+  const QString both = "<!-- lang:ru -->\nНовое: экспорт\n\n<!-- lang:en -->\r\nNew: export\n";
+  CHECK(upd::notesFor(both, "ru") == "Новое: экспорт");
+  CHECK(upd::notesFor(both, "en") == "New: export");
+  CHECK(upd::notesFor(both, "de") == "New: export");  // no German part: English
+  const QString ruOnly = "<!-- lang:ru -->\nТолько русский";
+  CHECK(upd::notesFor(ruOnly, "en") == "Только русский");  // no English either: the first part
+  CHECK(upd::notesFor("Plain notes", "en") == "Plain notes");  // an old release without parts: whole
+}
+
 int main(int argc, char** argv) {
   QCoreApplication app(argc, argv);
   int ran = 0;

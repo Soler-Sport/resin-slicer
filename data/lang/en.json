@@ -1037,6 +1037,7 @@
  "Программа установлена пакетом системы: обновите её пакетным менеджером или скачайте файл со страницы загрузки.": "The program was installed as a system package: update it with the package manager or download the file from the download page.",
  "Открыть страницу загрузки": "Open the download page",
  "Позже": "Later",
+ "Установить обновление": "Install update",
  "Нет прав на запись в папку программы. Скачайте обновление вручную: %1": "The program folder is not writable. Download the update by hand: %1",
  "Не удалось проверить обновления: %1": "Could not check for updates: %1",
  "Установлена последняя версия (%1).": "You have the latest version (%1).",
