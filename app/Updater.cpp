@@ -38,6 +38,9 @@ constexpr qint64 kProgressUnit = 1024;      // the progress bar counts kilobytes
 constexpr char kWindowsScript[] = R"ps1(param([int]$ProcessId, [string]$Zip, [string]$Dest, [string]$Exe, [string]$Failed)
 $ErrorActionPreference = 'Stop'
 $new = "$Dest.new"; $old = "$Dest.old"
+# a shell whose current folder is inside the program folder holds it open, and Windows refuses to move it
+[Environment]::CurrentDirectory = [IO.Path]::GetTempPath()  # the process's folder: Set-Location alone keeps it
+Set-Location -LiteralPath ([IO.Path]::GetTempPath())
 try {
   Wait-Process -Id $ProcessId -Timeout 120 -ErrorAction SilentlyContinue
   Start-Sleep -Seconds 1
@@ -47,7 +50,11 @@ try {
   $inner = @(Get-ChildItem -LiteralPath $new)
   if ($inner.Count -eq 1 -and $inner[0].PSIsContainer) { $src = $inner[0].FullName }
   if (-not (Test-Path -LiteralPath (Join-Path $src $Exe))) { throw "no $Exe in $Zip" }
-  Move-Item -LiteralPath $Dest -Destination $old
+  # the closed program's files (an antivirus scan, the last handles) can stay open a moment: retry the move a while
+  for ($i = 1; ; $i++) {
+    try { Move-Item -LiteralPath $Dest -Destination $old; break }
+    catch { if ($i -ge 30) { throw }; Start-Sleep -Seconds 1 }
+  }
   try { Move-Item -LiteralPath $src -Destination $Dest } catch { Move-Item -LiteralPath $old -Destination $Dest; throw }
   Remove-Item -LiteralPath $old, $new, $Zip -Recurse -Force -ErrorAction SilentlyContinue
 } catch {
@@ -95,7 +102,8 @@ void apply(QWidget* parent, Package p, const QString& file) {
                                          QDir::toNativeSeparators(file), "-Dest",
                                          QDir::toNativeSeparators(QCoreApplication::applicationDirPath()), "-Exe",
                                          QFileInfo(QCoreApplication::applicationFilePath()).fileName(), "-Failed",
-                                         u8("Resin Slicer не обновлён, запущена прежняя версия.")});
+                                         u8("Resin Slicer не обновлён, запущена прежняя версия.")},
+                          QDir::tempPath());  // not the program folder: a process started in it keeps it busy
   QCoreApplication::quit();
 }
 
