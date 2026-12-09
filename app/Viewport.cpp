@@ -1647,13 +1647,13 @@ bool Viewport::pickSupport(const QPoint& p, int& model, int& index, std::pair<in
 
 constexpr size_t kPickChunk = 1024;  // triangles under one box
 
-const std::vector<rs::Box>& Viewport::pickChunksOf(const std::shared_ptr<const rs::Mesh>& mesh) const {
+const Viewport::PickChunks& Viewport::pickChunksOf(const std::shared_ptr<const rs::Mesh>& mesh) const {
   // in the model's own coordinates: copies share the boxes, and a model that moves keeps them
   pickChunks_.erase(std::remove_if(pickChunks_.begin(), pickChunks_.end(), [](const PickChunks& c) { return c.local.expired(); }),
                     pickChunks_.end());
   for (const PickChunks& c : pickChunks_)
-    if (c.local.lock() == mesh) return c.boxes;
-  PickChunks c{mesh, {}};
+    if (c.local.lock() == mesh) return c;
+  PickChunks c{mesh, {}, {}};
   const rs::Mesh& m = *mesh;
   c.boxes.resize((m.t.size() + kPickChunk - 1) / kPickChunk);
   rs::parallelFor(c.boxes.size(), 16, [&](size_t lo, size_t hi) {
@@ -1664,8 +1664,13 @@ const std::vector<rs::Box>& Viewport::pickChunksOf(const std::shared_ptr<const r
         c.boxes[b].add(m.v[m.t[k].c]);
       }
   });
+  for (const rs::Box& b : c.boxes)
+    if (b.valid()) {
+      c.whole.add(b.mn);
+      c.whole.add(b.mx);
+    }
   pickChunks_.push_back(std::move(c));
-  return pickChunks_.back().boxes;
+  return pickChunks_.back();
 }
 
 int Viewport::pickHit(const QPoint& p, QVector3D* hit, QVector3D* normal, int* triangle, bool withSupports) const {
@@ -1732,8 +1737,12 @@ int Viewport::pickHit(const QPoint& p, QVector3D* hit, QVector3D* normal, int* t
     int modelTri = -1;
     rs::Vec3 modelN;
     // the shared mesh with the ray moved into its coordinates: the same hit, no moved copy of the model made
-    if (boxHit && it.local) scan(*it.local, o - it.pl.position, modelT, modelN, modelTri, &pickChunksOf(it.local));
-    if (sup) scan(*it.supports->mesh, o - Scene::supportShift(it), modelT, modelN, modelTri, &pickChunksOf(it.supports->mesh));
+    if (boxHit && it.local) scan(*it.local, o - it.pl.position, modelT, modelN, modelTri, &pickChunksOf(it.local).boxes);
+    if (sup) {
+      const rs::Vec3 so = o - Scene::supportShift(it);
+      const PickChunks& sc = pickChunksOf(it.supports->mesh);  // not touched again until the scan ends
+      if (rayMeetsBox(so, d, sc.whole, modelT)) scan(*it.supports->mesh, so, modelT, modelN, modelTri, &sc.boxes);
+    }
     if (modelT < bestT) {
       bestT = modelT;
       bestN = modelN;
