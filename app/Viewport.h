@@ -49,6 +49,10 @@ class Viewport : public QOpenGLWidget, protected QOpenGLFunctions {
   void selectAllSupports();  // all the supports of the visible models, braces left out
   // The support the drag would leave, shown while the button is down (an empty mesh takes it away).
   void setSupportPreview(const rs::Mesh& m, bool ghost = false);
+  // Whether the ghost asked for model i at `point` is still the one under the cursor (one that comes late is dropped).
+  bool ghostAt(int i, const QVector3D& point) const {
+    return supportEdit_ && !supAdvanced_ && ghostModel_ == i && ghostHit_ == point;
+  }
   void setSupportPending(bool on) { supPending_ = on; }  // a support waits for the second Alt+click  // ghost: grey, the support a click would put
   // Drain holes: a left click on a model asks for a hole there, Ctrl+click on a hole asks to remove it.
   void setHoleEdit(bool on);

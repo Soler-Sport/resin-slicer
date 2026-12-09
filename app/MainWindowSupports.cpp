@@ -1411,6 +1411,18 @@ bool MainWindow::buildManualSupport(int i, const QVector3D& point, const QVector
 // worked out, so a slow model only makes it come less often, and it always ends where the cursor stopped.
 void MainWindow::ghostSupport(int i, const QVector3D& point, const QVector3D& normal, bool thin, bool anySurface) {
   const profile::Scope ghostNote("ghost");
+  if (i < 0 || i >= scene_.count()) return;
+  // a model the cursor has just come onto: its lookup grid is still being made. Waiting for it here froze the mouse
+  // (a frame and more on every new model), so the ghost comes when it is ready, if the cursor is still there.
+  supportTarget(i, true, {}, false);
+  if (supTarget_.builder.wait_for(std::chrono::seconds(0)) != std::future_status::ready) {
+    constexpr int kGhostRetryMs = 4;
+    view_->setSupportPreview({});
+    QTimer::singleShot(kGhostRetryMs, this, [this, i, point, normal, thin, anySurface] {
+      if (view_->ghostAt(i, point)) ghostSupport(i, point, normal, thin, anySurface);
+    });
+    return;
+  }
   rs::Support s;
   if (!buildManualSupport(i, point, normal, thin, anySurface, s, true)) {
     view_->setSupportPreview({});
