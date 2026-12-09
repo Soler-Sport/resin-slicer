@@ -296,6 +296,9 @@ class Scene : public QObject {
   bool redo();
   bool canUndo() const { return !undo_.empty(); }
   bool canRedo() const { return !redo_.empty(); }
+  // Mesh memory the undo history may hold besides the scene itself; the newest step that holds any is always kept.
+  static constexpr size_t kUndoMeshBytes = size_t{1} << 30;
+  void setUndoMeshBudget(size_t bytes) { undoMeshBytes_ = bytes; }  // tests
 
   // Several changes made between begin/end produce one undo step and one update.
   void beginBatch();
@@ -375,6 +378,7 @@ class Scene : public QObject {
   std::vector<ItemState> clipboard_;
   int pasteCount_ = 0;
   std::vector<Snapshot> undo_, redo_;
+  size_t undoMeshBytes_ = kUndoMeshBytes;
   QString lastKey_;
   QElapsedTimer keyTimer_;
   int batch_ = 0;

@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cmath>
 #include <mutex>
+#include <unordered_set>
 
 #include "rs/job.h"
 #include "rs/parallel.h"
@@ -368,6 +369,24 @@ void Scene::pushUndo(const QString& coalesceKey) {
   undo_.push_back(capture());
   if (undo_.size() > kUndoDepth) undo_.erase(undo_.begin());
   redo_.clear();
+  // Meshes the scene no longer uses (a model before a repair, a removed model) are what the history costs: each counts
+  // once, from the newest step back; the steps older than the one that goes over the budget are dropped.
+  std::unordered_set<const rs::Mesh*> seen;
+  size_t bytes = 0;
+  const auto tally = [&](const Snapshot& snap, bool live) {
+    for (const Plate& pl : snap.plates)
+      for (const ItemState& st : pl.items)
+        for (const rs::Mesh* m : {st.base.get(), st.solid.get(), st.holeMesh.get(), st.supports ? st.supports->mesh.get() : nullptr})
+          if (m && seen.insert(m).second && !live) bytes += m->v.size() * sizeof(rs::Vec3) + m->t.size() * sizeof(rs::Tri);
+  };
+  tally(undo_.back(), true);  // the scene as it is now
+  for (size_t k = undo_.size() - 1; k-- > 0;) {
+    tally(undo_[k], false);
+    if (bytes > undoMeshBytes_) {
+      undo_.erase(undo_.begin(), undo_.begin() + static_cast<std::ptrdiff_t>(k));
+      break;
+    }
+  }
   lastKey_ = coalesceKey;
   keyTimer_.restart();
 }

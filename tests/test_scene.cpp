@@ -965,6 +965,21 @@ TEST(model_id_survives_renumbering) {
   CHECK(s.rowOf(id) == 1);
 }
 
+TEST(undo_history_keeps_to_a_mesh_budget) {
+  Scene s;
+  addBox(s);
+  const rs::Mesh box = rs::Mesh::makeBox(20, 20, 20);
+  const size_t one = box.v.size() * sizeof(rs::Vec3) + box.t.size() * sizeof(rs::Tri);
+  s.setUndoMeshBudget(one * 2 + one / 2);
+  for (int k = 0; k < 10; ++k) {  // each step leaves the old mesh to the history only
+    s.pushUndo();
+    s.setBase(0, std::make_shared<rs::Mesh>(box));
+  }
+  int steps = 0;
+  while (s.undo()) ++steps;
+  CHECK(steps == 4);  // three old meshes go over the budget: the steps before the third are dropped
+}
+
 int main() {
   std::setvbuf(stdout, nullptr, _IONBF, 0);  // a crash must not take the name of the test it happened in with it
   int ran = 0;
