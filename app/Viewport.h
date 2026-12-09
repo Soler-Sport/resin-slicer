@@ -277,9 +277,10 @@ class Viewport : public QOpenGLWidget, protected QOpenGLFunctions {
   struct PickChunks {
     std::weak_ptr<const rs::Mesh> local;  // ModelItem::local, shared by copies
     std::vector<rs::Box> boxes;
+    rs::Box whole;  // all of them: a ray that misses it skips the mesh without going over its runs
   };
   mutable std::vector<PickChunks> pickChunks_;
-  const std::vector<rs::Box>& pickChunksOf(const std::shared_ptr<const rs::Mesh>& mesh) const;
+  const PickChunks& pickChunksOf(const std::shared_ptr<const rs::Mesh>& mesh) const;
   // The support of the current plate drawn nearest under the cursor: model and index in its list; false if none.
   bool pickSupport(const QPoint& p, int& model, int& index, std::pair<int, int> skip = {-1, -1}) const;
   // The hole of the current plate whose centre is nearest the cursor on screen; false if none is close.
