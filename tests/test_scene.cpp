@@ -944,6 +944,42 @@ TEST(load_groups_count_copies_only) {
   CHECK(!a1.empty() && a1.size() == a2.size() && std::fabs(a2[0] - 2 * a1[0]) < 1e-3);
 }
 
+TEST(model_id_survives_renumbering) {
+  Scene s;
+  addBox(s);
+  addBox(s);
+  const std::uint64_t id = s.at(1).id;
+  CHECK(id != 0 && s.at(0).id != id);
+  CHECK(s.at(s.duplicate(1)).id != id);  // a copy is another model
+  s.remove(0);
+  CHECK(s.rowOf(id) == 0);
+  s.undo();
+  CHECK(s.rowOf(id) == 1);  // undo brings back the same models
+  s.select(1);
+  s.copySelection();
+  s.paste();
+  CHECK(s.at(s.count() - 1).id != id);
+  s.addPlate();
+  CHECK(s.rowOf(id) == -1);  // on another plate now
+  s.setCurrentPlate(0);
+  CHECK(s.rowOf(id) == 1);
+}
+
+TEST(undo_history_keeps_to_a_mesh_budget) {
+  Scene s;
+  addBox(s);
+  const rs::Mesh box = rs::Mesh::makeBox(20, 20, 20);
+  const size_t one = box.v.size() * sizeof(rs::Vec3) + box.t.size() * sizeof(rs::Tri);
+  s.setUndoMeshBudget(one * 2 + one / 2);
+  for (int k = 0; k < 10; ++k) {  // each step leaves the old mesh to the history only
+    s.pushUndo();
+    s.setBase(0, std::make_shared<rs::Mesh>(box));
+  }
+  int steps = 0;
+  while (s.undo()) ++steps;
+  CHECK(steps == 4);  // three old meshes go over the budget: the steps before the third are dropped
+}
+
 int main() {
   std::setvbuf(stdout, nullptr, _IONBF, 0);  // a crash must not take the name of the test it happened in with it
   int ran = 0;

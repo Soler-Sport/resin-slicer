@@ -7,6 +7,7 @@
 #include <QString>
 #include <QStringList>
 #include <atomic>
+#include <cstdint>
 #include <functional>
 #include <limits>
 #include <memory>
@@ -53,7 +54,12 @@ struct SupportSet {
 // The mesh of a set: its supports and, when there is one, its raft.
 std::shared_ptr<rs::Mesh> supportSetMesh(const SupportSet& set, int segments = 10);
 
+std::uint64_t newModelId();  // never 0, never repeated in this run
+
 struct ModelItem {
+  // Who the model is, whatever its row, plate or undo step: a copy gets its own. Work that runs in the background
+  // finds its model by it.
+  std::uint64_t id = newModelId();
   QString name;
   QString fileName;                // original file name with extension, for the composition sidecar
   std::shared_ptr<rs::Mesh> base;  // centred in XY, resting on z = 0
@@ -163,6 +169,7 @@ class Scene : public QObject {
   void remove(int i);
   void removeSelected();
   void clear();
+  int rowOf(std::uint64_t id) const;  // of the model with this ModelItem::id on the current plate; -1 when not there
   void copySelection();
   bool hasClipboard() const { return !clipboard_.empty(); }
   int paste();
@@ -289,6 +296,9 @@ class Scene : public QObject {
   bool redo();
   bool canUndo() const { return !undo_.empty(); }
   bool canRedo() const { return !redo_.empty(); }
+  // Mesh memory the undo history may hold besides the scene itself; the newest step that holds any is always kept.
+  static constexpr size_t kUndoMeshBytes = size_t{1} << 30;
+  void setUndoMeshBudget(size_t bytes) { undoMeshBytes_ = bytes; }  // tests
 
   // Several changes made between begin/end produce one undo step and one update.
   void beginBatch();
@@ -328,6 +338,7 @@ class Scene : public QObject {
 
  private:
   struct ItemState {
+    std::uint64_t id = 0;  // 0: a new model (read from a project file)
     QString name, fileName;
     std::shared_ptr<rs::Mesh> base;
     rs::Placement pl;
@@ -367,6 +378,7 @@ class Scene : public QObject {
   std::vector<ItemState> clipboard_;
   int pasteCount_ = 0;
   std::vector<Snapshot> undo_, redo_;
+  size_t undoMeshBytes_ = kUndoMeshBytes;
   QString lastKey_;
   QElapsedTimer keyTimer_;
   int batch_ = 0;

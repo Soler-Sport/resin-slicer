@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cmath>
 #include <mutex>
+#include <unordered_set>
 
 #include "rs/job.h"
 #include "rs/parallel.h"
@@ -134,8 +135,14 @@ void placeItem(ModelItem& it) {
 
 }  // namespace
 
+std::uint64_t newModelId() {
+  static std::atomic<std::uint64_t> next{1};
+  return next++;
+}
+
 Scene::ItemState Scene::stateOf(const ModelItem& m) {
   ItemState s;
+  s.id = m.id;
   s.name = m.name;
   s.fileName = m.fileName;
   s.base = m.base;
@@ -153,6 +160,7 @@ Scene::ItemState Scene::stateOf(const ModelItem& m) {
 
 ModelItem Scene::itemOf(const ItemState& s) {
   ModelItem m;
+  if (s.id) m.id = s.id;
   m.name = s.name;
   m.fileName = s.fileName;
   m.base = s.base;
@@ -361,6 +369,24 @@ void Scene::pushUndo(const QString& coalesceKey) {
   undo_.push_back(capture());
   if (undo_.size() > kUndoDepth) undo_.erase(undo_.begin());
   redo_.clear();
+  // Meshes the scene no longer uses (a model before a repair, a removed model) are what the history costs: each counts
+  // once, from the newest step back; the steps older than the one that goes over the budget are dropped.
+  std::unordered_set<const rs::Mesh*> seen;
+  size_t bytes = 0;
+  const auto tally = [&](const Snapshot& snap, bool live) {
+    for (const Plate& pl : snap.plates)
+      for (const ItemState& st : pl.items)
+        for (const rs::Mesh* m : {st.base.get(), st.solid.get(), st.holeMesh.get(), st.supports ? st.supports->mesh.get() : nullptr})
+          if (m && seen.insert(m).second && !live) bytes += m->v.size() * sizeof(rs::Vec3) + m->t.size() * sizeof(rs::Tri);
+  };
+  tally(undo_.back(), true);  // the scene as it is now
+  for (size_t k = undo_.size() - 1; k-- > 0;) {
+    tally(undo_[k], false);
+    if (bytes > undoMeshBytes_) {
+      undo_.erase(undo_.begin(), undo_.begin() + static_cast<std::ptrdiff_t>(k));
+      break;
+    }
+  }
   lastKey_ = coalesceKey;
   keyTimer_.restart();
 }
@@ -612,6 +638,7 @@ int Scene::duplicate(int i) {
   if (i < 0 || i >= count()) return -1;
   pushUndo();
   ModelItem copy = items_[static_cast<size_t>(i)];
+  copy.id = newModelId();
   copy.name += lang::tr(" (копия)");
   copy.pl.position.x += copy.box.size().x + 5.0;
   for (ModelItem& o : items_) o.selected = false;
@@ -741,6 +768,7 @@ void Scene::duplicateSelected() {
   const double step = selectionBox().size().x + 5.0;
   for (int r : rows) {
     ModelItem c = items_[static_cast<size_t>(r)];
+    c.id = newModelId();
     c.name += lang::tr(" (копия)");
     c.pl.position.x += step;
     copies.push_back(std::move(c));
@@ -787,6 +815,12 @@ void Scene::clear() {
   notify(true, true);
 }
 
+int Scene::rowOf(std::uint64_t id) const {
+  for (int i = 0; i < count(); ++i)
+    if (items_[static_cast<size_t>(i)].id == id) return i;
+  return -1;
+}
+
 void Scene::copySelection() {
   clipboard_.clear();
   pasteCount_ = 0;
@@ -805,6 +839,7 @@ int Scene::paste() {
   for (ModelItem& o : items_) o.selected = false;
   for (const ItemState& s : clipboard_) {
     ModelItem m = itemOf(s);
+    m.id = newModelId();
     m.pl.position.x += 15.0 * pasteCount_;
     m.pl.position.y += 15.0 * pasteCount_;
     m.selected = true;
@@ -839,6 +874,7 @@ int Scene::copyArray(int nx, int ny, double gapX, double gapY, int sum) {
   for (const rs::Vec3& o : offsets)
     for (int r : rows) {
       ModelItem c = itemOf(stateOf(items_[static_cast<size_t>(r)]));  // shares the mesh, no world copy
+      c.id = newModelId();
       c.pl.position.x += o.x;
       c.pl.position.y += o.y;
       copies.push_back(std::move(c));
