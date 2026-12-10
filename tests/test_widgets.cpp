@@ -7,6 +7,7 @@
 #include <cstdio>
 
 #include "DecimalKeys.h"
+#include "GrayScaleBar.h"
 #include "QuickActions.h"
 #include "test_main.h"
 
@@ -58,6 +59,26 @@ TEST(quick_profiles_gain_the_new_steps_in_their_places) {
   CHECK(odd.order.size() == QuickProfile::allSteps().size());
   for (const QString& id : QuickProfile::allSteps()) CHECK(odd.order.count(id) == 1);
   CHECK(odd.order.indexOf("save") < odd.order.indexOf("scale"));  // the order the user gave is kept
+}
+
+// Gray Scale Level as in CHITUBOX: the least light is one of the levels 1..8, picked by dragging or by its number.
+TEST(gray_scale_bar_snaps_the_least_light_to_the_levels) {
+  CHECK(GrayScaleBar::levelValue(1) == 0 && GrayScaleBar::levelValue(2) == 31 && GrayScaleBar::levelValue(6) == 159 &&
+        GrayScaleBar::levelValue(8) == 223);
+  for (int k = 1; k <= 8; ++k) CHECK(GrayScaleBar::levelOf(GrayScaleBar::levelValue(k)) == k);
+  GrayScaleBar bar;
+  bar.resize(300, 100);
+  bar.setValues(100, 255);
+  const double left = 12, width = 300 - 2 * 12;  // the bar inside its side margins
+  auto press = [&](double x, double y) {
+    QMouseEvent e(QEvent::MouseButtonPress, QPointF(x, y), bar.mapToGlobal(QPointF(x, y)), Qt::LeftButton,
+                  Qt::LeftButton, Qt::NoModifier);
+    QApplication::sendEvent(&bar, &e);
+  };
+  press(left + width * 150 / 255, 30);  // on the bar near the least handle: the nearest level, 6
+  CHECK(bar.from() == 159 && bar.to() == 255);
+  press(left + width * 63 / 255, 9);  // on the number 3
+  CHECK(bar.from() == 63 && bar.to() == 255);
 }
 
 int main(int argc, char** argv) {
