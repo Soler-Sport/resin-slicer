@@ -74,7 +74,8 @@ struct AutoSupportPreset {
   bool autolift = true;
   double liftHeight = 5;
   // "wheels", "other" or "oleg" (Олежка, for any model, sizes too): the points come from the placement learned on projects people supported (the islands as
-  // above, the rest by learnedSupportPoints; the overhang and stabilization settings are not used)
+  // above, the rest by learnedSupportPoints; the overhang settings are not used, stabilization only fills the faces
+  // looking down that the learned points left bare)
   std::string learned;
   double learnedThreshold = 0.5, learnedSpacing = 0.8;  // picked on projects kept out of the training
   // Supports tied together as people do in Lychee ("links"; fitted with rs_cli lyslinks): joinNearSupports with
@@ -203,7 +204,8 @@ struct OlegCheck {
 };
 OlegCheck olegCheck();
 // The islands as findSupportPoints finds them with `preset` (nothing else holds them), then the candidates the
-// learned model rates `threshold` or more, the likeliest first, none closer than `spacing` to one taken before.
+// learned model rates `threshold` or more, the likeliest first, none closer than `spacing` to one taken before; then,
+// when the preset has stabilization, its points farther than its density from every point taken.
 std::vector<SupportPoint> learnedSupportPoints(const Mesh& model, const LearnedOptions& o, const AutoSupportPreset& preset,
                                                const SupportCatalog& cat, double layerHeight,
                                                SupportControl* ctl = nullptr);

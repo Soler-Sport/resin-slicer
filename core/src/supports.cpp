@@ -2093,6 +2093,18 @@ std::vector<SupportPoint> learnedSupportPoints(const Mesh& model, const LearnedO
     taken.add(cs[i].p);
     pts.push_back({cs[i].p, cs[i].n, SupportKind::Overhang, o.set == LearnedSet::Oleg ? olegSize(cs[i].f, o.size) : o.size});
   }
+  // stabilization (when the preset has it) where the learned points left the faces looking down bare: a smooth slope
+  // the model rates low everywhere (an upside-down cone) would else hang on its islands alone
+  if (preset.stabilization) {
+    AutoSupportPreset stabOnly = preset;
+    stabOnly.islands = stabOnly.overhangs = false;
+    for (const SupportPoint& p : findSupportPoints(model, stabOnly, cat, layerHeight, ctl)) {
+      if (taken.near(p.p, preset.stabilizationDensity)) continue;
+      taken.add(p.p);
+      pts.push_back(p);
+    }
+    if (ctl && ctl->cancel) return {};
+  }
   if (o.set == LearnedSet::Oleg && olegWheel(model))
     for (SupportPoint& p : pts) p.size.breakD = kOlegWheelBreakD;
   return pts;

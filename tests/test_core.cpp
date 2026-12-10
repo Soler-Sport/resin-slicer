@@ -1888,6 +1888,22 @@ SupportReport supportsOf(const Mesh& m, std::vector<Support>& out, bool stabiliz
 
 }  // namespace
 
+// An upside-down cone stands on its tip: the learned presets hold it up as Default does, not on that one point.
+TEST(supports_hold_an_upside_down_cone) {
+  Placement flip;
+  flip.rotationDeg = {180, 0, 0};
+  Mesh cone = makePrimitive(PrimitiveKind::Cone, 40, 40, 50).placed(flip);
+  cone.translate({0, 0, 5 - cone.bounds().mn.z});
+  const SupportCatalog cat = defaultSupportCatalog();
+  for (const char* id : {"asp0", "learned-wheels", "learned-other", "oleg"}) {
+    SupportReport r;
+    const std::vector<Support> s = autoSupport(cone, *cat.preset(id), cat, 0.05, &r);
+    std::printf("    %s: %zu supports (%d islands, %d overhangs, %d stabilization)\n", id, s.size(), r.made[1], r.made[3],
+                r.made[4]);
+    CHECK(s.size() >= 4);
+  }
+}
+
 TEST(supports_lifted_cube_stands_on_pillars) {
   std::vector<Support> s;
   const SupportReport r = supportsOf(lifted(Mesh::makeBox(10, 10, 10), 5), s);
