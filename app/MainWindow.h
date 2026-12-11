@@ -31,6 +31,7 @@
 #include "Icons.h"
 #include "QuickActions.h"
 #include "Scene.h"
+#include "SliceFileView.h"
 #include "SlicePage.h"
 #include "ViewCube.h"
 #include "Viewport.h"
@@ -140,6 +141,7 @@ class MainWindow : public QMainWindow {
 
  private slots:
   void openFiles();
+  void openSliceFile(const QString& path);  // a .ctb / .goo: the viewer window, not a model
   void openFolder();
   void refreshList();
   void refreshFields();

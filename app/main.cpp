@@ -106,7 +106,7 @@ int main(int argc, char** argv) {
   parser.addOption(hoverOpt);
   QCommandLineOption checkWinOpt("check-window", "Windows: write a report on the frameless window behaviour to this file and exit", "file");
   parser.addOption(checkWinOpt);
-  QCommandLineOption layerOpt("layer", "Move the layer slider of the 3D view to layer <n>", "n");
+  QCommandLineOption layerOpt("layer", "Move the layer slider of the 3D view (or of --view-slice) to layer <n>", "n");
   parser.addOption(layerOpt);
   QCommandLineOption wheelOpt("wheel", "Turn the mouse wheel over the 3D view by <n> notches (positive zooms in)", "n");
   parser.addOption(wheelOpt);
@@ -131,6 +131,9 @@ int main(int argc, char** argv) {
   parser.addOption(menuOpt);
   QCommandLineOption holeOpt("hole", "Add a drain hole to a model: model,x,y,z,nx,ny,nz,diameter,depth (world coordinates, n: surface normal)", "spec");
   parser.addOption(holeOpt);
+  QCommandLineOption viewSliceOpt("view-slice", "Open the viewer for this .ctb / .goo (with --screenshot: save its picture "
+                                                "and exit; --layer: the layer shown, from 1)", "file");
+  parser.addOption(viewSliceOpt);
   parser.addOption(selectOpt);
   parser.addOption(toolOpt);
   parser.addOption(dragOpt);
@@ -210,6 +213,26 @@ int main(int argc, char** argv) {
       });
     }
     return d->exec();
+  }
+
+  if (parser.isSet(viewSliceOpt)) {
+    auto* v = new SliceFileView(parser.value(viewSliceOpt));
+    if (!v->error().isEmpty()) {
+      std::fprintf(stderr, "error: %s\n", qPrintable(v->error()));
+      return 1;
+    }
+    if (auto* s = v->findChild<QSlider*>(); s && parser.isSet(layerOpt)) s->setValue(parser.value(layerOpt).toInt());
+    if (parser.isSet(shot)) {
+      v->setAttribute(Qt::WA_ShowWithoutActivating);
+      v->move(-20000, -20000);
+      const QString out = parser.value(shot);
+      QTimer::singleShot(800, v, [v, out] {
+        v->grab().save(out);
+        QApplication::quit();
+      });
+    }
+    v->show();
+    return app.exec();
   }
 
   if (parser.isSet(sendDlg)) {

@@ -83,6 +83,9 @@ bool readGooInfo(const std::string& path, GooInfo& info, std::string& err) {
   info.grey = static_cast<int>(c.u16());
   info.blur = static_cast<int>(c.u16());
   c.skip(kSmallPreview * kSmallPreview * 2 + 2);
+  if (c.need(kBigPreview * kBigPreview * 2))
+    info.bigPreview565.assign(head.begin() + static_cast<std::ptrdiff_t>(c.pos),
+                              head.begin() + static_cast<std::ptrdiff_t>(c.pos + kBigPreview * kBigPreview * 2));
   c.skip(kBigPreview * kBigPreview * 2 + 2);
   info.layerCount = c.u32();
   info.xres = static_cast<int>(c.u16());
@@ -99,7 +102,14 @@ bool readGooInfo(const std::string& path, GooInfo& info, std::string& err) {
   c.skip(6 * 4);  // bottom + normal waits
   info.bottomExposure = c.f32();
   info.bottomLayers = c.u32();
-  c.skip(16 * 4);  // eight lift/retract (height, speed) pairs
+  // eight (height, speed) pairs: lift bottom, lift normal, retract bottom, retract normal, then the second stages
+  c.skip(2 * 4);
+  info.liftHeight = c.f32();
+  info.liftSpeed = c.f32();
+  c.skip(2 * 4);
+  info.retractHeight = c.f32();
+  info.retractSpeed = c.f32();
+  c.skip(8 * 4);
   c.skip(2 + 2 + 1);
   info.printSeconds = c.u32();
   info.volume = c.f32();

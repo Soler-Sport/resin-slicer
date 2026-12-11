@@ -10,6 +10,7 @@ qt_add_executable(resin_slicer WIN32
   Viewport.cpp
   LayerView.cpp
   SlicePage.cpp
+  SliceFileView.cpp
   PrinterDialog.cpp
   MainWindow.cpp
   MainWindowSupports.cpp

@@ -230,6 +230,31 @@ std::vector<uint8_t> ctbEncodePreview(const std::vector<uint8_t>& rgb, int w, in
   return out;
 }
 
+bool ctbDecodePreview(const uint8_t* d, size_t size, int w, int h, std::vector<uint8_t>& rgb) {
+  const size_t total = static_cast<size_t>(w) * h;
+  rgb.assign(total * 3, 0);
+  size_t px = 0;
+  for (size_t i = 0; i + 1 < size;) {
+    const uint16_t c = static_cast<uint16_t>(d[i] | (d[i + 1] << 8));
+    i += 2;
+    size_t n = 1;
+    if (c & 0x20) {
+      if (i + 1 >= size) return false;
+      n = ((d[i] | (d[i + 1] << 8)) & 0x0FFF) + 1u;
+      i += 2;
+    }
+    if (px + n > total) return false;
+    const uint8_t r = static_cast<uint8_t>((c >> 11) << 3), g = static_cast<uint8_t>(((c >> 6) & 0x1F) << 3),
+                  b = static_cast<uint8_t>((c & 0x1F) << 3);
+    for (; n; --n, ++px) {
+      rgb[px * 3] = r;
+      rgb[px * 3 + 1] = g;
+      rgb[px * 3 + 2] = b;
+    }
+  }
+  return px == total;
+}
+
 // --------------------------------------------------------------------- writer
 
 bool writeCtb5(const std::string& path, const CtbWriteInput& in, std::string& err) {
@@ -508,6 +533,25 @@ bool readCtbInfo(const std::string& path, CtbInfo& info, std::string& err) {
   info.machineZ = s.machineZ;
   info.milliliters = s.milliliters;
   info.grams = s.grams;
+  info.liftHeight = s.liftHeight;
+  info.liftSpeed = s.liftSpeed;
+  info.retractSpeed = s.retractSpeed;
+  info.bottomLiftHeight = s.bottomLiftHeight;
+  info.bottomLiftSpeed = s.bottomLiftSpeed;
+  info.lightOff = s.lightOff;
+  // large preview: width, height, data offset, data size, then the 15-bit colour runs
+  const size_t po = s.largePreviewOffset;
+  if (uint64_t(po) + 16 <= d.size()) {
+    const uint32_t pw = u32at(d, po), ph = u32at(d, po + 4), pd = u32at(d, po + 8), ps = u32at(d, po + 12);
+    constexpr uint32_t kMaxPreviewSide = 4096;
+    if (pw && ph && pw <= kMaxPreviewSide && ph <= kMaxPreviewSide && uint64_t(pd) + ps <= d.size() &&
+        ctbDecodePreview(&d[pd], ps, static_cast<int>(pw), static_cast<int>(ph), info.previewRgb)) {
+      info.previewW = static_cast<int>(pw);
+      info.previewH = static_cast<int>(ph);
+    } else {
+      info.previewRgb.clear();
+    }
+  }
   if (uint64_t(s.machineNameOffset) + s.machineNameSize <= d.size())
     info.machineName.assign(reinterpret_cast<const char*>(&d[s.machineNameOffset]), s.machineNameSize);
 

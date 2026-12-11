@@ -1578,6 +1578,70 @@ TEST(chitubox_machine_files) {
     if (m.printer.format == FileFormat::Ctb5 && m.printer.ctb.projectorType == 1) CHECK(!m.printer.flipImageX && m.printer.flipImageY);
 }
 
+// What the slice file viewer shows: a CTB written by our writer reads back with its header, preview and pixels.
+TEST(ctb_viewer_round_trip) {
+  Catalog cat = shippedCatalog();
+  const CatalogEntry& e = *cat.find("elegoo-saturn-4-ultra");
+  CtbWriteInput in;
+  in.printer = e.printer;
+  in.printer.xres = 64;
+  in.printer.yres = 32;
+  in.print = e.print;
+  in.print.liftHeight = 5.5;
+  in.print.liftSpeed = 70;
+  in.print.retractSpeed = 200;
+  in.resin = e.resin;
+  in.stats.printSeconds = 1234;
+  in.stats.volumeMm3 = 2500;
+  in.stats.grams = 3.25f;
+  const int W = in.printer.ctb.previewWidth, H = in.printer.ctb.previewHeight;
+  in.previewRgb.assign(static_cast<size_t>(W) * H * 3, 0);
+  for (size_t i = 0; i < in.previewRgb.size(); i += 3) in.previewRgb[i] = static_cast<uint8_t>(i / 3 % W < W / 2 ? 248 : 0);
+  std::vector<std::vector<uint8_t>> images;
+  for (int l = 0; l < 3; ++l) {
+    std::vector<uint8_t> img(64 * 32);
+    for (size_t i = 0; i < img.size(); ++i) img[i] = static_cast<uint8_t>((i * 7 + l * 13) % 128 * ((i / 64) % 3 == 0));
+    CtbRleEncoder enc;
+    for (uint8_t v : img) enc.put(v, 1);
+    CtbLayer L;
+    L.params = layerParams(in.print, l);
+    L.z = (l + 1) * in.print.layerHeight;
+    L.rle = enc.finish();
+    in.layers.push_back(L);
+    images.push_back(img);
+  }
+  const std::string path = tempPath("viewer.ctb");
+  std::string err;
+  CHECK(writeCtb5(path, in, err));
+  CtbInfo info;
+  CHECK(readCtbInfo(path, info, err) && info.crcOk && info.signatureOk);
+  CHECK(info.layerCount == 3 && info.xres == 64 && info.yres == 32);
+  CHECK(info.machineName == in.printer.machineType);
+  CHECK(std::fabs(info.layerHeight - in.print.layerHeight) < 1e-6 && std::fabs(info.exposure - in.print.exposure) < 1e-6);
+  CHECK(std::fabs(info.bottomExposure - in.print.bottomExposure) < 1e-5 && info.bottomLayers == uint32_t(in.print.bottomLayers));
+  CHECK(std::fabs(info.liftHeight - 5.5f) < 1e-6 && std::fabs(info.liftSpeed - 70) < 1e-6 && std::fabs(info.retractSpeed - 200) < 1e-6);
+  CHECK(info.printSeconds == 1234 && std::fabs(info.milliliters - 2.5f) < 1e-5 && std::fabs(info.grams - 3.25f) < 1e-6);
+  CHECK(info.previewW == W && info.previewH == H && info.previewRgb.size() == size_t(W) * H * 3);
+  CHECK(info.previewRgb[0] == 248 && info.previewRgb[(size_t(W) - 1) * 3] == 0);
+  for (uint32_t l = 0; l < 3; ++l) {
+    std::vector<uint8_t> lv;
+    CHECK(readCtbLayer(path, info, l, lv, err) && lv == images[l]);
+  }
+  // the Goo reader gives the viewer the same: lift, retract and the preview
+  SliceJobInput job;
+  job.mesh = Mesh::makeBox(10, 10, 1);
+  job.printer = smallPrinter();
+  job.print = defaultPrintProfile();
+  job.resin = defaultResin();
+  const std::string goo = tempPath("viewer.goo");
+  CHECK(sliceToGoo(job, goo, nullptr, nullptr, err));
+  GooInfo g;
+  CHECK(readGooInfo(goo, g, err));
+  const LayerParams normal = layerParams(job.print, job.print.bottomLayers + job.print.transitionLayers);
+  CHECK(std::fabs(g.liftHeight - normal.liftHeight) < 1e-5 && std::fabs(g.retractSpeed - normal.retractSpeed) < 1e-4);
+  CHECK(g.bigPreview565.size() == size_t(kBigPreview) * kBigPreview * 2);
+}
+
 TEST(ctb_end_to_end_small_printer) {
   Catalog cat = shippedCatalog();
   SliceJobInput in;
