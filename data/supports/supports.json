@@ -67,7 +67,7 @@
       "searchGround": 20, "onlyOnGround": false, "straightTips": true, "autolift": true, "liftHeight": 5,
       "learned": {"set": "oleg", "threshold": 0.4, "spacing": 0.8},
       "links": {"joinTips": 1.0, "joinAngle": 27,
-        "braces": {"step": 5, "distance": 3.6, "neighbours": 2, "diameter": 0.5, "cross": true, "ends": false, "levels": 1}}
+        "braces": {"step": 5, "distance": 3.6, "neighbours": 2, "diameter": 0.5, "cross": true, "ends": false, "gap": 2.5}}
     }
   ]
 }

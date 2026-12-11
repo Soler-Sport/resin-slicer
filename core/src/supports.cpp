@@ -114,6 +114,7 @@ void readPreset(const Json& j, AutoSupportPreset& p) {
       p.brace.cross = b->boolean("cross", p.brace.cross);
       p.brace.ends = b->boolean("ends", p.brace.ends);
       p.brace.levels = static_cast<int>(b->num("levels", p.brace.levels));
+      p.brace.gapZ = b->num("gap", p.brace.gapZ);
     }
   }
 }
@@ -847,7 +848,7 @@ SupportCatalog defaultSupportCatalog() {
   SupportSize oleg = makeSize("oleg", "Олежка", 0.2, kOlegBaseD, 0.25, 1.0);
   oleg.tipD = oleg.columnD = 0.7;
   oleg.tipLength = 1.3;
-  oleg.breakD = 0;  // a plain cone; wheels get a ball (olegWheel)
+  oleg.breakD = 0;  // the trees give each point its break point (olegSize)
   c.sizes.push_back(oleg);
   // thresholds and spacings picked on projects kept out of the training (build_m/fit_learned.ps1; Олежка: the
   // validation half of build_m/lys_eval_*.txt, tools/lychee_eval.py)
@@ -1393,6 +1394,24 @@ std::vector<Support> makeBraces(const Mesh& model, const std::vector<Support>& s
       s.base = b;
       out.push_back(s);
     };
+    if (o.cross && o.gapZ > 0) {  // Xs apart, the last one ending at the top of the pair
+      auto x = [&](double za, double zb) {
+        bar(za, zb);
+        bar(zb, za);
+      };
+      const bool any = o.levels <= 0;
+      double end = zlo;
+      int n = 0;
+      for (double z = zlo; z + o.stepZ <= zhi + 1e-9 && (any || n < o.levels); z += o.stepZ + o.gapZ, ++n) {
+        x(z, z + o.stepZ);
+        end = z + o.stepZ;
+      }
+      if (n == 0)
+        x(zlo, zhi);
+      else if (zhi - end > o.gapZ && (any || n < o.levels))
+        x(std::max(end + o.gapZ, zhi - o.stepZ), zhi);
+      continue;
+    }
     if (o.cross && levels.size() > 1) {
       if (o.ends) {
         bar(levels.front(), levels.front());
@@ -1498,13 +1517,18 @@ std::vector<Support> bracesLike(const Mesh& model, const std::vector<Support>& c
     }
     levels.push_back(b->tip.z);
   }
-  if (!o.cross) {
-    std::sort(levels.begin(), levels.end());
-    double step = 0;
-    for (size_t k = 1; k < levels.size(); ++k)
-      if (levels[k] - levels[k - 1] > 1e-6 && (step == 0 || levels[k] - levels[k - 1] < step)) step = levels[k] - levels[k - 1];
-    if (step > 0) o.stepZ = step;
-  }
+  std::sort(levels.begin(), levels.end());
+  double step = 0;  // the least rise from one level to the next
+  for (size_t k = 1; k < levels.size(); ++k)
+    if (levels[k] - levels[k - 1] > 1e-6 && (step == 0 || levels[k] - levels[k - 1] < step)) step = levels[k] - levels[k - 1];
+  if (!o.cross && step > 0) o.stepZ = step;
+  // crossed with bare column between the Xs (an X's two bars start at its two ends: those levels are one step apart)
+  std::vector<double> starts;
+  for (const Support* b : old) starts.push_back(std::min(b->tip.z, b->base.z));
+  std::sort(starts.begin(), starts.end());
+  for (size_t k = 1; o.cross && k < starts.size(); ++k)
+    if (const double pitch = starts[k] - starts[k - 1]; pitch > o.stepZ + 1e-6 && (o.gapZ == 0 || pitch - o.stepZ < o.gapZ))
+      o.gapZ = pitch - o.stepZ;
   o.maxDistance = 1e9;
   o.neighbours = 1;
   o.only = {a, c};
@@ -2034,17 +2058,20 @@ double learnedScore(LearnedSet set, const std::array<float, kCandidateFeatures>&
 std::array<double, kOlegValues> olegValues(const std::array<float, kCandidateFeatures>& f) {
   return {learnedScore(LearnedSet::Oleg, f), treesSum(kOlegContactBase, kOlegContactRoots, kOlegContactNodes, f),
           treesSum(kOlegTipBase, kOlegTipRoots, kOlegTipNodes, f),
-          treesSum(kOlegTipLengthBase, kOlegTipLengthRoots, kOlegTipLengthNodes, f)};
+          treesSum(kOlegTipLengthBase, kOlegTipLengthRoots, kOlegTipLengthNodes, f),
+          sigmoid(treesSum(kOlegBreakBase, kOlegBreakRoots, kOlegBreakNodes, f)),
+          treesSum(kOlegBreakDBase, kOlegBreakDRoots, kOlegBreakDNodes, f)};
 }
 
 SupportSize olegSize(const std::array<float, kCandidateFeatures>& f, SupportSize base) {
   // what people use stays within these, mm: the trees hardly leave them, the bounds only guard
-  constexpr double kContact[2] = {0.1, 0.6}, kTip[2] = {0.3, 2.0}, kTipLength[2] = {0.5, 4.0};
+  constexpr double kContact[2] = {0.1, 0.6}, kTip[2] = {0.3, 2.0}, kTipLength[2] = {0.5, 4.0}, kBreak[2] = {0.2, 0.6};
   const std::array<double, kOlegValues> v = olegValues(f);
   base.contactD = std::clamp(v[1], kContact[0], kContact[1]);
   base.tipD = std::clamp(v[2], kTip[0], kTip[1]);
   base.columnD = base.tipD;  // the column of Lychee is as thick as the tip
   base.tipLength = std::clamp(v[3], kTipLength[0], kTipLength[1]);
+  base.breakD = v[4] >= 0.5 ? std::clamp(v[5], kBreak[0], kBreak[1]) : 0;
   return base;
 }
 
@@ -2053,22 +2080,6 @@ OlegCheck olegCheck() {
   std::copy(std::begin(kOlegCheckFeatures), std::end(kOlegCheckFeatures), c.features.begin());
   std::copy(std::begin(kOlegCheckScores), std::end(kOlegCheckScores), c.expected.begin());
   return c;
-}
-
-bool olegWheel(const Mesh& model) {
-  const Box b = model.bounds();
-  const Vec3 s = b.size(), c = (b.mn + b.mx) * 0.5;
-  // the thin side is the axle; the other two make the disc
-  const Vec3 across = s.x <= s.y && s.x <= s.z ? Vec3{0, 1, 1} : s.y <= s.z ? Vec3{1, 0, 1} : Vec3{1, 1, 0};
-  const double big = std::max({s.x * across.x, s.y * across.y, s.z * across.z});
-  const double other = s.x * across.x + s.y * across.y + s.z * across.z - big;
-  if (big < kOlegWheelD || other < kOlegWheelSquare * big) return false;
-  double far = 0;
-  for (const Vec3& v : model.v) {
-    const Vec3 d = v - c;
-    far = std::max(far, d.x * d.x * across.x + d.y * d.y * across.y + d.z * d.z * across.z);
-  }
-  return std::sqrt(far) <= kOlegWheelRound * big / 2;
 }
 
 std::vector<SupportPoint> learnedSupportPoints(const Mesh& model, const LearnedOptions& o, const AutoSupportPreset& preset,
@@ -2105,8 +2116,6 @@ std::vector<SupportPoint> learnedSupportPoints(const Mesh& model, const LearnedO
     }
     if (ctl && ctl->cancel) return {};
   }
-  if (o.set == LearnedSet::Oleg && olegWheel(model))
-    for (SupportPoint& p : pts) p.size.breakD = kOlegWheelBreakD;
   return pts;
 }
 

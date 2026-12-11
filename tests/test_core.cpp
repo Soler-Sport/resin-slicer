@@ -1829,25 +1829,13 @@ TEST(oleg_reproducible) {
   const std::vector<SupportPoint> a = findSupportPoints(m, *p, cat, 0.05), b = findSupportPoints(m, *p, cat, 0.05);
   CHECK(!a.empty() && a.size() == b.size());
   for (size_t i = 0; i < a.size() && i < b.size(); ++i)
-    CHECK(length(a[i].p - b[i].p) == 0 && a[i].size.contactD == b[i].size.contactD && a[i].size.tipD == b[i].size.tipD);
+    CHECK(length(a[i].p - b[i].p) == 0 && a[i].size.contactD == b[i].size.contactD && a[i].size.tipD == b[i].size.tipD &&
+          a[i].size.breakD == b[i].size.breakD);
   for (const SupportPoint& q : a) CHECK(q.size.contactD >= 0.1 && q.size.contactD <= 0.6 && q.n.z < 0);
-  // the column of Lychee is as thick as the tip, the base what people put
-  for (const SupportPoint& q : a) CHECK(q.size.columnD <= q.size.tipD + 1e-9 && q.size.baseD == kOlegBaseD && q.size.breakD == 0);
-}
-
-TEST(oleg_puts_a_break_point_only_on_wheels) {
-  CHECK(olegWheel(makePrimitive(PrimitiveKind::Cylinder, 30, 30, 10)));   // a wheel lying flat
-  Mesh standing = makePrimitive(PrimitiveKind::Cylinder, 30, 30, 10);
-  standing.transform(Mat3::rotationX(90));
-  CHECK(olegWheel(standing));                                             // and standing
-  CHECK(!olegWheel(makePrimitive(PrimitiveKind::Cylinder, 12, 12, 5)));   // too small
-  CHECK(!olegWheel(Mesh::makeBox(30, 30, 10)));                           // a square plate
-  CHECK(!olegWheel(Mesh::makeBox(4, 4, 14)));                             // a track link
-  const SupportCatalog cat = defaultSupportCatalog();
-  const AutoSupportPreset* p = cat.preset("oleg");
-  if (!p) return;
-  for (const SupportPoint& q : findSupportPoints(makePrimitive(PrimitiveKind::Cylinder, 30, 30, 10), *p, cat, 0.05))
-    CHECK(q.size.breakD == kOlegWheelBreakD);
+  // the column of Lychee is as thick as the tip, the base what people put, a break point none or what people use
+  for (const SupportPoint& q : a)
+    CHECK(q.size.columnD <= q.size.tipD + 1e-9 && q.size.baseD == kOlegBaseD &&
+          (q.size.breakD == 0 || (q.size.breakD >= 0.2 && q.size.breakD <= 0.6)));
 }
 
 TEST(support_geometry_is_closed) {
@@ -1995,12 +1983,27 @@ TEST(braces_join_neighbouring_columns) {
   CHECK(supportMesh(all).volume() > supportMesh(two).volume());
 }
 
-TEST(braces_as_people_put_them_one_x_at_the_foot) {
+TEST(braces_as_people_put_them_xs_up_the_column) {
   const Mesh none;
-  // Олежка's braces: one X 5 mm high over the base cone, no level bars
+  // Олежка's braces: Xs 5 mm high, 2.5 mm apart, from over the base cone up the column, the last one ending at its
+  // top; no level bars
   const std::vector<Support> b = makeBraces(none, {testPillar(0, 0, 20), testPillar(2, 0, 20)}, olegBraces());
-  CHECK(b.size() == 2);
-  for (const Support& s : b) CHECK(std::fabs(std::fabs(s.tip.z - s.base.z) - 5) < 1e-9 && s.size.columnD == 0.5 && s.tip.z < 8);
+  CHECK(b.size() == 6);
+  std::vector<double> lows;
+  double top = 0;
+  for (const Support& s : b) {
+    CHECK(std::fabs(s.tip.z - s.base.z) > 1 && s.size.columnD == 0.5);
+    lows.push_back(std::min(s.tip.z, s.base.z));
+    top = std::max({top, s.tip.z, s.base.z});
+  }
+  std::sort(lows.begin(), lows.end());
+  CHECK(std::fabs(lows[2] - lows[0] - 7.5) < 1e-9 && top > 19);
+  // made anew when the model is lifted (the columns 2 mm taller), they keep that gap: still two Xs and the top one
+  std::vector<Support> all = {testPillar(0, 0, 20), testPillar(2, 0, 20)};
+  all.insert(all.end(), b.begin(), b.end());
+  size_t bars = 0;
+  for (const Support& s : liftSupports(none, all, 2)) bars += s.brace;
+  CHECK(bars == 6);
 }
 
 TEST(straight_tips_stand_as_upright_as_the_model_lets_them) {

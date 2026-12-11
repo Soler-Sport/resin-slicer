@@ -22,6 +22,7 @@ struct LycheeSupport {
   bool brace = false;     // a bar between two supports: from `tip` to `base`
   bool mini = false;      // a short support between two near faces of the model
   double contactD = 0.3, tipD = 0.5, tipLength = 1;
+  double breakD = 0;      // the break point of the tip (settings.tip.breakPoint), 0: none
   double baseCone = 1.5;  // height of the cone from the base disc up to the column (`joinCone`)
   double baseD = 5, baseH = 0.35, kneeHeight = 0.5;  // kneeHeight: where a leaning column turns down, above the plate
   double baseTipContactD = 0.3, baseTipD = 0.5, baseTipLength = 1;

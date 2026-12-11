@@ -479,7 +479,7 @@ int cmdLysCand(const char* list, const std::string& out) {
   if (fresh) {
     cand << "model,label";
     for (int i = 0; i < kCandidateFeatures; ++i) cand << ",f" << i;
-    cand << ",contactD,tipD,tipLength,baseD,onModel\n";
+    cand << ",contactD,tipD,tipLength,baseD,onModel,breakD\n";
     models << "file,object,model,tris,tips,candidates,positives\n";
   } else {
     std::ifstream d(u8Path(modelsCsv));
@@ -511,9 +511,9 @@ int cmdLysCand(const char* list, const std::string& out) {
       for (float f : cs[i].f) rows << ',' << f;
       if (nearest)
         rows << ',' << nearest->size.contactD << ',' << nearest->size.tipD << ',' << nearest->size.tipLength << ','
-             << nearest->size.baseD << ',' << (nearest->onModel ? 1 : 0) << '\n';
+             << nearest->size.baseD << ',' << (nearest->onModel ? 1 : 0) << ',' << nearest->size.breakD << '\n';
       else
-        rows << ",,,,,\n";
+        rows << ",,,,,,\n";
     }
     cand << rows.str();
     std::string name = o.name;
@@ -543,7 +543,7 @@ int cmdLysLinks(const char* list, const std::string& out, const char* presetId) 
   const bool fresh = !std::filesystem::exists(u8Path(modelsCsv));
   std::ofstream links(u8Path(linksCsv), std::ios::app), models(u8Path(modelsCsv), std::ios::app);
   if (fresh) {
-    links << "file,object,kind,a,b,zlo,zhi,horiz,d,tipDist,aOnPlate,bOnPlate\n";
+    links << "file,object,kind,a,b,zlo,zhi,horiz,d,tipDist,aOnPlate,bOnPlate,aTop,bTop\n";
     models << "file,object,tris,sz,supports,onPlate,onModel,joined,braces\n";
   }
   return forEachLycheeModel(list, modelsCsv.c_str(), [&](const std::string& path, const LycheeObject& o, const Mesh& m,
@@ -583,11 +583,12 @@ int cmdLysLinks(const char* list, const std::string& out, const char* presetId) 
       }
       const Vec3 lo = s.tip.z < s.base.z ? s.tip : s.base, hi = s.tip.z < s.base.z ? s.base : s.tip;
       auto plate = [&](long i) { return i >= 0 && !sup[static_cast<size_t>(i)].onModel && !sup[static_cast<size_t>(i)].joined ? 1 : 0; };
+      auto top = [&](long i) { return i >= 0 ? sup[static_cast<size_t>(i)].knee.z : -1.0; };  // where its column ends
       char row[256];
-      std::snprintf(row, sizeof row, ",%s,%ld,%ld,%.3f,%.3f,%.3f,%.3f,%.3f,%d,%d\n", s.brace ? "brace" : "joined", a, b,
+      std::snprintf(row, sizeof row, ",%s,%ld,%ld,%.3f,%.3f,%.3f,%.3f,%.3f,%d,%d,%.3f,%.3f\n", s.brace ? "brace" : "joined", a, b,
                     lo.z, hi.z, std::hypot(s.tip.x - s.base.x, s.tip.y - s.base.y), s.size.tipD,
                     a >= 0 && b >= 0 ? length(sup[static_cast<size_t>(a)].tip - sup[static_cast<size_t>(b)].tip) : -1.0,
-                    plate(a), plate(b));
+                    plate(a), plate(b), top(a), top(b));
       rows << key << row;
     }
     links << rows.str();

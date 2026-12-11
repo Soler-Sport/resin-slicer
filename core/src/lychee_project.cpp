@@ -28,7 +28,7 @@
 //     plate, x and y from the model's position, in a frame turned by rotation.z (a model turned half round has its
 //     bases stored mirrored through its position); mesh coordinates when isBaseTip (a lower tip along baseNormal, settings.baseTip.length)
 //     and for a brace (parentTipId set: a bar from tip to base); mini; settings.tip {pointDiameter, diameter,
-//     length}, settings.base {diameter, length, joinLength: where a leaning column turns straight down},
+//     length, breakPoint}, settings.base {diameter, length, joinLength: where a leaning column turns straight down},
 //     settings.baseTip {pointDiameter, diameter, length}. The column is as thick as settings.tip.diameter.
 // All of this was checked against models exported from Lychee with their supports (see README).
 namespace rs {
@@ -131,6 +131,7 @@ bool readSupport(const Json& j, LycheeSupport& s) {
   s.contactD = size(tip, "pointDiameter", s.contactD, 0.02, 20);
   s.tipD = size(tip, "diameter", s.tipD, 0.05, 20);
   s.tipLength = size(tip, "length", s.tipLength, 0.01, 100);
+  s.breakD = size(tip, "breakPoint", 0, 0, 20);
   s.baseD = size(base, "diameter", s.baseD, 0.1, 200);
   s.baseH = size(base, "length", s.baseH, 0.01, 50);
   s.kneeHeight = size(base, "joinLength", s.kneeHeight, 0, 2000);
@@ -455,7 +456,7 @@ std::vector<Support> lycheeSupports(const LycheeObject& o, const Vec3& shift) {
     s.size.baseD = l.baseD;
     s.size.baseH = l.baseH;
     s.size.coneH = l.baseCone;
-    s.size.breakD = 0;  // the tips of Lychee have no ball
+    s.size.breakD = l.breakD;  // as loadLycheeSettings reads the breakPoint of a size
     s.size.coneStart = 0.5;  // fitted to exports of Lychee
     s.size.baseTipContactD = l.baseTipContactD;
     s.size.baseTipD = l.baseTipD;

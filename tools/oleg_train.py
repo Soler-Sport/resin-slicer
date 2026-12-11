@@ -7,7 +7,8 @@ recent ones, whose supports are set the way people set them now.
 
 One classifier saying how likely people put a tip at a candidate point (all categories together: the features of
 the whole model tell a wheel from the rest), and regressors for the size of the support people put there (contact
-and tip diameters, tip length), trained on the points that have a tip. Gradient-boosted trees written as C++
+and tip diameters, tip length), trained on the points that have a tip, and whether that tip gets a break point and how
+wide (a classifier and a regressor on the tips that have one). Gradient-boosted trees written as C++
 arrays (core/src/oleg_model.inc), read by learnedSupportPoints with LearnedSet::Oleg. The file also holds one
 candidate with the scores these trees give it here, which the tests check the C++ side against.
 """
@@ -71,9 +72,27 @@ def main() -> None:
         parts.append(export(reg, name))
         regs.append(reg)
 
+    # the break point (lyscand's breakD, 0: none): whether people give the tip one, then how wide it is
+    has, thas = pos["breakD"] > 0, tpos["breakD"] > 0
+    brk = HistGradientBoostingClassifier(max_iter=200, max_depth=6, learning_rate=0.1, l2_regularization=1.0,
+                                         early_stopping=True, validation_fraction=0.1, random_state=SEED)
+    brk.fit(pos[FEATURES], has)
+    pb = brk.predict_proba(tpos[FEATURES])[:, 1]
+    print(f"break point: test AUC {roc_auc_score(thas, pb):.3f}, right {((pb >= 0.5) == thas).mean():.3f} "
+          f"(the majority alone: {max(thas.mean(), 1 - thas.mean()):.3f}), share {thas.mean():.3f}")
+    parts.append(export(brk, "OlegBreak"))
+    breg = HistGradientBoostingRegressor(max_iter=150, max_depth=6, learning_rate=0.1, l2_regularization=1.0,
+                                         early_stopping=True, validation_fraction=0.1, random_state=SEED)
+    breg.fit(pos.loc[has, FEATURES], pos.loc[has, "breakD"])
+    err = np.abs(breg.predict(tpos.loc[thas, FEATURES]) - tpos.loc[thas, "breakD"]).mean()
+    print(f"breakD: test mean error {err:.3f} mm (the median alone: "
+          f"{np.abs(tpos.loc[thas, 'breakD'] - pos.loc[has, 'breakD'].median()).mean():.3f})")
+    parts.append(export(breg, "OlegBreakD"))
+
     # one positive of the test set: the C++ trees must give it the same scores
     row = tpos[FEATURES].iloc[[len(tpos) // 2]]
-    vals = [float(clf.predict_proba(row)[0, 1])] + [float(r.predict(row)[0]) for r in regs]
+    vals = ([float(clf.predict_proba(row)[0, 1])] + [float(r.predict(row)[0]) for r in regs] +
+            [float(brk.predict_proba(row)[0, 1]), float(breg.predict(row)[0])])
     parts.append("constexpr float kOlegCheckFeatures[] = {" + ", ".join(f"{v!r}f" for v in row.iloc[0]) + "};\n"
                  "constexpr double kOlegCheckScores[] = {" + ", ".join(map(repr, vals)) + "};")
     with open(out, "w", encoding="utf-8", newline="\n") as f:

@@ -49,6 +49,8 @@ struct BraceOptions {
   bool cross = true;        // diagonals between levels (an X) instead of a bar at every level
   bool ends = true;         // crossed: a bar at the lowest and the highest level too
   int levels = 0;           // at most this many gaps between levels, from the lowest one (0: up the whole column)
+  // crossed: this much bare column between one X and the next, mm; the last X then ends at the top (0: one on another)
+  double gapZ = 0;
   double diameter = 0.8;    // thickness of the bars, mm
   // When not empty: only these supports (indices into the list given) are joined, among themselves; the others
   // still stand in the way of a bar.
@@ -162,14 +164,10 @@ enum class LearnedSet { Wheels, Other, Oleg };
 // Олежка's preset: the least likelihood of a tip and the spacing of its points, mm (also in data/supports/supports.json)
 inline constexpr double kOlegThreshold = 0.4, kOlegSpacing = 0.8;
 inline constexpr double kOlegBaseD = 3.5;  // the base people put, mm: the median of the 2026 projects
-// People give tips a break point only on wheels (build_m/lys_sample: discs 17 mm and wider, 0.35 mm the usual ball);
-// a wheel here: the two larger box sides within 10%, nothing farther from the box centre across them than 1.15 of the
-// half side, the larger side at least 15 mm. Other models get a plain cone.
-inline constexpr double kOlegWheelD = 15, kOlegWheelSquare = 0.9, kOlegWheelRound = 1.15, kOlegWheelBreakD = 0.35;
-bool olegWheel(const Mesh& model);
 // How people tie supports in the 2026 projects (rs_cli lyslinks; also in data/supports/supports.json): a tip about 1 mm
 // from a lower one leans onto its column, 27 degrees from the vertical (medians); a braced pair of columns (1.7 mm apart,
-// 3.6 at most) gets one X 5 mm high near its foot, bars 0.5 mm thick, each column with 2 neighbours.
+// 3.6 at most) gets Xs 5 mm high from near its foot up to the top of the shorter column, 2.5 mm apart (an X every 7.5
+// mm, the last one ending at the top), bars 0.5 mm thick, each column with 2 neighbours.
 inline constexpr double kOlegJoinTips = 1.0, kOlegJoinAngle = 27;
 inline BraceOptions olegBraces() {
   BraceOptions o;
@@ -178,7 +176,7 @@ inline BraceOptions olegBraces() {
   o.neighbours = 2;
   o.diameter = 0.5;
   o.ends = false;
-  o.levels = 1;
+  o.gapZ = 2.5;
   return o;
 }
 struct LearnedOptions {
@@ -187,15 +185,16 @@ struct LearnedOptions {
   double spacing = 1.0;    // no two points closer, mm
   SupportSize size;        // of the points placed (with Oleg: what it does not predict)
 };
-// The size Олежка gives a support at a candidate: `base` with the contact and tip diameters and the tip length people
-// use there (the base, which the trees do not tell better than one value for all, stays).
+// The size Олежка gives a support at a candidate: `base` with the contact and tip diameters, the tip length and the
+// break point (none where people would give the tip none) people use there (the base, which the trees do not tell
+// better than one value for all, stays).
 SupportSize olegSize(const std::array<float, kCandidateFeatures>& f, SupportSize base);
 LearnedSet learnedSet(const std::string& name);  // "wheels", "oleg", else Other
 // How likely people put a tip at a candidate, 0..1.
 double learnedScore(LearnedSet set, const std::array<float, kCandidateFeatures>& f);
 // What the trees of Олежка give a candidate: the likelihood of a tip, then the contact and tip diameters and the tip
-// length, mm (unbounded, as trained).
-inline constexpr size_t kOlegValues = 4;
+// length, mm (unbounded, as trained), the likelihood the tip has a break point, 0..1, and its diameter, mm.
+inline constexpr size_t kOlegValues = 6;
 std::array<double, kOlegValues> olegValues(const std::array<float, kCandidateFeatures>& f);
 // One candidate and the values the training gave it, for the tests to check the trees against.
 struct OlegCheck {
