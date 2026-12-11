@@ -356,6 +356,9 @@ bool loadMesh(const std::string& path, Mesh& out, std::string& err) {
   if (e == "obj") return loadOBJ(path, out, err);
   if (e == "ply") return loadPLY(path, out, err);
   if (e == "3mf") return load3MF(path, out, err);
+#ifdef RS_WITH_OCCT
+  if (e == "step" || e == "stp") return loadSTEP(path, out, err);
+#endif
   err = "unsupported model format: ." + e;
   return false;
 }

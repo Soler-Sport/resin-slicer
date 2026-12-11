@@ -18,6 +18,13 @@ option(RS_BUILD_TESTS "Build the test suite" ON)
 
 find_package(Threads REQUIRED)
 
+# STEP import through OpenCASCADE, when it is installed (build_msvc.bat points at C:\Tools\occt-8.0.2); without it the
+# build stays as it was and .step/.stp are not offered.
+option(RS_WITH_OCCT "STEP import through OpenCASCADE, if found" ON)
+if(RS_WITH_OCCT)
+  find_package(OpenCASCADE CONFIG QUIET)
+endif()
+
 add_subdirectory(core)
 add_subdirectory(cli)
 
