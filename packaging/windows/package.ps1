@@ -5,6 +5,7 @@
 #   powershell -NoProfile -ExecutionPolicy Bypass -File packaging\windows\package.ps1 -Channel nightly
 param([Parameter(Mandatory = $true)][string]$Channel)
 $ErrorActionPreference = 'Stop'
+[Console]::OutputEncoding = [Text.Encoding]::UTF8  # git writes UTF-8: a Cyrillic commit title would come in garbled
 Set-Location (Join-Path $PSScriptRoot '..\..')
 
 $name = "resin-slicer-$Channel-windows-x64"
