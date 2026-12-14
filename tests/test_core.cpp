@@ -35,6 +35,11 @@
 #include "rs/vuf.h"
 #include "test_main.h"
 
+#ifdef RS_WITH_OCCT
+#include <BRepPrimAPI_MakeBox.hxx>
+#include <STEPControl_Writer.hxx>
+#endif
+
 using namespace rs;
 
 namespace {
@@ -221,6 +226,29 @@ TEST(utf8_file_names) {
   Mesh r;
   CHECK(loadMesh(path, r, err) && r.t.size() == 12);
   std::filesystem::remove(fsPath(path));
+}
+
+// A STEP file in inches comes in at its size in millimetres; a build without OpenCASCADE refuses .step plainly.
+TEST(step_load_in_millimetres) {
+  const std::string path = tempPath("box.step");
+  std::string err;
+  Mesh m;
+#ifdef RS_WITH_OCCT
+  STEPControl_Writer w;
+  DESTEP_Parameters params;
+  params.WriteUnit = UnitsMethods_LengthUnit_Inch;
+  CHECK(w.Transfer(BRepPrimAPI_MakeBox(10, 20, 30).Shape(), STEPControl_AsIs, params) == IFSelect_RetDone);
+  CHECK(w.Write(path.c_str()) == IFSelect_RetDone);
+  CHECK(loadMesh(path, m, err));
+  const Vec3 s = m.bounds().size();
+  CHECK(std::fabs(s.x - 10) < 1e-4 && std::fabs(s.y - 20) < 1e-4 && std::fabs(s.z - 30) < 1e-4);
+  CHECK(std::fabs(m.volume() - 6000) < 1e-3);  // closed and facing outwards
+  CHECK(!loadMesh(tempPath("missing.stp"), m, err));
+#else
+  std::ofstream(path) << "ISO-10303-21;\n";
+  CHECK(!loadMesh(path, m, err) && err.find("unsupported") != std::string::npos);
+#endif
+  std::remove(path.c_str());
 }
 
 TEST(obj_and_ply_load) {

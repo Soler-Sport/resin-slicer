@@ -1,6 +1,10 @@
 add_executable(rs_tests test_core.cpp)
 target_link_libraries(rs_tests PRIVATE rs_core)
 target_include_directories(rs_tests PRIVATE ${CMAKE_SOURCE_DIR}/core/src)
+if(RS_WITH_OCCT AND OpenCASCADE_FOUND)  # the STEP test writes its own file with OpenCASCADE
+  target_include_directories(rs_tests PRIVATE ${OpenCASCADE_INCLUDE_DIR})
+  target_link_libraries(rs_tests PRIVATE TKDESTEP TKPrim TKXSBase TKBRep TKernel)
+endif()
 # The native-slicer sample used for byte-level regression lives next to the Python tools.
 target_compile_definitions(rs_tests PRIVATE RS_SAMPLE_DIR="${CMAKE_SOURCE_DIR}/.." RS_DATA_DIR="${CMAKE_SOURCE_DIR}/data")
 # One binary, several ctest entries (parallel under ctest -j); rs_tests_groups fails if a group is missing or empty.

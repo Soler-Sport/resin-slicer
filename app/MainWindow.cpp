@@ -177,9 +177,18 @@ Loaded decodeModelSafe(const QString& path) {
   }
 }
 
+// STEP is offered only by builds with OpenCASCADE (core/CMakeLists.txt)
+#ifdef RS_WITH_OCCT
+#define RS_STEP_GLOBS " *.step *.stp"
+#define RS_STEP_NAME ", STEP"
+#else
+#define RS_STEP_GLOBS ""
+#define RS_STEP_NAME ""
+#endif
+
 // Files stay as they are; a folder stands for every model file directly inside it.
 QStringList expandPaths(const QStringList& in) {
-  static const QStringList filters = {"*.stl", "*.obj", "*.3mf", "*.ply"};
+  static const QStringList filters = QString("*.stl *.obj *.3mf *.ply" RS_STEP_GLOBS).split(' ');
   QStringList out;
   for (const QString& p : in) {
     const QFileInfo fi(p);
@@ -1691,7 +1700,7 @@ void MainWindow::buildCommands() {
     if (!need()) return;
     const int i = scene_.selected();
     const QString path = QFileDialog::getOpenFileName(this, u8("Заменить модель"), state_.lastDir,
-                                                      u8("Модели (*.stl *.obj *.3mf *.ply)"));
+                                                      u8("Модели (*.stl *.obj *.3mf *.ply" RS_STEP_GLOBS ")"));
     if (path.isEmpty() || i < 0 || i >= scene_.count()) return;
     state_.lastDir = QFileInfo(path).absolutePath();
     rs::Mesh mesh;
@@ -3420,7 +3429,7 @@ int MainWindow::loadModels(const QStringList& given) {
   if (paths.isEmpty()) return 0;
   const QStringList files = expandPaths(paths);
   if (files.isEmpty()) {
-    statusBar()->showMessage(u8("Модели не найдены (STL, OBJ, 3MF, PLY, CHITUBOX, Lychee)"), 5000);
+    statusBar()->showMessage(u8("Модели не найдены (STL, OBJ, 3MF, PLY" RS_STEP_NAME ", CHITUBOX, Lychee)"), 5000);
     return 0;
   }
   if (load_) {  // more files while loading: they join the queue
@@ -3598,7 +3607,7 @@ void MainWindow::finishLoading() {
 void MainWindow::openFiles() {
   const QStringList files = QFileDialog::getOpenFileNames(
       this, u8("Открыть модели"), state_.lastDir,
-      u8("Модели и проекты (*.stl *.obj *.3mf *.ply *.rsproj *.chitubox *.lys *.ctb *.goo);;Проект CHITUBOX (*.chitubox);;"
+      u8("Модели и проекты (*.stl *.obj *.3mf *.ply" RS_STEP_GLOBS " *.rsproj *.chitubox *.lys *.ctb *.goo);;Проект CHITUBOX (*.chitubox);;"
          "Проект Lychee (*.lys);;Файлы нарезки (*.ctb *.goo);;Все файлы (*)"));
   if (files.isEmpty()) return;
   loadModels(files);
