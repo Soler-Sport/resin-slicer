@@ -18,6 +18,8 @@ struct GooInfo {
   bool mirrorX = false, mirrorY = false;
   double dispW = 0, dispH = 0, dispZ = 0;
   double layerHeight = 0, exposure = 0, bottomExposure = 0, lightOff = 0;
+  double liftHeight = 0, liftSpeed = 0, retractHeight = 0, retractSpeed = 0;  // normal layers, first stage
+  std::vector<uint8_t> bigPreview565;  // kBigPreview squared, little-endian RGB565
   bool delayWait = false;
   uint32_t bottomLayers = 0;
   int transition = 0;

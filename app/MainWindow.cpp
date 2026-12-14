@@ -3414,6 +3414,7 @@ int MainWindow::loadModels(const QStringList& given) {
   QStringList paths;
   for (const QString& p : given) {
     if (p.endsWith(".rsproj", Qt::CaseInsensitive)) openProject(p);
+    else if (SliceFileView::isSliceFile(p)) openSliceFile(p);
     else paths << p;
   }
   if (paths.isEmpty()) return 0;
@@ -3597,11 +3598,25 @@ void MainWindow::finishLoading() {
 void MainWindow::openFiles() {
   const QStringList files = QFileDialog::getOpenFileNames(
       this, u8("Открыть модели"), state_.lastDir,
-      u8("Модели и проекты (*.stl *.obj *.3mf *.ply *.rsproj *.chitubox *.lys);;Проект CHITUBOX (*.chitubox);;"
-         "Проект Lychee (*.lys);;Все файлы (*)"));
+      u8("Модели и проекты (*.stl *.obj *.3mf *.ply *.rsproj *.chitubox *.lys *.ctb *.goo);;Проект CHITUBOX (*.chitubox);;"
+         "Проект Lychee (*.lys);;Файлы нарезки (*.ctb *.goo);;Все файлы (*)"));
   if (files.isEmpty()) return;
   loadModels(files);
   state_.save();
+}
+
+void MainWindow::openSliceFile(const QString& path) {
+  auto* v = new SliceFileView(path, this);
+  if (!v->error().isEmpty()) {
+    warn(u8("Не удалось открыть файл нарезки"), v->error());
+    delete v;
+    return;
+  }
+  if (scripted_) {  // smoke runs never take the focus or show on screen
+    v->setAttribute(Qt::WA_ShowWithoutActivating);
+    v->move(-20000, -20000);
+  }
+  v->show();
 }
 
 void MainWindow::openFolder() {

@@ -35,6 +35,8 @@ void ctbCrypt(uint32_t seed, uint32_t layerIndex, uint8_t* data, size_t size);
 
 // 15-bit colour runs used by the embedded previews.
 std::vector<uint8_t> ctbEncodePreview(const std::vector<uint8_t>& rgb888, int width, int height);
+// Back to RGB888 (width*height*3); false when the runs do not fill the image exactly.
+bool ctbDecodePreview(const uint8_t* data, size_t size, int width, int height, std::vector<uint8_t>& rgb888);
 
 struct CtbLayer {
   LayerParams params;
@@ -62,7 +64,10 @@ struct CtbInfo {
   uint32_t xres = 0, yres = 0, layerCount = 0, bottomLayers = 0, transition = 0, xorKey = 0, printSeconds = 0;
   float layerHeight = 0, exposure = 0, bottomExposure = 0, displayW = 0, displayH = 0, machineZ = 0;
   float milliliters = 0, grams = 0;
+  float liftHeight = 0, liftSpeed = 0, retractSpeed = 0, bottomLiftHeight = 0, bottomLiftSpeed = 0, lightOff = 0;
   std::string machineName;
+  int previewW = 0, previewH = 0;
+  std::vector<uint8_t> previewRgb;  // the large preview, RGB888; empty when it cannot be decoded
   struct Layer {
     uint32_t defOffset = 0, dataOffset = 0, dataSize = 0;
     float z = 0, exposure = 0, areaMm2 = 0;
