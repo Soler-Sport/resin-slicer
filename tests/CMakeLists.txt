@@ -57,7 +57,8 @@ if(RS_BUILD_APP)
 
     # input helpers of the GUI on real widgets, drawn off-screen
     find_package(Qt6 COMPONENTS Widgets QUIET)
-    add_executable(rs_widget_tests test_widgets.cpp ${CMAKE_SOURCE_DIR}/app/QuickActions.cpp)
+    add_executable(rs_widget_tests test_widgets.cpp ${CMAKE_SOURCE_DIR}/app/QuickActions.cpp
+                   ${CMAKE_SOURCE_DIR}/app/ParamHint.cpp ${CMAKE_SOURCE_DIR}/app/SupportDiagram.cpp)
     set_target_properties(rs_widget_tests PROPERTIES AUTOMOC ON)
     target_link_libraries(rs_widget_tests PRIVATE Qt6::Core Qt6::Gui Qt6::Widgets)
     target_include_directories(rs_widget_tests PRIVATE ${CMAKE_SOURCE_DIR}/app)

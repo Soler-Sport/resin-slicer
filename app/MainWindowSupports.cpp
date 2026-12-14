@@ -2,6 +2,8 @@
 #include "MainWindowUi.h"
 #include "Profile.h"
 
+#include "DialogUi.h"
+#include "ParamHint.h"
 #include "SupportDiagram.h"
 #include "Lang.h"
 
@@ -41,6 +43,7 @@
 #include <QInputDialog>
 #include <QJsonObject>
 #include <QMenu>
+#include <QWidgetAction>
 #include <QMessageBox>
 #include <QMimeData>
 #include <QProcess>
@@ -115,6 +118,26 @@ std::vector<std::pair<QString, QString>> sizeItems(const rs::SupportCatalog& cat
   return own;
 }
 
+// What an auto-support preset does, for the tooltip of its row.
+static QString presetSummary(const rs::AutoSupportPreset& p) {
+  auto yes = [](bool b) { return b ? u8("да") : u8("нет"); };
+  auto steps = [](const std::array<rs::SupportClass, 3>& c) {
+    return QString("%1 / %2 / %3").arg(c[0].spacing).arg(c[1].spacing).arg(c[2].spacing);
+  };
+  QString t = u8("<b>%1</b><br>Острова: %2, шаг %3 мм").arg(QString::fromStdString(p.name).toHtmlEscaped(), yes(p.islands),
+                                                          steps(p.islandClasses));
+  if (p.learned.empty())
+    t += u8("<br>Нависания: %1, круче %2° от вертикали, шаг %3 мм").arg(yes(p.overhangs)).arg(p.ignoreOverhangUnder).arg(steps(p.overhangClasses));
+  else
+    t += u8("<br>Точки: обученная расстановка (%1), порог %2").arg(QString::fromStdString(p.learned)).arg(p.learnedThreshold);
+  t += u8("<br>Стабилизация: %1, плотность %2, угол %3°").arg(yes(p.stabilization)).arg(p.stabilizationDensity).arg(p.stabilizationAngle);
+  t += u8("<br>Наклон колонны до %1 мм · только от платформы: %2").arg(p.searchGround).arg(yes(p.onlyOnGround));
+  t += p.autolift ? u8("<br>Поднять модель на %1 мм").arg(p.liftHeight) : u8("<br>Модель не поднимается");
+  if (p.joinTips > 0) t += u8("<br>Сводит близкие поддержки (до %1 мм)").arg(p.joinTips);
+  if (p.braces) t += u8("<br>Распорки: шаг %1 мм, до %2 мм между колоннами").arg(p.brace.stepZ).arg(p.brace.maxDistance);
+  return t;
+}
+
 QWidget* MainWindow::buildSupportPage(QWidget* header) {
   supportCat_ = rs::defaultSupportCatalog();
   const QString file = QDir(QCoreApplication::applicationDirPath()).filePath("supports/supports.json");
@@ -165,69 +188,42 @@ QWidget* MainWindow::buildSupportPage(QWidget* header) {
   f->setContentsMargins(14, 2, 12, 8);
   f->setSpacing(6);
 
-  // the settings of the automatic supports: a box of their own, folded, next to the button that runs them
-  auto* autoBox = new QGroupBox(u8("Автоподдержки"));
-  autoBox->setCheckable(true);
-  autoBox->setChecked(appSettings().value("supports/autoOpen", false).toBool());
-  auto* autoOuter = new QVBoxLayout(autoBox);
-  autoOuter->setContentsMargins(4, 18, 4, 6);  // the title of the box stands in the top margin
-  auto* autoBody = new QWidget;
-  auto* av = new QVBoxLayout(autoBody);
-  av->setContentsMargins(0, 0, 0, 0);
-  av->setSpacing(4);
-  autoOuter->addWidget(autoBody);
-  autoBody->setVisible(autoBox->isChecked());
-  connect(autoBox, &QGroupBox::toggled, autoBody, [autoBody](bool on) {
-    autoBody->setVisible(on);
-    appSettings().setValue("supports/autoOpen", on);
-  });
-  auto* pr = new QHBoxLayout;
-  pr->addWidget(new QLabel(u8("Набор")));
-  supPreset_ = new QComboBox;
+  // the automatic supports: their presets listed as the print profiles are (pick one, the cursor over a row shows
+  // what it does and its operations); the switches and numbers of a preset are in a window of their own
+  supPreset_ = new QComboBox(page);  // not shown: what the list picks, for the code that runs the supports
+  supPreset_->hide();
   for (const rs::AutoSupportPreset& p : supportCat_.presets)
     supPreset_->addItem(QString::fromStdString(p.name), QString::fromStdString(p.id));
-  pr->addWidget(supPreset_, 1);
-  QToolButton* presetStar = nullptr;
-  QWidget* presetChips = favoriteChips(supPreset_, "preset", presetStar);
-  pr->addWidget(presetStar);
-  av->addLayout(pr);
-  av->addWidget(presetChips);
+  presetList_ = new QListWidget;
+  presetList_->setObjectName("presetList");
+  presetDlg_ = new QDialog(this);
+  presetDlg_->resize(640, 420);
 
   supIslands_ = new QCheckBox(u8("Острова"));
-  supIslands_->setToolTip(u8("Участки слоя, под которыми ничего нет: они висят в воздухе"));
   supOverhangs_ = new QCheckBox(u8("Нависания"));
   supStab_ = new QCheckBox(u8("Стабилизация"));
-  supStab_->setToolTip(u8("Редкие поддержки на крутых поверхностях, чтобы деталь не отрывалась"));
   supGround_ = new QCheckBox(u8("Только от платформы"));
-  supGround_->setToolTip(u8("Не ставить поддержки на саму модель: точки, откуда до платформы не дойти, пропускаются"));
   auto* liftRow = new QWidget;
   auto* lr = new QHBoxLayout(liftRow);
   lr->setContentsMargins(0, 0, 0, 0);
   supLift_ = new QCheckBox(u8("Поднять на"));
-  supLift_->setToolTip(u8("Поднять модель над платформой, чтобы под ней поместились поддержки"));
   supLiftH_ = dspin(0, 50, 0.5, 1, u8(" мм"));
+  for (const auto& [key, w] : {std::pair<const char*, QWidget*>{"islands", supIslands_}, {"overhangs", supOverhangs_},
+                               {"stabilization", supStab_}, {"onlyOnGround", supGround_}, {"lift", supLift_}, {"lift", supLiftH_}})
+    paramhint::attach(key, {w});
   lr->addWidget(supLift_);
   lr->addWidget(supLiftH_, 1);
-  {  // the automatic supports in tabs, as Lychee has them: what is supported, and the numbers of the preset
-    QStringList autoTitles;
-    auto* autoStack = new QStackedWidget;
+  {  // the window of a preset, as the print profile's: its sections (as Lychee has them) on the left
+    std::vector<std::pair<QWidget*, QString>> sections;
     auto tab = [&](const char* title, const std::vector<QWidget*>& first, const std::vector<const char*>& keys) {
-      autoTitles << u8(title);
       auto* w = new QWidget;
-      auto* g = new QGridLayout(w);
-      g->setContentsMargins(0, 2, 0, 0);
-      g->setVerticalSpacing(2);
-      g->setHorizontalSpacing(2);
-      g->setColumnStretch(0, 1);
-      int row = 0;
-      for (QWidget* c : first) g->addWidget(c, row++, 0, 1, 2);
+      FieldGrid g(w);
+      for (QWidget* c : first) g.wide(c);
       for (const char* key : keys)
         for (const PresetField& fld : presetFields()) {
           if (std::string(fld.key) != key) continue;
           auto* b = dspin(fld.lo, fld.hi, fld.step, fld.decimals, u8(fld.suffix));
-          b->setFixedWidth(80);
-          g->addWidget(new QLabel(u8(fld.label)), row, 0);
-          g->addWidget(b, row++, 1);
+          paramhint::attach(key, {b, g.add(u8(fld.label), b)});
           presetBoxes_.push_back({key, b});
           connect(b, &QDoubleSpinBox::valueChanged, this, [this, &fld](double x) {  // the preset keeps it, here and next time
             const std::string id = supPreset_->currentData().toString().toStdString();
@@ -236,8 +232,8 @@ QWidget* MainWindow::buildSupportPage(QWidget* header) {
             appSettings().setValue(QString("supports/preset/%1/%2").arg(QString::fromStdString(id), fld.key), x);
           });
         }
-      g->setRowStretch(row, 1);
-      autoStack->addWidget(w);
+      g.stretch();
+      sections.push_back({w, u8(title)});
     };
     tab("Авто", {supIslands_, supOverhangs_, supStab_, liftRow}, {});
     tab("Структура", {supGround_}, {"searchGround"});
@@ -245,34 +241,15 @@ QWidget* MainWindow::buildSupportPage(QWidget* header) {
     tab("Нависания", {}, {"ignoreOverhangUnder", "overhangMinArea", "overhang0Spacing", "overhang1From",
                           "overhang1Spacing", "overhang2From", "overhang2Spacing"});
     tab("Стабилизация", {}, {"stabilizationDensity", "stabilizationMinArea", "stabilizationAngle"});
-    // the stack is as tall as the shown tab, not the tallest one: hidden tabs are left out of its size
-    auto show = [autoStack](int idx) {
-      for (int i = 0; i < autoStack->count(); ++i)
-        autoStack->widget(i)->setSizePolicy(QSizePolicy::Preferred, i == idx ? QSizePolicy::Preferred : QSizePolicy::Ignored);
-      autoStack->setCurrentIndex(idx);
-      autoStack->adjustSize();
-    };
-    show(0);
-    QWidget* autoTab = wrappingTabs(autoTitles, {}, 3, autoStack, show);
-    auto* reset = new QToolButton;
-    reset->setText(u8("↺"));
-    reset->setToolTip(u8("Вернуть числа пресета как в каталоге"));
-    connect(reset, &QToolButton::clicked, this, [this] {
-      const std::string id = supPreset_->currentData().toString().toStdString();
-      const rs::AutoSupportPreset* def = supportCatDefault_.preset(id);
-      if (!def) return;
-      for (rs::AutoSupportPreset& p : supportCat_.presets) {
-        if (p.id != id) continue;
-        rs::AutoSupportPreset d = *def;
-        for (const PresetField& fld : presetFields()) fld.value(p) = fld.value(d);
-      }
-      QSettings st = appSettings();
-      st.remove(QString("supports/preset/%1").arg(QString::fromStdString(id)));
-      supportPresetChanged();
-    });
-    pr->addWidget(reset);  // next to the preset whose numbers it brings back: the tabs get the whole width
-    av->addWidget(autoTab);
-    av->addWidget(autoStack);
+    auto* done = new QPushButton(u8("Готово"));
+    done->setObjectName("primary");
+    done->setDefault(true);
+    connect(done, &QPushButton::clicked, presetDlg_, &QDialog::accept);
+    auto* dv = new QVBoxLayout(presetDlg_);
+    dv->setContentsMargins(0, 0, 0, 0);
+    dv->setSpacing(0);
+    dv->addWidget(sideNavPages(sections), 1);
+    dv->addWidget(dialogFoot({done}));
   }
 
   // supports by hand
@@ -290,53 +267,51 @@ QWidget* MainWindow::buildSupportPage(QWidget* header) {
                         "Alt+V ставит основания выбранных ровно под кончики, Alt+N сводит выбранные на одно основание."));
   manual->setObjectName("muted");
   manual->setWordWrap(true);
+  // the support sizes, listed as the print profiles are; the numbers of one are in a window of their own
   auto* sr = new QHBoxLayout;
-  sr->addWidget(new QLabel(u8("Профиль")));
-  supSize_ = new QComboBox;
+  auto* sizesTitle = new QLabel(u8("Профили поддержек"));
+  sizesTitle->setObjectName("muted");
+  sr->addWidget(sizesTitle, 1);
+  supSize_ = new QComboBox(page);  // not shown: what the list picks, for the code that builds supports
+  supSize_->hide();
   for (const auto& [name, id] : sizeItems(supportCat_)) supSize_->addItem(name, id);
   supSize_->setCurrentIndex(std::max(0, supSize_->findData(QString("spl1"))));
-  for (QComboBox* c : {supPreset_, supSize_}) {  // a long name must not widen the panel
-    c->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
-    c->setMinimumContentsLength(6);
-  }
-  sr->addWidget(supSize_, 1);
-  QToolButton* sizeStar = nullptr;
-  QWidget* sizeChips = favoriteChips(supSize_, "size", sizeStar);
-  sr->addWidget(sizeStar);
   auto* sizeImport = new QToolButton;
-  sizeImport->setText(QStringLiteral("⤓"));
+  sizeImport->setObjectName("iconBtn");
+  sizeImport->setIcon(makeIcon(Ico::Import, 16));
   sizeImport->setToolTip(u8("Импорт профилей поддержек из Lychee (.lyx)"));
   sr->addWidget(sizeImport);
   connect(sizeImport, &QToolButton::clicked, this, [this] { runCommand("support.importLychee"); });
-  auto* sizeName = new QToolButton;
-  sizeName->setText(QStringLiteral("✎"));
-  sizeName->setToolTip(u8("Переименовать размер"));
-  sr->addWidget(sizeName);
-  connect(sizeName, &QToolButton::clicked, this, [this] {
-    const QString id = supSize_->currentData().toString();
-    bool ok = false;
-    const QString name = QInputDialog::getText(this, u8("Переименовать размер"), u8("Название"), QLineEdit::Normal,
-                                               supSize_->currentText(), &ok).trimmed();
-    if (!ok || name.isEmpty()) return;
-    for (rs::SupportSize& z : supportCat_.sizes)
-      if (z.id == id.toStdString()) z.name = name.toStdString();
-    supSize_->setItemText(supSize_->currentIndex(), name);
-    appSettings().setValue(QString("supports/size/%1/name").arg(id), name);
-  });
+  // ⚙ next to a row: its numbers in a small window under the button, the row itself stays short
+  auto gear = [this](const QString& tip, const std::vector<std::pair<QString, QWidget*>>& fields) {
+    auto* b = new QToolButton;
+    b->setObjectName("iconBtn");
+    b->setIcon(makeIcon(Ico::Gear, 16));
+    b->setToolTip(tip);
+    b->setPopupMode(QToolButton::InstantPopup);
+    auto* box = new QWidget;
+    box->setMinimumWidth(240);
+    FieldGrid g(box);
+    for (const auto& [label, w] : fields) {
+      if (label.isEmpty()) g.wide(w);
+      else g.add(label, w);
+    }
+    auto* menu = new QMenu(b);
+    auto* act = new QWidgetAction(menu);
+    act->setDefaultWidget(box);
+    menu->addAction(act);
+    b->setMenu(menu);
+    return b;
+  };
+  sizeList_ = new QListWidget;
   f->addWidget(manual);
   f->addLayout(sr);
-  f->addWidget(sizeChips);
-  supMini_ = new QCheckBox(u8("Мини-поддержка"));
-  supMini_->setToolTip(u8("Новые поддержки самого тонкого размера (то же, что Ctrl+Alt)"));
-  f->addWidget(supMini_);
-  auto* rr = new QHBoxLayout;
-  rr->addWidget(new QLabel(u8("Шаг ряда")));
+  f->addWidget(sizeList_);
   supRowStep_ = dspin(0.5, 50, 0.5, 1, u8(" мм"));
-  supRowStep_->setToolTip(u8("Alt и два клика по модели: между ними встанет ряд поддержек с этим шагом"));
+  paramhint::attach("rowStep", {supRowStep_});
   supRowStep_->setValue(appSettings().value("supports/rowStep", 3.0).toDouble());
   connect(supRowStep_, &QDoubleSpinBox::valueChanged, this, [](double v) { appSettings().setValue("supports/rowStep", v); });
-  rr->addWidget(supRowStep_, 1);
-  f->addLayout(rr);
+  sr->addWidget(gear(u8("Ручная расстановка"), {{u8("Шаг ряда (Alt и два клика)"), supRowStep_}}));
 
   // the dimensions of the support, as Lychee has them: tabs for its parts, of the picked supports or of the chosen size
   sizeApply_ = new QTimer(this);
@@ -366,11 +341,37 @@ QWidget* MainWindow::buildSupportPage(QWidget* header) {
                                    {"Колонна", {"columnD"}},
                                    {"Основание", {"baseD", "baseH", "coneH", "coneStart"}},
                                    {"Низ", {"baseTipContactD", "baseTipLength"}}};
+    // a field of a size: the edit goes to the picked supports or the chosen size (sizeEdited), the diagram follows,
+    // and the cursor over the field lights up on it what the field changes
+    // the numbers of the size being edited (the picked support's or the chosen size's), for the hints
+    auto sizeValues = [this] {
+      rs::SupportSize z;
+      sizeSource(z);
+      paramhint::Values m;
+      for (const SizeField& f : sizeFields(z)) m[f.key] = *f.value;
+      return m;
+    };
+    auto field = [this, sizeValues](const SizeField& fld, SupportDiagram* diagram) {
+      const std::string key = fld.key;
+      auto* b = dspin(fld.lo, fld.hi, fld.step, fld.decimals, key == "coneStart" ? QString() : u8(" мм"));
+      b->setButtonSymbols(QAbstractSpinBox::PlusMinus);
+      sizeBoxes_.push_back({key, b});
+      connect(b, &QDoubleSpinBox::valueChanged, this, [this, key](double v) {
+        if (sizeBusy_) return;
+        sizePending_.push_back({key, v});
+        sizeApply_->start();
+      });
+      connect(b, &QDoubleSpinBox::valueChanged, diagram, [diagram, key](double v) { diagram->setValue(key, v); });
+      auto* hover = new HoverCall(b, [diagram, key] { diagram->setFocusKey(key); });
+      paramhint::attach(key, {b}, sizeValues);
+      b->installEventFilter(hover);
+      if (QWidget* edit = b->findChild<QLineEdit*>()) edit->installEventFilter(hover);  // it takes the focus, not the box
+      return std::make_pair(b, hover);
+    };
     // the support drawn with these numbers: what the field under the cursor changes is lit up and measured
     auto* diagram = new SupportDiagram;
     auto* stack = new QStackedWidget;
     QStringList titles;
-    int index = 0;
     for (const Tab& tab : tabs) {
       titles << u8(tab.title);
       auto* pageW = new QWidget;
@@ -383,27 +384,55 @@ QWidget* MainWindow::buildSupportPage(QWidget* header) {
       for (const char* key : tab.keys)
         for (const SizeField& fld : all) {
           if (std::string(fld.key) != key) continue;
-          auto* b = dspin(fld.lo, fld.hi, fld.step, fld.decimals, std::string(key) == "coneStart" ? QString() : u8(" мм"));
-          b->setButtonSymbols(QAbstractSpinBox::PlusMinus);
+          auto [b, hover] = field(fld, diagram);
           auto* lab = new QLabel(u8(fld.label));
+          lab->installEventFilter(hover);
+          paramhint::attach(fld.key, {lab}, sizeValues);
           b->setFixedWidth(80);  // with the longest label it is as wide as the panel lets it be
           pg->addWidget(lab, row, 0);
           pg->addWidget(b, row++, 1);
-          sizeBoxes_.push_back({key, b});
-          connect(b, &QDoubleSpinBox::valueChanged, this, [this, k = std::string(key)](double v) {
-            if (sizeBusy_) return;
-            sizePending_.push_back({k, v});
-            sizeApply_->start();
-          });
-          connect(b, &QDoubleSpinBox::valueChanged, diagram, [diagram, k = std::string(key)](double v) { diagram->setValue(k, v); });
-          auto* hover = new HoverCall(b, [diagram, k = std::string(key)] { diagram->setFocusKey(k); });
-          b->installEventFilter(hover);
-          lab->installEventFilter(hover);
-          if (QWidget* edit = b->findChild<QLineEdit*>()) edit->installEventFilter(hover);  // it takes the focus, not the box
         }
       pg->setRowStretch(row, 1);
       stack->addWidget(pageW);
-      ++index;
+    }
+    {  // the window of a size, as the print profile's: its parts on the left, the fields, the support drawn
+      auto* dlgDiagram = new SupportDiagram;
+      std::vector<std::pair<QWidget*, QString>> sections;
+      for (const Tab& tab : tabs) {
+        auto* pageW = new QWidget;
+        FieldGrid g(pageW);
+        for (const char* key : tab.keys)
+          for (const SizeField& fld : all) {
+            if (std::string(fld.key) != key) continue;
+            auto [b, hover] = field(fld, dlgDiagram);
+            QLabel* lab = g.add(u8(fld.label), b);
+            lab->installEventFilter(hover);
+            paramhint::attach(fld.key, {lab}, sizeValues);
+          }
+        g.stretch();
+        sections.push_back({pageW, u8(tab.title)});
+      }
+      sizeDlg_ = new QDialog(this);
+      sizeDlg_->resize(760, 460);
+      auto* done = new QPushButton(u8("Готово"));
+      done->setObjectName("primary");
+      done->setDefault(true);
+      connect(done, &QPushButton::clicked, sizeDlg_, &QDialog::accept);
+      auto* mid = new QHBoxLayout;
+      mid->setContentsMargins(0, 0, 16, 0);
+      mid->addWidget(sideNavPages(sections, 0,
+                                  [dlgDiagram, tabs](int i) {
+                                    if (i >= 0 && i < static_cast<int>(tabs.size()) && !tabs[static_cast<size_t>(i)].keys.empty())
+                                      dlgDiagram->setFocusKey(tabs[static_cast<size_t>(i)].keys.front());
+                                  }),
+                     1);
+      dlgDiagram->setFixedWidth(220);
+      mid->addWidget(dlgDiagram);
+      auto* dv = new QVBoxLayout(sizeDlg_);
+      dv->setContentsMargins(0, 0, 0, 0);
+      dv->setSpacing(0);
+      dv->addLayout(mid, 1);
+      dv->addWidget(dialogFoot({done}));
     }
     auto pickPart = [stack, diagram, tabs](int i) {  // a part chosen: its first number is shown at once
       stack->setCurrentIndex(i);
@@ -415,6 +444,8 @@ QWidget* MainWindow::buildSupportPage(QWidget* header) {
     pbl->addWidget(stack);
     pickPart(0);
     auto* sizeReset = new QPushButton(u8("Как в каталоге"));
+    sizeReset->setObjectName("sizeReset");  // the ↺ of a row in the list of sizes presses it
+    sizeReset->setObjectName("sizeReset");  // the ↺ of a row in the list of sizes presses it
     sizeReset->setToolTip(u8("Вернуть размеру значения из файла каталога (выбранным поддержкам: перестроить с ними)"));
     pbl->addWidget(sizeReset);
     connect(sizeReset, &QPushButton::clicked, this, [this] {
@@ -438,14 +469,16 @@ QWidget* MainWindow::buildSupportPage(QWidget* header) {
     appSettings().setValue("supports/paramsOpen", on);
   });
   f->addWidget(supParams_);
-  auto* pickRow = new QHBoxLayout;
+  auto* pickBox = new QWidget;  // shown while supports are picked
+  auto* pickRow = new QHBoxLayout(pickBox);
+  pickRow->setContentsMargins(0, 0, 0, 0);
   supResize_ = new QPushButton(u8("Сменить размер"));
   supResize_->setToolTip(u8("Перестроить выделенные поддержки с размером из списка выше"));
   supDelete_ = new QPushButton(u8("Удалить"));
   supDelete_->setToolTip(u8("Удалить выделенные поддержки (Delete)"));
   pickRow->addWidget(supResize_, 1);
   pickRow->addWidget(supDelete_, 1);
-  f->addLayout(pickRow);
+  f->addWidget(pickBox);
   supPicked_ = new QLabel;
   supPicked_->setObjectName("muted");
   f->addWidget(supPicked_);
@@ -454,45 +487,43 @@ QWidget* MainWindow::buildSupportPage(QWidget* header) {
   f->addSpacing(2);
   {
     const QSettings st = appSettings();
-    auto* br = new QHBoxLayout;
-    br->addWidget(new QLabel(u8("Шаг распорок")));
     supBraceStep_ = dspin(2, 30, 1, 1, u8(" мм"));
     supBraceStep_->setValue(st.value("supports/braceStep", 6.0).toDouble());
-    supBraceStep_->setToolTip(u8("Расстояние по высоте между уровнями распорок"));
     supBraceCross_ = new QCheckBox(u8("Крест"));
     supBraceCross_->setChecked(st.value("supports/braceCross", true).toBool());
-    supBraceCross_->setToolTip(u8("Диагонали между уровнями вместо перекладины на каждом"));
-    br->addWidget(supBraceStep_, 1);
-    f->addLayout(br);
-    f->addWidget(supBraceCross_);  // on its own line: next to the field it would be wider than the panel
+    paramhint::attach("braceStep", {supBraceStep_});
+    paramhint::attach("braceCross", {supBraceCross_});
     auto* br2 = new QHBoxLayout;
-    auto* braceOn = new QPushButton(u8("Поставить распорки"));
+    auto* braceTitle = new QLabel(u8("Распорки"));
+    braceTitle->setMinimumWidth(70);
+    auto* braceOn = new QPushButton(u8("Поставить"));
     auto* braceOff = new QPushButton(u8("Убрать"));
     tips_.push_back({braceOn, "support.braces"});
     tips_.push_back({braceOff, "support.bracesOff"});
-    br2->addWidget(braceOn, 2);
+    br2->addWidget(braceTitle);
+    br2->addWidget(braceOn, 1);
     br2->addWidget(braceOff, 1);
+    br2->addWidget(gear(u8("Настройки распорок"), {{u8("Шаг по высоте"), supBraceStep_}, {QString(), supBraceCross_}}));
     f->addLayout(br2);
     connect(braceOn, &QPushButton::clicked, this, [this] { bracesCommand(true); });
     connect(braceOff, &QPushButton::clicked, this, [this] { bracesCommand(false); });
-    auto* rf = new QHBoxLayout;
-    rf->addWidget(new QLabel(u8("Подложка")));
     supRaftT_ = dspin(0.3, 5, 0.1, 1, u8(" мм"));
     supRaftT_->setValue(st.value("supports/raftThickness", 1.0).toDouble());
-    supRaftT_->setToolTip(u8("Толщина подложки. Модель должна стоять выше неё (пункт «Поднять на»)"));
     supRaftM_ = dspin(0, 20, 0.5, 1, u8(" мм"));
     supRaftM_->setValue(st.value("supports/raftMargin", 3.0).toDouble());
-    supRaftM_->setToolTip(u8("Сколько подложка выступает за основания поддержек и за контур модели"));
-    rf->addWidget(supRaftT_, 1);
-    rf->addWidget(supRaftM_, 1);
-    f->addLayout(rf);
+    paramhint::attach("raftThickness", {supRaftT_});
+    paramhint::attach("raftMargin", {supRaftM_});
     auto* rf2 = new QHBoxLayout;
-    auto* raftOn = new QPushButton(u8("Сделать подложку"));
+    auto* raftTitle = new QLabel(u8("Подложка"));
+    raftTitle->setMinimumWidth(70);
+    auto* raftOn = new QPushButton(u8("Сделать"));
     auto* raftOff = new QPushButton(u8("Убрать"));
     tips_.push_back({raftOn, "support.raft"});
     tips_.push_back({raftOff, "support.raftOff"});
-    rf2->addWidget(raftOn, 2);
+    rf2->addWidget(raftTitle);
+    rf2->addWidget(raftOn, 1);
     rf2->addWidget(raftOff, 1);
+    rf2->addWidget(gear(u8("Настройки подложки"), {{u8("Толщина"), supRaftT_}, {u8("Запас за контуром"), supRaftM_}}));
     f->addLayout(rf2);
     connect(raftOn, &QPushButton::clicked, this, [this] { raftCommand(true); });
     connect(raftOff, &QPushButton::clicked, this, [this] { raftCommand(false); });
@@ -506,7 +537,10 @@ QWidget* MainWindow::buildSupportPage(QWidget* header) {
   tips_.push_back({supRun_, "support.auto"});
   tips_.push_back({clear, "support.clear"});
   f->addSpacing(4);
-  f->addWidget(autoBox);
+  auto* presetsTitle = new QLabel(u8("Наборы автоподдержек"));
+  presetsTitle->setObjectName("muted");
+  f->addWidget(presetsTitle);
+  f->addWidget(presetList_);
   auto* oleg = new QPushButton(u8("Олежка"));
   oleg->setMinimumHeight(34);
   auto* runRow = new QHBoxLayout;
@@ -538,6 +572,31 @@ QWidget* MainWindow::buildSupportPage(QWidget* header) {
     appSettings().setValue("supports/preset", supPreset_->currentData());
     supportPresetChanged();
   });
+  // the list follows the presets (a Lychee import refills them) and the one picked, and picks in turn
+  for (auto sig : {&QAbstractItemModel::rowsInserted, &QAbstractItemModel::rowsRemoved})
+    connect(supPreset_->model(), sig, this, [this] { QTimer::singleShot(0, this, &MainWindow::refreshPresetList); });
+  connect(presetList_, &QListWidget::currentRowChanged, this, [this](int row) {
+    if (row >= 0 && row != supPreset_->currentIndex()) supPreset_->setCurrentIndex(row);
+  });
+  connect(presetList_, &QListWidget::itemDoubleClicked, this, [this](QListWidgetItem* it) {
+    const int row = presetList_->row(it);
+    QTimer::singleShot(0, this, [this, row] { presetSettings(row); });
+  });
+  // the same for the sizes
+  for (auto sig : {&QAbstractItemModel::rowsInserted, &QAbstractItemModel::rowsRemoved})
+    connect(supSize_->model(), sig, this, [this] { QTimer::singleShot(0, this, &MainWindow::refreshSizeList); });
+  connect(sizeList_, &QListWidget::currentRowChanged, this, [this](int row) {
+    if (row >= 0 && row != supSize_->currentIndex()) supSize_->setCurrentIndex(row);
+  });
+  connect(supSize_, qOverload<int>(&QComboBox::currentIndexChanged), this, [this](int i) {
+    const QSignalBlocker block(sizeList_);
+    sizeList_->setCurrentRow(i);
+  });
+  connect(sizeList_, &QListWidget::itemDoubleClicked, this, [this](QListWidgetItem* it) {
+    const int row = sizeList_->row(it);
+    QTimer::singleShot(0, this, [this, row] { sizeSettings(row); });
+  });
+  refreshSizeList();
   connect(supRun_, &QPushButton::clicked, this, [this] { runCommand("support.auto"); });
   connect(clear, &QPushButton::clicked, this, [this] { runCommand("support.clear"); });
   connect(&scene_, &Scene::changed, this, &MainWindow::refreshSupportInfo);
@@ -557,8 +616,7 @@ QWidget* MainWindow::buildSupportPage(QWidget* header) {
   connect(supDelete_, &QPushButton::clicked, this, &MainWindow::deletePickedSupports);
   auto pickedChanged = [this] {
     const int n = static_cast<int>(view_->selectedSupports().size());
-    supResize_->setEnabled(n > 0);
-    supDelete_->setEnabled(n > 0);
+    supResize_->parentWidget()->setVisible(n > 0);
     supPicked_->setText(n > 0 ? u8("Выделено поддержек: %1").arg(n) : QString());
     supPicked_->setVisible(n > 0);  // no empty line while nothing is picked
   };
@@ -574,11 +632,112 @@ QWidget* MainWindow::buildSupportPage(QWidget* header) {
     const QSignalBlocker block(supPreset_);
     supPreset_->setCurrentIndex(std::max(0, saved));
   }
+  refreshPresetList();
   supportPresetChanged();
   return page;
 }
 
+// One row per preset, in the order of supPreset_; the cursor over a row shows what the preset does and its
+// operations: its settings, and its numbers back as the catalog has them.
+void MainWindow::refreshPresetList() {
+  const QSignalBlocker block(presetList_);
+  presetList_->clear();
+  for (int i = 0; i < supPreset_->count(); ++i) {
+    const std::string id = supPreset_->itemData(i).toString().toStdString();
+    const rs::AutoSupportPreset* p = supportCat_.preset(id);
+    auto* item = new QListWidgetItem;
+    item->setSizeHint(QSize(0, 30));
+    presetList_->addItem(item);
+    auto reset = [this, id] {
+      const rs::AutoSupportPreset* def = supportCatDefault_.preset(id);
+      if (!def) return;
+      for (rs::AutoSupportPreset& q : supportCat_.presets) {
+        if (q.id != id) continue;
+        rs::AutoSupportPreset d = *def;
+        for (const PresetField& fld : presetFields()) fld.value(q) = fld.value(d);
+      }
+      appSettings().remove(QString("supports/preset/%1").arg(QString::fromStdString(id)));
+      supportPresetChanged();
+      refreshPresetList();
+    };
+    QWidget* row = hoverRow(supPreset_->itemText(i), {{Ico::Gear, u8("Настройки набора"), [this, i] { presetSettings(i); }},
+                                                      {Ico::Reset, u8("Вернуть числа набора как в каталоге"), reset}});
+    if (p) row->setToolTip(presetSummary(*p));
+    presetList_->setItemWidget(item, row);
+  }
+  presetList_->setCurrentRow(supPreset_->currentIndex());
+  // as tall as its rows: the panel scrolls, not the list
+  presetList_->setFixedHeight(30 * presetList_->count() + 2 * presetList_->frameWidth());
+}
+
+// One row per support size, in the order of supSize_; the cursor over a row shows its numbers and operations.
+void MainWindow::refreshSizeList() {
+  const QSignalBlocker block(sizeList_);
+  sizeList_->clear();
+  for (int i = 0; i < supSize_->count(); ++i) {
+    auto* item = new QListWidgetItem;
+    item->setSizeHint(QSize(0, 30));
+    sizeList_->addItem(item);
+    QWidget* row = hoverRow(supSize_->itemText(i),
+                            {{Ico::Gear, u8("Параметры профиля"), [this, i] { sizeSettings(i); }},
+                             {Ico::Edit, u8("Переименовать"), [this, i] { sizeRename(i); }},
+                             {Ico::Reset, u8("Как в каталоге"), [this, i] {
+                                supSize_->setCurrentIndex(i);
+                                view_->clearSupportSelection();  // the size itself, not the picked supports
+                                if (auto* b = supParams_->findChild<QPushButton*>("sizeReset")) b->click();
+                                refreshSizeList();
+                              }}});
+    if (const rs::SupportSize* z = supportCat_.size(supSize_->itemData(i).toString().toStdString())) {
+      rs::SupportSize copy = *z;  // sizeFields hands out pointers into the size it is given
+      QString tip = QString("<b>%1</b>").arg(supSize_->itemText(i).toHtmlEscaped());
+      for (const SizeField& f : sizeFields(copy)) tip += QString("<br>%1: %2").arg(u8(f.label)).arg(*f.value, 0, 'f', f.decimals);
+      row->setToolTip(tip);
+    }
+    sizeList_->setItemWidget(item, row);
+  }
+  sizeList_->setCurrentRow(supSize_->currentIndex());
+  // up to seven rows show at once, more scroll in the list
+  sizeList_->setFixedHeight(30 * std::min(7, sizeList_->count()) + 2 * sizeList_->frameWidth());
+}
+
+void MainWindow::sizeSettings(int i) {
+  if (i < 0 || i >= supSize_->count()) return;
+  supSize_->setCurrentIndex(i);
+  view_->clearSupportSelection();  // the window edits the size: an edit must not go to picked supports
+  refreshSizeEditor();
+  sizeDlg_->setWindowTitle(u8("Профиль поддержки: %1").arg(supSize_->itemText(i)));
+  sizeDlg_->exec();
+  sizeEdited();  // an edit still waiting for its timer
+  refreshSizeList();
+}
+
+void MainWindow::sizeRename(int i) {
+  if (i < 0 || i >= supSize_->count()) return;
+  const QString id = supSize_->itemData(i).toString();
+  bool ok = false;
+  const QString name = QInputDialog::getText(this, u8("Переименовать размер"), u8("Название"), QLineEdit::Normal,
+                                             supSize_->itemText(i), &ok).trimmed();
+  if (!ok || name.isEmpty()) return;
+  for (rs::SupportSize& z : supportCat_.sizes)
+    if (z.id == id.toStdString()) z.name = name.toStdString();
+  supSize_->setItemText(i, name);
+  appSettings().setValue(QString("supports/size/%1/name").arg(id), name);
+  refreshSizeList();
+}
+
+void MainWindow::presetSettings(int i) {
+  if (i < 0 || i >= supPreset_->count()) return;
+  supPreset_->setCurrentIndex(i);
+  presetDlg_->setWindowTitle(u8("Набор автоподдержек: %1").arg(supPreset_->itemText(i)));
+  presetDlg_->exec();
+  refreshPresetList();  // the tooltips show the numbers as they are now
+}
+
 void MainWindow::supportPresetChanged() {
+  if (presetList_) {
+    const QSignalBlocker block(presetList_);
+    presetList_->setCurrentRow(supPreset_->currentIndex());
+  }
   const rs::AutoSupportPreset* p = supportCat_.preset(supPreset_->currentData().toString().toStdString());
   if (!p) return;
   supIslands_->setChecked(p->islands);
@@ -1330,6 +1489,7 @@ void MainWindow::refreshSizeEditor() {
   rs::SupportSize z;
   const bool picked = sizeSource(z);
   supParams_->setTitle(picked ? u8("Параметры выбранных поддержек") : u8("Параметры профиля"));
+  supParams_->setVisible(picked);  // a size is edited in its window (the list of sizes); the panel edits the picked ones
   sizeBusy_ = true;
   for (const SizeField& f : sizeFields(z))
     for (const auto& [key, box] : sizeBoxes_)
@@ -1388,7 +1548,7 @@ bool MainWindow::buildManualSupport(int i, const QVector3D& point, const QVector
   const Qt::KeyboardModifiers mods = QGuiApplication::keyboardModifiers();
   if (anySurface && (mods & Qt::ShiftModifier) && sizeSource(copy)) {  // Alt+Shift: a copy of the picked support
     size = &copy;
-  } else if (thin || supMini_->isChecked()) {  // Ctrl: the thinnest of the sizes
+  } else if (thin) {  // Ctrl: the thinnest of the sizes
     size = nullptr;
     for (const rs::SupportSize& z : supportCat_.sizes)
       if (!size || z.columnD < size->columnD || (z.columnD == size->columnD && z.contactD < size->contactD)) size = &z;

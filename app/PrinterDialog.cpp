@@ -17,6 +17,7 @@
 #include <QMessageBox>
 #include <QPainter>
 #include <QSignalBlocker>
+#include <QStackedWidget>
 #include <QStyle>
 #include <QStyleFactory>
 #include <QScrollArea>
@@ -28,6 +29,10 @@
 #include <algorithm>
 #include <map>
 
+#include <iterator>
+
+#include "DialogUi.h"
+#include "ParamHint.h"
 #include "Icons.h"
 
 namespace {
@@ -275,63 +280,75 @@ void AddPrinterDialog::refreshTree() {
 
 PrinterDialog::PrinterDialog(AppState& state, QWidget* parent, int startTab) : QDialog(parent), state_(state) {
   setWindowTitle(u8("Параметры принтера и печати"));
-  resize(760, 720);
+  resize(960, 700);
 
-  // top: printer and print profile, with the operations on them
+  // top strip: printer and print profile in one row, the frequent profile operations as words, the rest in "⋯"
   printerBox_ = new QComboBox;
   profileBox_ = new QComboBox;
-  auto* addP = iconButton(Ico::Plus, u8("Добавить принтер из каталога или создать свой"));
-  auto* delP = iconButton(Ico::Trash, u8("Убрать принтер из списка (свой принтер удаляется)"));
-  auto* addF = iconButton(Ico::Plus, u8("Новый профиль печати (копия текущего)"));
-  auto* renF = iconButton(Ico::Edit, u8("Переименовать профиль"));
-  auto* delF = iconButton(Ico::Trash, u8("Удалить профиль"));
-  auto* rstF = iconButton(Ico::Reset, u8("Сбросить профиль к значениям принтера по умолчанию"));
-  auto* impF = iconButton(Ico::Import, u8("Импорт профилей из файла"));
-  auto* expF = iconButton(Ico::Export, u8("Экспорт профилей"));
+  printerBox_->setMinimumWidth(200);
+  profileBox_->setMinimumWidth(160);
+  auto* addF = new QPushButton(u8("Создать"));
+  addF->setToolTip(u8("Новый профиль печати (копия текущего)"));
+  auto* renF = new QPushButton(u8("Переименовать"));
+  auto* impF = new QPushButton(u8("Импорт"));
+  impF->setToolTip(u8("Импорт профилей из файла"));
+  auto* expF = new QPushButton(u8("Экспорт ▾"));
+  expF->setObjectName("menuBtn");
   auto* expMenu = new QMenu(expF);
   expMenu->addAction(u8("Текущий профиль…"), this, [this] { profileExport(false); });
   expMenu->addAction(u8("Все профили принтера…"), this, [this] { profileExport(true); });
   expF->setMenu(expMenu);
-  expF->setPopupMode(QToolButton::InstantPopup);
+  auto* more = iconButton(Ico::Menu, u8("Ещё"));
+  auto* moreMenu = new QMenu(more);
+  moreMenu->addAction(u8("Удалить профиль"), this, &PrinterDialog::profileDelete);
+  moreMenu->addAction(u8("Сбросить профиль к значениям принтера"), this, &PrinterDialog::profileReset);
+  moreMenu->addSeparator();
+  moreMenu->addAction(u8("Добавить принтер…"), this, &PrinterDialog::addPrinter);
+  moreMenu->addAction(u8("Убрать принтер из списка"), this, &PrinterDialog::removePrinter);
+  more->setMenu(moreMenu);
+  more->setPopupMode(QToolButton::InstantPopup);
 
-  auto* top = new QGridLayout;
-  top->setHorizontalSpacing(6);
-  top->addWidget(new QLabel(u8("Принтер")), 0, 0);
-  top->addWidget(printerBox_, 0, 1);
-  top->addWidget(addP, 0, 2);
-  top->addWidget(delP, 0, 3);
-  top->addWidget(new QLabel(u8("Профиль печати")), 1, 0);
-  top->addWidget(profileBox_, 1, 1);
-  auto* profileButtons = new QHBoxLayout;
-  profileButtons->setSpacing(2);
-  for (auto* b : {addF, renF, delF, rstF, impF, expF}) profileButtons->addWidget(b);
-  top->addLayout(profileButtons, 1, 2, 1, 2);
-  top->setColumnStretch(1, 1);
+  auto* strip = new QWidget;
+  strip->setObjectName("dlgStrip");
+  strip->setAttribute(Qt::WA_StyledBackground);
+  auto* top = new QHBoxLayout(strip);
+  top->setContentsMargins(16, 10, 16, 10);
+  top->setSpacing(8);
+  auto* printerLabel = new QLabel(u8("Принтер"));
+  auto* profileLabel = new QLabel(u8("Профиль"));
+  for (QLabel* l : {printerLabel, profileLabel}) l->setObjectName("muted");
+  top->addWidget(printerLabel);
+  top->addWidget(printerBox_);
+  top->addSpacing(8);
+  top->addWidget(profileLabel);
+  top->addWidget(profileBox_);
+  for (QWidget* b : {static_cast<QWidget*>(addF), static_cast<QWidget*>(renF), static_cast<QWidget*>(impF),
+                     static_cast<QWidget*>(expF), static_cast<QWidget*>(more)})
+    top->addWidget(b);
+  top->addStretch();
 
-  auto* tabs = new QTabWidget;
-  tabs->addTab(buildPrinterTab(), u8("Принтер"));
-  tabs->addTab(buildResinTab(), u8("Смола"));
-  tabs->addTab(scrollable(buildPrintTab()), u8("Печать"));
-  tabs->addTab(scrollable(buildAdvancedTab()), u8("Расширенные"));
-  tabs->addTab(buildSendTab(), u8("Отправка (ScaleX)"));
-  tabs->setCurrentIndex(std::clamp(startTab, 0, tabs->count() - 1));
+  // sections listed on the left, the chosen one on the right (startTab: the same numbers as before)
+  QWidget* body = sideNavPages({{scrollable(buildPrinterTab()), u8("Принтер")},
+                                {buildResinTab(), u8("Смола")},
+                                {scrollable(buildPrintTab()), u8("Печать")},
+                                {scrollable(buildAdvancedTab()), u8("Расширенные")},
+                                {buildSendTab(), u8("Отправка (ScaleX)")}},
+                               startTab);
 
-  auto* note = new QLabel(u8("Параметры принтера и смолы общие для всех профилей печати этого принтера: "
-                             "правка на любой вкладке сразу действует во всех профилях."));
-  note->setObjectName("muted");
-  note->setWordWrap(true);
-
-  auto* box = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
-  box->button(QDialogButtonBox::Ok)->setText(u8("Применить"));
-  box->button(QDialogButtonBox::Ok)->setObjectName("primary");
-  box->button(QDialogButtonBox::Cancel)->setText(u8("Отмена"));
-  connect(box, &QDialogButtonBox::accepted, this, &PrinterDialog::apply);
-  connect(box, &QDialogButtonBox::rejected, this, &QDialog::reject);
+  auto* cancel = new QPushButton(u8("Отмена"));
+  auto* ok = new QPushButton(u8("Применить"));
+  ok->setObjectName("primary");
+  ok->setDefault(true);
+  connect(ok, &QPushButton::clicked, this, &PrinterDialog::apply);
+  connect(cancel, &QPushButton::clicked, this, &QDialog::reject);
+  QWidget* foot = dialogFoot({cancel, ok});
 
   auto* lay = new QVBoxLayout(this);
-  lay->addLayout(top);
-  lay->addWidget(tabs, 1);
-  lay->addWidget(box);
+  lay->setContentsMargins(0, 0, 0, 0);
+  lay->setSpacing(0);
+  lay->addWidget(strip);
+  lay->addWidget(body, 1);
+  lay->addWidget(foot);
 
   connect(printerBox_, qOverload<int>(&QComboBox::currentIndexChanged), this, [this](int i) {
     if (loading_ || i < 0) return;
@@ -343,13 +360,9 @@ PrinterDialog::PrinterDialog(AppState& state, QWidget* parent, int startTab) : Q
     state_.applyProfile(i);
     push();
   });
-  connect(addP, &QToolButton::clicked, this, &PrinterDialog::addPrinter);
-  connect(delP, &QToolButton::clicked, this, &PrinterDialog::removePrinter);
-  connect(addF, &QToolButton::clicked, this, &PrinterDialog::profileAdd);
-  connect(renF, &QToolButton::clicked, this, &PrinterDialog::profileRename);
-  connect(delF, &QToolButton::clicked, this, &PrinterDialog::profileDelete);
-  connect(rstF, &QToolButton::clicked, this, &PrinterDialog::profileReset);
-  connect(impF, &QToolButton::clicked, this, &PrinterDialog::profileImport);
+  connect(addF, &QPushButton::clicked, this, &PrinterDialog::profileAdd);
+  connect(renF, &QPushButton::clicked, this, &PrinterDialog::profileRename);
+  connect(impF, &QPushButton::clicked, this, &PrinterDialog::profileImport);
   for (auto* s : {sizeX_, sizeY_}) connect(s, qOverload<double>(&QDoubleSpinBox::valueChanged), this, &PrinterDialog::updatePixelSize);
   for (auto* s : {xres_, yres_}) connect(s, qOverload<int>(&QSpinBox::valueChanged), this, &PrinterDialog::updatePixelSize);
   connect(format_, qOverload<int>(&QComboBox::currentIndexChanged), this, [this](int i) {
@@ -443,7 +456,7 @@ QWidget* PrinterDialog::buildPrinterTab() {
   formatInfo_->setObjectName("muted");
   formatInfo_->setWordWrap(true);
   pixelInfo_ = new QLabel;
-  pixelInfo_->setObjectName("muted");
+  pixelInfo_->setObjectName("infoBox");
   pixelInfo_->setWordWrap(true);
   film_ = new QComboBox;
   film_->addItem("NFEP", static_cast<int>(rs::FilmType::Nfep));
@@ -453,24 +466,21 @@ QWidget* PrinterDialog::buildPrinterTab() {
   filmLimit_->setToolTip(u8("Если самый тяжёлый слой тянет плёнку сильнее, нарезка предупредит"));
 
   auto* w = new QWidget;
-  auto* f = new QFormLayout(w);
-  f->addRow(formatInfo_);
-  f->addRow(u8("Название"), name_);
-  f->addRow(u8("Разрешение X, px"), xres_);
-  f->addRow(u8("Разрешение Y, px"), yres_);
-  f->addRow(u8("Область печати X"), sizeX_);
-  f->addRow(u8("Область печати Y"), sizeY_);
-  f->addRow(u8("Высота Z"), sizeZ_);
-  f->addRow(areaOn_);
-  f->addRow(areaBox_);
-  f->addRow(u8("Тип проектора"), projector_);
-  f->addRow(mirrorX_);
-  f->addRow(mirrorY_);
-  f->addRow(flipX_);
-  f->addRow(flipY_);
-  f->addRow(pixelInfo_);
-  f->addRow(u8("Плёнка"), film_);
-  f->addRow(u8("Допустимая нагрузка на плёнку"), filmLimit_);
+  FieldGrid f(w);
+  f.wide(formatInfo_);
+  f.add(u8("Название"), name_);
+  f.add(u8("Тип проектора"), projector_);
+  f.add(u8("Разрешение X, px"), xres_);
+  f.add(u8("Разрешение Y, px"), yres_);
+  f.add(u8("Область печати X"), sizeX_);
+  f.add(u8("Область печати Y"), sizeY_);
+  f.add(u8("Высота Z"), sizeZ_);
+  f.add(u8("Плёнка"), film_);
+  f.add(u8("Допустимая нагрузка на плёнку"), filmLimit_);
+  f.wide(areaOn_);
+  f.wide(areaBox_);
+  for (QWidget* c : {mirrorX_, mirrorY_, flipX_, flipY_}) f.wide(c);
+  f.wide(pixelInfo_);
   auto* factory = new QPushButton(u8("Вернуть заводские значения принтера"));
   connect(factory, &QPushButton::clicked, this, [this] {
     if (!state_.isBuiltIn(state_.printerId)) {
@@ -481,7 +491,8 @@ QWidget* PrinterDialog::buildPrinterTab() {
     state_.resetPrinter(state_.printerId);
     push();
   });
-  f->addRow(factory);
+  f.wide(factory);
+  f.stretch();
   return w;
 }
 
@@ -512,11 +523,12 @@ QWidget* PrinterDialog::buildResinTab() {
   density_ = dspin(0.5, 3, 0.01, 2, u8(" г/мл"));
   price_ = dspin(0, 100000, 1, 2, u8(" за литр"));
   auto* w = new QWidget;
-  auto* f = new QFormLayout(w);
-  f->addRow(u8("Название"), resinName_);
-  f->addRow(u8("Тип"), resinType_);
-  f->addRow(u8("Плотность"), density_);
-  f->addRow(u8("Цена"), price_);
+  FieldGrid f(w);
+  f.add(u8("Название"), resinName_);
+  f.add(u8("Тип"), resinType_);
+  f.add(u8("Плотность"), density_);
+  f.add(u8("Цена"), price_);
+  f.stretch();
   return w;
 }
 
@@ -531,8 +543,6 @@ QWidget* PrinterDialog::buildPrintTab() {
   waitMode_ = new QComboBox;
   waitMode_->addItem(u8("Время отдыха"));
   waitMode_->addItem(u8("Задержка выключения света"));
-  waitMode_->setToolTip(u8("Время отдыха: паузы после засветки, после подъёма и до засветки. Задержка выключения "
-                           "света: одна пауза между слоями. В файл Goo пишется выбранный режим."));
   connect(waitMode_, qOverload<int>(&QComboBox::currentIndexChanged), this, &PrinterDialog::syncWaitMode);
   aa_ = new QComboBox;
   graylevels::fill(aa_);
@@ -598,13 +608,26 @@ QWidget* PrinterDialog::buildPrintTab() {
   };
   {
     auto [g, r] = group("Экспозиция", 0, 0);
-    g->addWidget(new QLabel(u8("Яркость (ШИМ), 0–255")), r, 0);
+    auto* pwmLabel = new QLabel(u8("Яркость (ШИМ), 0–255"));
+    paramhint::attach("pwm", {pwmLabel, pwm_, bottomPwm_});
+    g->addWidget(pwmLabel, r, 0);
     g->addWidget(pwm_, r, 1);
     g->addWidget(bottomPwm_, r, 2);
   }
   group("Паузы", 1, 4, "Режим ожидания", waitMode_);
   group("Подъём платформы", 5, 8);
   group("Опускание платформы", 9, 10);
+  // the cursor over a row shows what it does (the keys in the order of rows_)
+  const char* const rowKeys[] = {"exposure",   "waitAfterCure", "waitAfterLift", "waitBeforeCure",
+                                 "lightOffDelay", "liftHeight",  "liftSpeed",     "liftHeight2",
+                                 "liftSpeed2", "retractSpeed",  "retractSpeed2"};
+  for (size_t i = 0; i < rows_.size() && i < std::size(rowKeys); ++i)
+    paramhint::attach(rowKeys[i], {rows_[i].lw, rows_[i].nw, rows_[i].bw});
+  for (const auto& [key, field] : {std::pair<const char*, QWidget*>{"layerH", layerH_}, {"bottomLayers", bottomLayers_},
+                                   {"transition", transition_}, {"aa", aa_}, {"grayLevel", grayBar_}})
+    paramhint::attach(key, {field, lf->labelForField(field)});
+  paramhint::attach("transitionExclusive", {transitionExclusive_});
+  paramhint::attach("waitMode", {waitMode_});
   v->addStretch();
   return w;
 }
@@ -626,21 +649,21 @@ QWidget* PrinterDialog::buildAdvancedTab() {
   auto* w = new QWidget;
   auto* v = new QVBoxLayout(w);
   auto* file = new QGroupBox(u8("Файл и протокол"));
-  auto* ff = new QFormLayout(file);
-  ff->addRow(u8("Формат файла"), format_);
-  ff->addRow(u8("Тип машины в файле"), machineType_);
-  ff->addRow(u8("Производитель"), vendor_);
-  ff->addRow(u8("Сетевой протокол"), protocol_);
-  ff->addRow(u8("Секций изображения"), partitions_);
-  ff->addRow(u8("Глубина серого, бит"), bits_);
+  FieldGrid ff(file);
+  ff.add(u8("Формат файла"), format_);
+  ff.add(u8("Тип машины в файле"), machineType_);
+  ff.add(u8("Производитель"), vendor_);
+  ff.add(u8("Сетевой протокол"), protocol_);
+  ff.add(u8("Секций изображения"), partitions_);
+  ff.add(u8("Глубина серого, бит"), bits_);
   v->addWidget(file);
 
   auto* geometry = new QGroupBox(u8("Геометрия и оценка"));
-  auto* gf = new QFormLayout(geometry);
-  gf->addRow(u8("Сдвиг начала координат по X"), originX_);
-  gf->addRow(u8("Сдвиг начала координат по Y"), originY_);
-  gf->addRow(u8("Накладные расходы на слой"), layerOverhead_);
-  gf->addRow(ignoreMotion_);
+  FieldGrid gf(geometry);
+  gf.add(u8("Сдвиг начала координат по X"), originX_);
+  gf.add(u8("Сдвиг начала координат по Y"), originY_);
+  gf.add(u8("Накладные расходы на слой"), layerOverhead_);
+  gf.wide(ignoreMotion_);
   v->addWidget(geometry);
 
   previewW_ = ispin(16, 4000);
@@ -651,13 +674,13 @@ QWidget* PrinterDialog::buildAdvancedTab() {
   aaLevel_ = ispin(1, 16);
   auto* ctb = new QGroupBox(u8("Контейнер CTB (значения взяты из файлов вендора, менять осторожно)"));
   ctbGroup_ = ctb;
-  auto* cf = new QFormLayout(ctb);
-  cf->addRow(u8("Превью, ширина"), previewW_);
-  cf->addRow(u8("Превью, высота"), previewH_);
-  cf->addRow(u8("Пауза после опускания 1"), restAfterRetract_);
-  cf->addRow(u8("Пауза после опускания 2"), restAfterRetract2_);
-  cf->addRow(u8("Пауза перед подъёмом"), restBeforeLift_);
-  cf->addRow(u8("Уровень сглаживания в файле"), aaLevel_);
+  FieldGrid cf(ctb);
+  cf.add(u8("Превью, ширина"), previewW_);
+  cf.add(u8("Превью, высота"), previewH_);
+  cf.add(u8("Пауза после опускания 1"), restAfterRetract_);
+  cf.add(u8("Пауза после опускания 2"), restAfterRetract2_);
+  cf.add(u8("Пауза перед подъёмом"), restBeforeLift_);
+  cf.add(u8("Уровень сглаживания в файле"), aaLevel_);
   v->addWidget(ctb);
   v->addStretch();
   return w;

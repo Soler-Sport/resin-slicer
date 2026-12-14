@@ -972,12 +972,9 @@ void Viewport::paintGL() {
     prog_.setUniformValue("eye", eyePos());
     prog_.setUniformValue("orthoView", ortho_ ? 1 : 0);
     prog_.setUniformValue("lit", 0);
-    // the overhang checker: one size over the whole model, 40 to 80 px where the camera looks (small cells ripple
-    // in the eye), doubling or halving in steps as it zooms (a power of two of a millimetre)
-    constexpr float kCheckPixels = 40.f;
-    const float worldPerPixel = 2.f * dist_ * std::tan(kFov * 0.5f * kDeg) / static_cast<float>(std::max(1, height()));
-    prog_.setUniformValue("checkCell",
-                          std::exp2(std::ceil(std::log2(std::max(worldPerPixel * kCheckPixels, 1e-4f)))));
+    // the overhang checker: the same cell on every model at every zoom
+    constexpr float kCheckCellMm = 2.f;
+    prog_.setUniformValue("checkCell", kCheckCellMm);
   }
   auto setModel = [this](const QMatrix4x4& m) {
     prog_.setUniformValue("model", m);

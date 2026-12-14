@@ -663,14 +663,19 @@ QWidget* MainWindow::buildRightPanel() {
   v->addWidget(separator(false));
 
   // slice
-  v->addWidget(header(Ico::Layers, u8("Нарезка"), nullptr));
+  auto* sliceBox = new QWidget;  // hidden in the supports mode (the mode tab slices as well)
+  auto* sv = new QVBoxLayout(sliceBox);
+  sv->setContentsMargins(0, 0, 0, 0);
+  sv->setSpacing(0);
+  sv->addWidget(header(Ico::Layers, u8("Нарезка"), nullptr));
   sliceBtn_ = new QPushButton(u8("Нарезать"));
   sliceBtn_->setObjectName("primary");
   sliceBtn_->setMinimumHeight(40);
   auto* sr = new QHBoxLayout;
   sr->setContentsMargins(12, 4, 12, 14);
   sr->addWidget(sliceBtn_);
-  v->addLayout(sr);
+  sv->addLayout(sr);
+  v->addWidget(sliceBox);
   connect(sliceBtn_, &QPushButton::clicked, this, [this] { modes_->setCurrentIndex(kModeSlice); });
   return panel;
 }
@@ -1189,6 +1194,7 @@ void MainWindow::buildUi() {
     }
     toolbars_->setCurrentIndex(i == kModeRepair ? 1 : 0);
     view_->setSupportEdit(i == kModeSupports);
+    sliceBtn_->parentWidget()->setVisible(i != kModeSupports);
     prepareSupportTarget();
     if (i != kModePrepare && panel_ != ToolPanel::None) setPanel(ToolPanel::None);
     if (i == kModeSlice) {
@@ -2964,6 +2970,67 @@ void MainWindow::runQuickActions() {
 
 // Every row shows the profile name; with the cursor over it the operations appear: its settings, copy, rename,
 // delete. The operations run on the next turn of the event loop because they rebuild this very list.
+QWidget* MainWindow::hoverRow(const QString& text, const std::vector<RowOp>& ops) {
+  auto* row = new QWidget;
+  auto* h = new QHBoxLayout(row);
+  h->setContentsMargins(12, 0, 6, 0);
+  h->setSpacing(2);
+  auto* name = new QLabel(text);
+  name->setAttribute(Qt::WA_TransparentForMouseEvents);  // clicks and double clicks reach the list
+  h->addWidget(name, 1);
+  auto* box = new QWidget;
+  auto* oh = new QHBoxLayout(box);
+  oh->setContentsMargins(0, 0, 0, 0);
+  oh->setSpacing(1);
+  for (const RowOp& op : ops) {
+    auto* b = new QToolButton;
+    b->setObjectName("rowBtn");
+    b->setIcon(makeIcon(op.icon, 16, QColor("#ffffff")));
+    b->setIconSize(QSize(16, 16));
+    b->setFixedSize(24, 24);
+    b->setToolTip(op.tip);
+    // on the next turn of the event loop: the operation may rebuild the very list this button is in
+    connect(b, &QToolButton::clicked, this, [this, run = op.run] { QTimer::singleShot(0, this, run); });
+    oh->addWidget(b);
+  }
+  box->hide();
+  h->addWidget(box);
+  row->setProperty("ops", QVariant::fromValue(static_cast<QObject*>(box)));
+  row->installEventFilter(this);  // shows the operations while the cursor is over the row
+  return row;
+}
+
+// What a print profile sets, for the tooltip of its row.
+static QString profileSummary(const NamedProfile& n) {
+  const rs::PrintProfile& p = n.print;
+  QString aa = u8("выкл");
+  if (p.grayScale) aa = QString("Gray Scale %1–%2").arg(p.grayScaleMin).arg(p.grayScaleMax);
+  else if (p.antiAlias > 1) aa = p.grayLevels >= 2 ? u8("%1 уровней").arg(p.grayLevels) : u8("все уровни");
+  const QString waits = p.delayIsWaitTime
+                            ? u8("после засветки %1 · после подъёма %2 · до засветки %3 с")
+                                  .arg(p.waitAfterCure).arg(p.waitAfterLift).arg(p.waitBeforeCure)
+                            : u8("задержка выключения света %1 с").arg(p.lightOffDelay);
+  return u8("<b>%1</b><br>Слой %2 мм · нижних %3 · переходных %4<br>Засветка %5 с, нижние %6 с<br>"
+            "Подъём %7 мм · %8 мм/мин, затем %9 мм · %10 мм/мин<br>Опускание %11 / %12 мм/мин<br>Паузы: %13<br>"
+            "Сглаживание: %14<br>Смола: %15, %16 г/мл")
+      .arg(n.name.toHtmlEscaped())
+      .arg(p.layerHeight, 0, 'f', 3)
+      .arg(p.bottomLayers)
+      .arg(p.transitionLayers)
+      .arg(p.exposure, 0, 'f', 2)
+      .arg(p.bottomExposure, 0, 'f', 1)
+      .arg(p.liftHeight)
+      .arg(p.liftSpeed)
+      .arg(p.liftHeight2)
+      .arg(p.liftSpeed2)
+      .arg(p.retractSpeed)
+      .arg(p.retractSpeed2)
+      .arg(waits)
+      .arg(aa)
+      .arg(QString::fromStdString(n.resin.name).toHtmlEscaped())
+      .arg(n.resin.density, 0, 'f', 2);
+}
+
 void MainWindow::refreshProfiles() {
   updatingList_ = true;
   const QSignalBlocker block(profileList_);
@@ -2972,37 +3039,12 @@ void MainWindow::refreshProfiles() {
     auto* item = new QListWidgetItem;
     item->setSizeHint(QSize(0, 34));
     profileList_->addItem(item);
-
-    auto* row = new QWidget;
-    auto* h = new QHBoxLayout(row);
-    h->setContentsMargins(12, 0, 6, 0);
-    h->setSpacing(2);
-    auto* name = new QLabel(state_.profiles[static_cast<size_t>(i)].name);
-    name->setAttribute(Qt::WA_TransparentForMouseEvents);  // clicks and double clicks reach the list
-    h->addWidget(name, 1);
-
-    auto* ops = new QWidget;
-    auto* oh = new QHBoxLayout(ops);
-    oh->setContentsMargins(0, 0, 0, 0);
-    oh->setSpacing(1);
-    auto op = [&](Ico ic, const QString& tip, void (MainWindow::*fn)(int)) {
-      auto* b = new QToolButton;
-      b->setObjectName("rowBtn");
-      b->setIcon(makeIcon(ic, 16, QColor("#ffffff")));
-      b->setIconSize(QSize(16, 16));
-      b->setFixedSize(24, 24);
-      b->setToolTip(tip);
-      connect(b, &QToolButton::clicked, this, [this, i, fn] { QTimer::singleShot(0, this, [this, i, fn] { (this->*fn)(i); }); });
-      oh->addWidget(b);
-    };
-    op(Ico::Gear, u8("Настройки профиля"), &MainWindow::profileSettings);
-    op(Ico::Copy, u8("Копировать профиль"), &MainWindow::profileDuplicate);
-    op(Ico::Edit, u8("Переименовать"), &MainWindow::profileRename);
-    op(Ico::Trash, u8("Удалить"), &MainWindow::profileRemove);
-    ops->hide();
-    h->addWidget(ops);
-    row->setProperty("ops", QVariant::fromValue(static_cast<QObject*>(ops)));
-    row->installEventFilter(this);  // shows the operations while the cursor is over the row
+    QWidget* row = hoverRow(state_.profiles[static_cast<size_t>(i)].name,
+                            {{Ico::Gear, u8("Настройки профиля"), [this, i] { profileSettings(i); }},
+                             {Ico::Copy, u8("Копировать профиль"), [this, i] { profileDuplicate(i); }},
+                             {Ico::Edit, u8("Переименовать"), [this, i] { profileRename(i); }},
+                             {Ico::Trash, u8("Удалить"), [this, i] { profileRemove(i); }}});
+    row->setToolTip(profileSummary(state_.profiles[static_cast<size_t>(i)]));
     profileList_->setItemWidget(item, row);
   }
   profileList_->setCurrentRow(state_.profileIndex);

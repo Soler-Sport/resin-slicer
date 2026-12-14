@@ -42,6 +42,7 @@ class QComboBox;
 class QPushButton;
 
 class QGroupBox;
+class QDialog;
 class QTimer;
 class QDoubleSpinBox;
 
@@ -326,11 +327,26 @@ class MainWindow : public QMainWindow {
   bool supportBusy();  // the support job runs: says so, and the caller does nothing that renumbers models
   rs::SupportCatalog supportCat_, supportCatDefault_;  // as edited, and as the files give it
   QStackedWidget* rightStack_ = nullptr;
-  QComboBox *supPreset_ = nullptr, *supSize_ = nullptr;
+  QComboBox *supPreset_ = nullptr, *supSize_ = nullptr;  // supPreset_ is not shown: presetList_ picks in it
+  QListWidget* presetList_ = nullptr;  // the auto-support presets, as the print profiles are listed
+  QDialog* presetDlg_ = nullptr;       // the switches and numbers of the chosen preset
+  void refreshPresetList();
+  void presetSettings(int i);
+  QListWidget* sizeList_ = nullptr;  // the support sizes, listed as the presets (supSize_ is not shown either)
+  QDialog* sizeDlg_ = nullptr;       // the numbers of a size, in the look of the print profile window
+  void refreshSizeList();
+  void sizeSettings(int i);
+  void sizeRename(int i);
+  // A list row: the name, and the operations that appear while the cursor is over it.
+  struct RowOp {
+    Ico icon;
+    QString tip;
+    std::function<void()> run;
+  };
+  QWidget* hoverRow(const QString& name, const std::vector<RowOp>& ops);
   QCheckBox *supIslands_ = nullptr, *supOverhangs_ = nullptr, *supStab_ = nullptr, *supLift_ = nullptr,
             *supGround_ = nullptr;
   QDoubleSpinBox* supLiftH_ = nullptr;
-  QCheckBox* supMini_ = nullptr;  // new supports are mini (the thinnest size), as with Ctrl
   QDoubleSpinBox* supRowStep_ = nullptr;  // distance between the supports of an Alt row
   int rowModel_ = -1;  // the first click of an Alt row: its model and point (-1: none)
   QVector3D rowFrom_;

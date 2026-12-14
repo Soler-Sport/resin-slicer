@@ -110,6 +110,19 @@ QListView::indicator:checked { background: #1a8cff; border-color: #1a8cff; }
 QListView::indicator:unchecked:selected { background: rgba(255, 255, 255, 45); border-color: #ffffff; }
 QToolButton#iconBtn::menu-indicator, QToolButton#rowBtn::menu-indicator { image: none; }
 QGroupBox { border: 1px solid #333333; border-radius: 6px; margin-top: 6px; padding: 8px; }
+QPushButton#menuBtn::menu-indicator { image: none; width: 0; }
+QToolButton#iconBtn::menu-indicator { image: none; width: 0; }
+QWidget#dlgStrip { background: #181818; border-bottom: 1px solid #2a2a2a; }
+QWidget#dlgFoot { background: #181818; border-top: 1px solid #2a2a2a; }
+QListWidget#sideNav { background: #181818; border-right: 1px solid #2a2a2a; padding: 6px 0; }
+QListWidget#sideNav::item { padding: 8px 14px; color: #aab0b8; border-left: 2px solid transparent; }
+QListWidget#sideNav::item:hover { background: #222222; color: #f3f5f8; }
+QListWidget#sideNav::item:selected { background: #262626; color: #f3f5f8; font-weight: 600; border-left: 2px solid #1a8cff; }
+QLabel#fieldLabel { color: #8a8f98; font-size: 11px; padding-top: 6px; }
+QWidget#paramHint { background: #1f2226; border: 1px solid #3a3f46; border-radius: 8px; }
+QLabel#paramHintTitle { color: #e6e8eb; font-weight: 600; }
+QLabel#paramHintText { color: #aab0b8; }
+QLabel#infoBox { background: #1a1d21; border: 1px solid #2f3338; border-radius: 6px; padding: 10px 12px; color: #aab0b8; }
 QSplitter::handle { background: #2a2a2a; width: 1px; }
 QStatusBar { background: #181818; border-top: 1px solid #2a2a2a; color: #8a8f98; }
 QStatusBar::item { border: 0; }

@@ -8,7 +8,9 @@
 
 #include "DecimalKeys.h"
 #include "GrayScaleBar.h"
+#include "ParamHint.h"
 #include "QuickActions.h"
+#include "Theme.h"
 #include "test_main.h"
 
 namespace {
@@ -95,4 +97,29 @@ int main(int argc, char** argv) {
   }
   std::printf("%d tests, %d failed check(s)\n", ran, testFailures());
   return testFailures() ? 1 : 0;
+}
+
+// The hints of the parameters: every key the program attaches has a description and draws a window.
+// RS_HINT_SHOTS=<folder> saves them as pictures, to look at.
+TEST(every_parameter_hint_draws) {
+  const char* keys[] = {"exposure", "pwm", "waitAfterCure", "waitAfterLift", "waitBeforeCure", "lightOffDelay",
+                        "waitMode", "liftHeight", "liftSpeed", "liftHeight2", "liftSpeed2", "retractSpeed",
+                        "retractSpeed2", "layerH", "bottomLayers", "transition", "transitionExclusive", "aa",
+                        "grayLevel", "penetration", "contactD", "tipLength", "breakD", "columnD", "baseD", "baseH",
+                        "coneH", "coneStart", "baseTipContactD", "baseTipLength", "island0Spacing", "island1From",
+                        "island1Spacing", "island2From", "island2Spacing", "ignoreOverhangUnder", "overhangMinArea",
+                        "overhang0Spacing", "overhang1From", "overhang1Spacing", "overhang2From", "overhang2Spacing",
+                        "stabilizationDensity", "stabilizationMinArea", "stabilizationAngle", "searchGround",
+                        "islands", "overhangs", "stabilization", "onlyOnGround", "lift", "rowStep", "braceStep",
+                        "braceCross", "raftThickness", "raftMargin"};
+  const QString dir = qEnvironmentVariable("RS_HINT_SHOTS");
+  if (!dir.isEmpty()) qApp->setStyleSheet(kStyleSheet);  // the pictures as the program draws them
+  const paramhint::Values size = {{"contactD", 0.3}, {"tipLength", 2}, {"columnD", 1.2}, {"breakD", 0.6}, {"baseD", 5}};
+  for (const char* key : keys) {
+    CHECK(paramhint::known(key));
+    const QImage img = paramhint::render(key, 0.3, size);
+    CHECK(!img.isNull() && img.width() > 100);
+    if (!dir.isEmpty()) img.save(dir + "/" + key + ".png");
+  }
+  CHECK(!paramhint::known("no such key"));
 }
