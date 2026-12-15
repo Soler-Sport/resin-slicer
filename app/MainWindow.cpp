@@ -609,6 +609,7 @@ QWidget* MainWindow::buildRightPanel() {
   v->addWidget(header(Ico::List, u8("Список файлов (0)"), &fileTitle_));
   list_ = new QListWidget;
   list_->setSelectionMode(QAbstractItemView::ExtendedSelection);
+  list_->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);  // a long name is cut with an ellipsis
   list_->viewport()->installEventFilter(this);
   emptyHint_ = new QLabel(u8("Перетащите модели сюда"), list_->viewport());
   emptyHint_->setObjectName("muted");

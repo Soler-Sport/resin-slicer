@@ -306,7 +306,7 @@ QWidget* MainWindow::buildSupportPage(QWidget* header) {
   sizeList_ = new QListWidget;
   f->addWidget(manual);
   f->addLayout(sr);
-  f->addWidget(sizeList_);
+  f->addWidget(sizeList_, 100);  // takes the free height of the page before the empty end of it does
   supRowStep_ = dspin(0.5, 50, 0.5, 1, u8(" мм"));
   paramhint::attach("rowStep", {supRowStep_});
   supRowStep_->setValue(appSettings().value("supports/rowStep", 3.0).toDouble());
@@ -713,8 +713,10 @@ void MainWindow::refreshSizeList() {
     sizeList_->setItemWidget(item, row);
   }
   sizeList_->setCurrentRow(supSize_->currentIndex());
-  // up to seven rows show at once, more scroll in the list
-  sizeList_->setFixedHeight(30 * std::min(7, sizeList_->count()) + 2 * sizeList_->frameWidth());
+  // seven rows at least, and as many more as a tall window has room for; the rest scroll in the list
+  const int frame = 2 * sizeList_->frameWidth();
+  sizeList_->setMinimumHeight(30 * std::min(7, sizeList_->count()) + frame);
+  sizeList_->setMaximumHeight(30 * sizeList_->count() + frame);
 }
 
 void MainWindow::sizeSettings(int i) {

@@ -141,5 +141,6 @@ QHeaderView::section { background: #181818; color: #8a8f98; border: 0; padding: 
 QScrollBar:vertical { background: transparent; width: 10px; margin: 0; }
 QScrollBar::handle:vertical { background: #3a3a3a; border-radius: 4px; min-height: 24px; }
 QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height: 0; }
+QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical { background: none; }
 QToolTip { background: #2a2a2a; color: #d0d3d8; border: 1px solid #3a3a3a; }
 )";
