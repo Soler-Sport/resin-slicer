@@ -405,3 +405,55 @@ bool Scene::applyProject(const ProjectData& data, QJsonObject* extra, QString* e
   emit platesChanged();
   return true;
 }
+
+bool Scene::importProject(const ProjectData& data, const rs::PrinterProfile& printer, double gap) {
+  if (batch_ > 0) return false;
+  pushUndo();
+  for (ModelItem& m : items_) m.selected = false;
+  const int first = count();
+  const size_t own = data.plate >= 0 && data.plate < static_cast<int>(data.plates.size()) ? static_cast<size_t>(data.plate) : 0;
+  for (size_t p = 0; p < data.plates.size(); ++p) {
+    if (p != own) {
+      if (!data.plates[p].items.empty()) plates_.push_back(Plate{freePlateName(), data.plates[p].items});
+      continue;
+    }
+    for (const ItemState& st : data.plates[p].items) {
+      items_.push_back(itemOf(st));
+      items_.back().selected = true;
+      recompute(count() - 1);
+    }
+  }
+  placeBeside(first, printer, gap);
+  sel_ = count() > first ? count() - 1 : -1;
+  notify(true, true);
+  emit platesChanged();
+  return true;
+}
+
+void Scene::placeBeside(int first, const rs::PrinterProfile& printer, double gap) {
+  rs::Box old, add;
+  bool overlap = false;
+  for (int i = 0; i < count(); ++i) {
+    const rs::Box& b = at(i).box;
+    if (!b.valid()) continue;
+    for (const rs::Vec3& v : {b.mn, b.mx}) (i < first ? old : add).add(v);
+    for (int k = 0; i >= first && k < first; ++k) {
+      const rs::Box& o = at(k).box;
+      overlap |= o.valid() && b.mn.x < o.mx.x && b.mx.x > o.mn.x && b.mn.y < o.mx.y && b.mx.y > o.mn.y;
+    }
+  }
+  if (!overlap) return;
+  const rs::Vec3 sides[] = {{old.mx.x + gap - add.mn.x, 0, 0}, {old.mn.x - gap - add.mx.x, 0, 0},
+                            {0, old.mx.y + gap - add.mn.y, 0}, {0, old.mn.y - gap - add.mx.y, 0}};
+  rs::Vec3 by = sides[0];  // no room at any side: off the platform, where the window says so
+  for (const rs::Vec3& d : sides)
+    if (printer.fitsArea(add.mn.x + d.x, add.mn.y + d.y, add.mx.x + d.x, add.mx.y + d.y)) {
+      by = d;
+      break;
+    }
+  for (int i = first; i < count(); ++i) {
+    at(i).pl.position = at(i).pl.position + by;
+    recompute(i);
+  }
+  notify(true, false);
+}

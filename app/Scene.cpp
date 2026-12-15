@@ -235,18 +235,18 @@ void Scene::setCurrentPlate(int p) {
   emit platesChanged();
 }
 
+QString Scene::freePlateName() const {
+  for (int n = 1;; ++n) {
+    const QString name = lang::tr("Стол %1").arg(n);
+    if (std::none_of(plates_.begin(), plates_.end(), [&](const Plate& pl) { return pl.name == name; })) return name;
+  }
+}
+
 int Scene::addPlate() {
   if (batch_ > 0) return plate_;
   pushUndo();
   stashCurrent();
-  // "Стол N" with the first number no plate uses
-  int n = 1;
-  for (bool taken = true; taken; ++n) {
-    taken = false;
-    for (const Plate& pl : plates_) taken |= pl.name == lang::tr("Стол %1").arg(n);
-    if (!taken) break;
-  }
-  plates_.push_back(Plate{lang::tr("Стол %1").arg(n), {}});
+  plates_.push_back(Plate{freePlateName(), {}});
   loadPlate(plateCount() - 1);
   notify(true, true);
   emit platesChanged();
@@ -1265,16 +1265,23 @@ std::vector<rs::Support> Scene::supportsWorld(int i) const {
 }
 
 std::shared_ptr<rs::Mesh> SupportSet::viewMesh() const {
-  if (!view_ || viewOf_.lock() != mesh) {
-    view_ = supportSetMesh(*this, rs::kSupportViewSegments);
+  if (!view_ || viewOf_.lock() != mesh || viewMade_ != view) {
+    view_ = supportSetMesh(*this, rs::kSupportViewSegments, view);
     viewOf_ = mesh;
+    viewMade_ = view;
   }
   return view_;
 }
 
-std::shared_ptr<rs::Mesh> supportSetMesh(const SupportSet& s, int segments) {
-  auto m = std::make_shared<rs::Mesh>(rs::supportMesh(s.supports, segments));
-  if (s.raft)
+unsigned supportViewParts(int view) {
+  constexpr unsigned kParts[] = {rs::kPartSolid, rs::kPartSolid, rs::kPartTips | rs::kPartBases, rs::kPartTips,
+                                 rs::kPartTips | rs::kPartMiddles, rs::kPartContacts, rs::kPartLines};  // by SupportView
+  return view >= 0 && view < static_cast<int>(std::size(kParts)) ? kParts[view] : rs::kPartSolid;
+}
+
+std::shared_ptr<rs::Mesh> supportSetMesh(const SupportSet& s, int segments, int view) {
+  auto m = std::make_shared<rs::Mesh>(rs::supportMesh(s.supports, segments, supportViewParts(view)));
+  if (s.raft && view == SupportSet::ViewAll)
     m->append(rs::makeRaft(s.supports, s.footprint, {s.raftThickness, s.raftMargin, static_cast<rs::RaftShape>(s.raftShape)}));
   return m;
 }

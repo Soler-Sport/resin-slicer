@@ -70,9 +70,6 @@ struct AutoSupportPreset {
   std::string stabilizationSize;
   double searchGround = 20;  // longest tilted column part when a straight one can't reach the floor, mm
   bool onlyOnGround = false;
-  // the tip as near the vertical as it stays clear of the model (and at most kTipToNormal from the surface normal),
-  // not along the normal: a slanted tip along a wall breaks a piece off when the support is pulled away
-  bool straightTips = false;
   bool autolift = true;
   double liftHeight = 5;
   // "wheels", "other" or "oleg" (Олежка, for any model, sizes too): the points come from the placement learned on projects people supported (the islands as
@@ -189,6 +186,8 @@ struct LearnedOptions {
 // break point (none where people would give the tip none) people use there (the base, which the trees do not tell
 // better than one value for all, stays).
 SupportSize olegSize(const std::array<float, kCandidateFeatures>& f, SupportSize base);
+// The widest break ball up to `breakD` that does not hang past an edge of the model at p (surface normal n); 0: none.
+double fittingBreakD(const Mesh& model, const Vec3& p, const Vec3& n, double breakD, double contactD);
 LearnedSet learnedSet(const std::string& name);  // "wheels", "oleg", else Other
 // How likely people put a tip at a candidate, 0..1.
 double learnedScore(LearnedSet set, const std::array<float, kCandidateFeatures>& f);
@@ -317,7 +316,10 @@ std::vector<Vec2> convexHull(std::vector<Vec2> points);
 // `segments` is the roundness of columns and balls: the default is what is sliced and exported, kSupportViewSegments
 // is for the screen.
 constexpr int kSupportViewSegments = 28;
-Mesh supportMesh(const std::vector<Support>& supports, int segments = 10);
+// Which parts to build (flags): the solid is tips + middles + bases; the screen may show only some of them, or dots
+// on the contacts, or thin lines along the supports instead.
+enum : unsigned { kPartTips = 1, kPartMiddles = 2, kPartBases = 4, kPartContacts = 8, kPartLines = 16, kPartSolid = 7 };
+Mesh supportMesh(const std::vector<Support>& supports, int segments = 10, unsigned parts = kPartSolid);
 
 // findSupportPoints + buildSupports.
 std::vector<Support> autoSupport(const Mesh& model, const AutoSupportPreset& preset, const SupportCatalog& cat,

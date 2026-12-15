@@ -8,6 +8,8 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QImage>
+#include <QLocalServer>
+#include <QLocalSocket>
 #include <QStandardPaths>
 #include <QMenu>
 #include <QMouseEvent>
@@ -20,6 +22,13 @@
 
 #include <cstdio>
 #include <memory>
+
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#endif
 
 #include "AppState.h"
 #include "DecimalKeys.h"
@@ -35,6 +44,9 @@
 #include "Updater.h"
 
 constexpr int kUpdateCheckDelayMs = 3000;  // the update check at start waits for the window and the models
+
+// Files for a window that is already open go to it as UTF-8 paths, one a line.
+static QString handOverName() { return "resin-slicer-" + QDir::home().dirName(); }
 
 int main(int argc, char** argv) {
   QSurfaceFormat fmt;
@@ -137,6 +149,8 @@ int main(int argc, char** argv) {
   parser.addOption(selectOpt);
   parser.addOption(toolOpt);
   parser.addOption(dragOpt);
+  QCommandLineOption newWindowOpt("new-window", "Open the files here without asking about a slicer that is already open");
+  parser.addOption(newWindowOpt);
   parser.addOption(shot);
   parser.addOption(page);
   parser.addOption(sliceOut);
@@ -285,10 +299,36 @@ int main(int argc, char** argv) {
     return app.exec();
   }
 
-  const bool firstRun = SetupWizard::firstRun();  // before the window saves anything
-  MainWindow w;
   const bool scripted = parser.isSet(shot) || parser.isSet(sliceOut) || parser.isSet(sliceAllOut) ||
                         parser.isSet(cmdOpt) || parser.isSet(checkWinOpt) || parser.isSet(sendScalex);
+  QStringList projects;
+  for (const QString& f : parser.positionalArguments())
+    if (MainWindow::isProject(f)) projects << f;
+  if (!scripted && !parser.isSet(newWindowOpt) && !projects.isEmpty()) {
+    constexpr int kAnswerMs = 1000;
+    QLocalSocket open;
+    open.connectToServer(handOverName());
+    if (open.waitForConnected(kAnswerMs)) {
+      const auto place = MainWindow::askProjectPlace(nullptr, projects);
+      if (place == MainWindow::ProjectPlace::Cancel) return 0;
+      if (place == MainWindow::ProjectPlace::Import) {
+        QStringList full;
+        for (const QString& f : parser.positionalArguments()) full << QFileInfo(f).absoluteFilePath();
+#ifdef _WIN32
+        AllowSetForegroundWindow(ASFW_ANY);  // else the open window could only blink in the task bar
+#endif
+        open.write(full.join('\n').toUtf8());
+        if (open.waitForBytesWritten(kAnswerMs)) {
+          open.disconnectFromServer();
+          if (open.state() != QLocalSocket::UnconnectedState) open.waitForDisconnected(kAnswerMs);
+          return 0;
+        }
+      }  // not taken (the other window has just closed): the files open here
+    }
+  }
+
+  const bool firstRun = SetupWizard::firstRun();  // before the window saves anything
+  MainWindow w;
   if (scripted) {
     // Smoke runs must not steal the keyboard or mouse: show the window without activating it, off screen.
     w.setAttribute(Qt::WA_ShowWithoutActivating);
@@ -299,6 +339,26 @@ int main(int argc, char** argv) {
   if (firstRun && !scripted) QTimer::singleShot(0, &w, [&w] { w.runSetupWizard(); });
   else if (!scripted && upd::checkOnStart())  // after the window is up; says nothing unless there is an update
     QTimer::singleShot(kUpdateCheckDelayMs, &w, [&w] { upd::check(&w, upd::savedChannel(), true); });
+  QLocalServer handOver;  // a project started from the file manager while this window is open may be imported here
+  if (!scripted) {
+    handOver.setSocketOptions(QLocalServer::UserAccessOption);
+    QObject::connect(&handOver, &QLocalServer::newConnection, &w, [&handOver, &w] {
+      while (QLocalSocket* s = handOver.nextPendingConnection()) {
+        const auto take = [s, &w] {
+          const QStringList files = QString::fromUtf8(s->readAll()).split('\n', Qt::SkipEmptyParts);
+          s->deleteLater();
+          if (files.isEmpty()) return;  // the answer was "new window" or "cancel"
+          if (w.isMinimized()) w.setWindowState(w.windowState() & ~Qt::WindowMinimized);
+          w.raise();
+          w.activateWindow();
+          w.receiveFiles(files);
+        };
+        if (s->state() == QLocalSocket::UnconnectedState) take();  // gone before this window got to it
+        else QObject::connect(s, &QLocalSocket::disconnected, &w, take);
+      }
+    });
+    if (!handOver.listen(handOverName())) qWarning("no hand-over of files: %s", qPrintable(handOver.errorString()));
+  }
   w.exportDir = parser.value(exportDirOpt);
   if (parser.isSet(printerId)) w.selectPrinter(parser.value(printerId).toStdString());
   if (!parser.positionalArguments().isEmpty()) {

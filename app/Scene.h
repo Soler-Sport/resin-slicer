@@ -45,14 +45,19 @@ struct SupportSet {
   // The same supports rounder, for the screen (what is sliced and exported stays the low-poly `mesh`). Built when
   // first asked for and again when `mesh` has been replaced: copies of a set may carry a stale one.
   std::shared_ptr<rs::Mesh> viewMesh() const;
+  // What the screen shows of every set (SupportView); slicing and export always take all of `mesh`.
+  enum SupportView { ViewAll, ViewNoRaft, ViewTipsBases, ViewTips, ViewTipsMiddles, ViewContacts, ViewLines };
+  static inline int view = ViewAll;
 
  private:
+  mutable int viewMade_ = ViewAll;
   mutable std::shared_ptr<rs::Mesh> view_;
   mutable std::weak_ptr<rs::Mesh> viewOf_;
 };
 
 // The mesh of a set: its supports and, when there is one, its raft.
-std::shared_ptr<rs::Mesh> supportSetMesh(const SupportSet& set, int segments = 10);
+std::shared_ptr<rs::Mesh> supportSetMesh(const SupportSet& set, int segments = 10, int view = SupportSet::ViewAll);
+unsigned supportViewParts(int view);  // the rs::kPart* flags a SupportView draws
 
 std::uint64_t newModelId();  // never 0, never repeated in this run
 
@@ -280,6 +285,12 @@ class Scene : public QObject {
   struct ProjectData;
   static std::shared_ptr<ProjectData> readProject(const QString& path, QString* err = nullptr);
   bool applyProject(const ProjectData& data, QJsonObject* extra = nullptr, QString* err = nullptr);
+  // Adds a project to what is open (one undo step): the models of its current plate join the current plate, selected
+  // and beside the ones there, its other plates come after ours. False while a batch runs.
+  bool importProject(const ProjectData& data, const rs::PrinterProfile& printer, double gap);
+  // Moves the models from `first` on together, as they stand, to the side of the older ones when they overlap them: the
+  // first side the platform has room at. Not an undo step by itself.
+  void placeBeside(int first, const rs::PrinterProfile& printer, double gap);
 
   // For a drag: built once when it starts, the scene must not change while it is used.
   OverlapGuard overlapGuard() const;
@@ -361,6 +372,7 @@ class Scene : public QObject {
   };
   std::vector<ItemState> plateItems(int p) const;  // the models of plate p, current or not
   void stashCurrent();                            // items_ -> plates_[plate_]
+  QString freePlateName() const;                  // "Стол N" with the first number no plate uses
   void loadPlate(int p);                          // plates_[p] -> items_
 
   static ItemState stateOf(const ModelItem& m);

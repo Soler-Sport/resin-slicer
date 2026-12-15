@@ -978,6 +978,51 @@ void MainWindow::buildOverlays() {
   auto* home = viewButton(Ico::Home, u8("Вид по умолчанию (Shift+V)"));
   auto* fit = viewButton(Ico::Fit, u8("Показать все модели (Ctrl+Пробел)"));
   for (auto* b : {orthoBtn_, xrayBtn_, home, fit}) vt->addWidget(b);
+  {  // supports mode: what of the supports is shown, a column of tiles under the button (SupportSet::SupportView)
+    const std::tuple<Ico, const char*, const char*> views[] = {
+        {Ico::SupAll, "Всё", "Поддержки целиком, с подложкой"},
+        {Ico::SupNoRaft, "Без\nподложки", "Всё, кроме подложки"},
+        {Ico::SupTipsBases, "Конусы и\nоснования", "Конусы у модели и основания на столе"},
+        {Ico::SupTips, "Конусы", "Только конусы у модели"},
+        {Ico::SupTipsMid, "Конусы и\nколонны", "Конусы и колонны, без оснований"},
+        {Ico::SupContact, "Контакт", "Только точки касания модели"},
+        {Ico::SupLine, "Линии", "Поддержки тонкими линиями"}};
+    supViewBtn_ = viewButton(Ico::SupAll, u8("Видимость поддержек: что из них видно на экране (в нарезку идут целиком)"));
+    supViewBtn_->setPopupMode(QToolButton::InstantPopup);
+    supViewBtn_->setStyleSheet("QToolButton::menu-indicator { image: none; width: 0; }");
+    auto* menu = new QMenu(supViewBtn_);
+    menu->setObjectName("supViewMenu");
+    auto* col = new QWidget;
+    auto* cl = new QVBoxLayout(col);
+    cl->setContentsMargins(4, 4, 4, 4);
+    cl->setSpacing(2);
+    supViewGroup_ = new QButtonGroup(col);
+    for (int v = 0; v < static_cast<int>(std::size(views)); ++v) {
+      const auto& [ico, text, tip] = views[v];
+      auto* b = new QToolButton;
+      b->setIcon(makeIcon(ico, 26));
+      b->setIconSize(QSize(26, 26));
+      b->setText(u8(text));
+      b->setToolTip(u8(tip));
+      b->setToolButtonStyle(Qt::ToolButtonTextUnderIcon);
+      b->setCheckable(true);
+      b->setChecked(v == SupportSet::ViewAll);
+      b->setFixedWidth(92);
+      supViewGroup_->addButton(b, v);
+      cl->addWidget(b);
+    }
+    connect(supViewGroup_, &QButtonGroup::idClicked, this, [this, menu, views](int v) {
+      supViewBtn_->setIcon(makeIcon(std::get<0>(views[v]), 18));
+      view_->setSupportView(v);
+      menu->close();
+    });
+    auto* wa = new QWidgetAction(menu);
+    wa->setDefaultWidget(col);
+    menu->addAction(wa);
+    supViewBtn_->setMenu(menu);
+    supViewBtn_->hide();
+    vt->addWidget(supViewBtn_);
+  }
   connect(orthoBtn_, &QToolButton::clicked, this, [this] { runCommand("view.projection"); });
   connect(xrayBtn_, &QToolButton::clicked, this, [this] { runCommand("view.xray"); });
   connect(home, &QToolButton::clicked, this, [this] { runCommand("view.default"); });
@@ -1204,6 +1249,10 @@ void MainWindow::buildUi() {
     toolbars_->setCurrentIndex(i == kModeRepair ? 1 : 0);
     view_->setSupportEdit(i == kModeSupports);
     sliceBtn_->parentWidget()->setVisible(i != kModeSupports);
+    // the chosen look of the supports is for their mode only: elsewhere they are shown whole
+    supViewBtn_->setVisible(i == kModeSupports);
+    view_->setSupportView(i == kModeSupports ? supViewGroup_->checkedId() : SupportSet::ViewAll);
+    layoutOverlays();
     prepareSupportTarget();
     if (i != kModePrepare && panel_ != ToolPanel::None) setPanel(ToolPanel::None);
     if (i == kModeSlice) {
@@ -1575,7 +1624,7 @@ void MainWindow::buildCommands() {
   addCmd(mFile, gFile, "file.new", u8("Новый проект"), "Ctrl+N", [this] { newProject(); });
   addCmd(mFile, gFile, "file.openProject", u8("Открыть проект…"), "", [this] {
     const QString p = QFileDialog::getOpenFileName(this, u8("Открыть проект"), state_.lastDir, u8("Проект (*.rsproj)"));
-    if (!p.isEmpty()) openProject(p);
+    if (!p.isEmpty()) loadModels({p});
   }, false);
   addCmd(mFile, gFile, "file.save", u8("Сохранить проект"), "Ctrl+S", [this] { saveProject(false); }, false);
   addCmd(mFile, gFile, "file.saveAs", u8("Сохранить проект как…"), "", [this] { saveProject(true); }, false);
@@ -3418,11 +3467,52 @@ bool MainWindow::waitForLoading(int timeoutMs) {
   return !load_;
 }
 
-int MainWindow::loadModels(const QStringList& given) {
+bool MainWindow::isProject(const QString& path) {
+  for (const char* ext : {".rsproj", ".lys", ".chitubox"})
+    if (path.endsWith(QLatin1String(ext), Qt::CaseInsensitive)) return true;
+  return false;
+}
+
+MainWindow::ProjectPlace MainWindow::askProjectPlace(QWidget* parent, const QStringList& projects) {
+  QMessageBox box(parent);
+  box.setIcon(QMessageBox::Question);
+  box.setWindowTitle(u8("Открыть проект"));
+  box.setText(projects.size() == 1 ? u8("Слайсер уже открыт. Как открыть проект «%1»?").arg(QFileInfo(projects.first()).fileName())
+                                   : u8("Слайсер уже открыт. Как открыть проекты (%1)?").arg(projects.size()));
+  auto* window = box.addButton(u8("В новом окне"), QMessageBox::AcceptRole);
+  auto* import = box.addButton(u8("Импортировать на плиту"), QMessageBox::ActionRole);
+  box.addButton(u8("Отмена"), QMessageBox::RejectRole);
+  box.exec();
+  return box.clickedButton() == window   ? ProjectPlace::NewWindow
+         : box.clickedButton() == import ? ProjectPlace::Import
+                                         : ProjectPlace::Cancel;
+}
+
+void MainWindow::receiveFiles(const QStringList& paths) {
+  constexpr int kRetryMs = 500;
+  if (busy_ || load_ || supportJob_ || meshJob_ || boolJob_ || quickRunning_ || QApplication::activeModalWidget()) {
+    QTimer::singleShot(kRetryMs, this, [this, paths] { receiveFiles(paths); });
+    return;
+  }
+  loadModels(paths, true);
+}
+
+int MainWindow::loadModels(const QStringList& asked, bool import) {
+  QStringList given = asked, projects;
+  std::copy_if(given.begin(), given.end(), std::back_inserter(projects), isProject);
+  if (!import && !scripted_ && !projects.isEmpty() && hasModels()) {
+    const ProjectPlace place = askProjectPlace(this, projects);
+    import = place == ProjectPlace::Import;
+    if (!import) given.removeIf(isProject);
+    if (place == ProjectPlace::NewWindow)
+      for (const QString& p : projects)
+        if (!QProcess::startDetached(QCoreApplication::applicationFilePath(), {"--new-window", p}))
+          warn(u8("Открыть проект"), u8("Не удалось запустить новое окно"));
+  }
   // a project among the files opens as a project
   QStringList paths;
   for (const QString& p : given) {
-    if (p.endsWith(".rsproj", Qt::CaseInsensitive)) openProject(p);
+    if (p.endsWith(".rsproj", Qt::CaseInsensitive)) import && hasModels() ? importProject(p) : openProject(p);
     else if (SliceFileView::isSliceFile(p)) openSliceFile(p);
     else paths << p;
   }
@@ -3564,7 +3654,8 @@ void MainWindow::finishLoading() {
   const std::shared_ptr<LoadState> st = load_;
   st->tick.stop();
   if (st->added > 0) {
-    if (scene_.count() > 1 && !st->keepLayout) autoArrange();
+    if (st->keepLayout) scene_.placeBeside(st->firstNew, state_.printer, gap_ ? gap_->value() : 5.0);
+    else if (scene_.count() > 1) autoArrange();
     std::vector<int> fresh;
     for (int i = st->firstNew; i < scene_.count(); ++i) fresh.push_back(i);
     scene_.setSelection(fresh);
@@ -4366,10 +4457,32 @@ bool MainWindow::openProject(const QString& path) {
   return true;
 }
 
+bool MainWindow::importProject(const QString& path) {
+  if (meshJob_ || supportJob_ || load_) {
+    statusBar()->showMessage(u8("Дождитесь окончания текущей операции"), 4000);
+    return false;
+  }
+  QString err;
+  std::shared_ptr<Scene::ProjectData> project;
+  runBusy(u8("Открытие проекта…"), [&] { project = Scene::readProject(path, &err); });
+  if (!project || !scene_.importProject(*project, state_.printer, gap_ ? gap_->value() : 5.0)) {
+    warn(u8("Не удалось открыть проект"), err);
+    return false;
+  }
+  state_.lastDir = QFileInfo(path).absolutePath();
+  view_->fitAll();
+  statusBar()->showMessage(u8("Проект добавлен на плиту: %1").arg(QFileInfo(path).fileName()), 6000);
+  return true;
+}
+
+bool MainWindow::hasModels() const {
+  for (int p = 0; p < scene_.plateCount(); ++p)
+    if (scene_.plateModelCount(p) > 0) return true;
+  return false;
+}
+
 bool MainWindow::confirmDiscard() {
-  int models = 0;
-  for (int p = 0; p < scene_.plateCount(); ++p) models += scene_.plateModelCount(p);
-  if (!dirty_ || models == 0) return true;
+  if (!dirty_ || !hasModels()) return true;
   QMessageBox box(this);
   box.setWindowTitle(u8("Несохранённые изменения"));
   box.setText(u8("Сохранить проект перед тем, как продолжить?"));

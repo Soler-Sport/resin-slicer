@@ -1867,7 +1867,6 @@ TEST(support_catalog_file_matches_builtin) {
     CHECK(f && f->name == p.name && f->stabilization == p.stabilization && f->autolift == p.autolift);
     CHECK(f && f->learned == p.learned && std::fabs(f->learnedSpacing - p.learnedSpacing) < 1e-9 &&
           std::fabs(f->learnedThreshold - p.learnedThreshold) < 1e-9);
-    CHECK(f && f->straightTips == p.straightTips);
     CHECK(f && std::fabs(f->joinTips - p.joinTips) < 1e-9 && std::fabs(f->joinAngle - p.joinAngle) < 1e-9 &&
           f->braces == p.braces && f->brace.levels == p.brace.levels && f->brace.ends == p.brace.ends &&
           std::fabs(f->brace.stepZ - p.brace.stepZ) < 1e-9 && std::fabs(f->brace.diameter - p.brace.diameter) < 1e-9 &&
@@ -1948,6 +1947,21 @@ TEST(support_geometry_is_closed) {
   CHECK(paired);
   const Box b = m.bounds();
   CHECK(std::fabs(b.mn.z) < 1e-9 && b.mx.z > 9.9 && b.mx.z < 10.3);
+  // for the screen: only the tip cone stays above the end of the tip, only a dot at the contact
+  const Box cone = supportMesh({s}, 10, kPartTips).bounds();
+  CHECK(cone.mn.z > s.tipJoin.z - s.size.columnD && cone.mx.z < 10.3);
+  const Box dot = supportMesh({s}, 10, kPartContacts).bounds();
+  CHECK(dot.mn.z > 9.5 && dot.mx.z < 10.5 && dot.mx.x < 0.5);
+}
+
+// A break ball never hangs past an edge: by the edge of a face it shrinks or goes, in the middle it stays.
+TEST(oleg_break_point_stays_inside_the_edge) {
+  const Mesh box = Mesh::makeBox(10, 10, 10);
+  const Vec3 down{0, 0, -1};
+  CHECK(fittingBreakD(box, {0, 0, 0}, down, 0.6, 0.2) == 0.6);
+  CHECK(fittingBreakD(box, {-4.9, 0, 0}, down, 0.6, 0.2) == 0);
+  const double near = fittingBreakD(box, {-4.75, 0, 0}, down, 0.6, 0.2);
+  CHECK(near > 0.2 && near <= 0.5);
 }
 
 namespace {
@@ -2098,33 +2112,31 @@ TEST(braces_as_people_put_them_xs_up_the_column) {
   CHECK(bars == 6);
 }
 
-TEST(straight_tips_stand_as_upright_as_the_model_lets_them) {
-  // a slab with its underside at z 10; the point's normal leans 45 degrees, so a tip along it would be slanted
-  Mesh slab = Mesh::makeBox(20, 20, 2);
-  slab.translate({0, 0, 10});
-  SupportPoint pt;
-  pt.p = {0, 0, 10};
-  pt.n = Vec3{1, 0, -1} * (1 / std::sqrt(2.0));
-  pt.size = defaultSupportCatalog().sizes[0];
-  AutoSupportPreset preset;
-  std::vector<Support> along = buildSupports(slab, {pt}, preset);
-  preset.straightTips = true;
-  std::vector<Support> straight = buildSupports(slab, {pt}, preset);
-  CHECK(along.size() == 1 && straight.size() == 1);
-  if (along.size() != 1 || straight.size() != 1) return;
-  CHECK(along[0].tipJoin.x - along[0].tip.x > 0.5);                                      // along the normal: slanted
-  CHECK(std::fabs(straight[0].tipJoin.x - straight[0].tip.x) < 1e-9);                     // nothing in the way: upright
-  // a ledge right under the point: the tip leans out only as far as it must
-  Mesh ledged = slab;
-  Mesh ledge = Mesh::makeBox(0.4, 20, 0.3);
-  ledge.translate({0, 0, 9.3});
-  ledged.append(ledge);
-  std::vector<Support> past = buildSupports(ledged, {pt}, preset);
-  CHECK(past.size() == 1);
-  if (past.size() == 1) {
-    const double lean = past[0].tipJoin.x - past[0].tip.x;
-    CHECK(lean > 0 && lean < along[0].tipJoin.x - along[0].tip.x + 1e-9);
+// The tips stand square to the model: along the normal on a face, between the two faces on an edge; a contact on a
+// face lies on it whole.
+TEST(oleg_tips_stand_square_to_the_model) {
+  constexpr double kDegree = 3.14159265358979 / 180;
+  Placement turn;
+  turn.rotationDeg = {0, 45, 0};  // a box on its edge: the two faces look down at 45 degrees, the island is the edge
+  Mesh box = Mesh::makeBox(10, 10, 10).placed(turn);
+  box.translate({0, 0, 8 - box.bounds().mn.z});
+  const SupportCatalog cat = defaultSupportCatalog();
+  int onEdge = 0, onFace = 0;
+  for (const Support& s : autoSupport(box, *cat.preset("oleg"), cat, 0.05)) {
+    if (s.brace) continue;
+    const Vec3 d = (s.tipJoin - s.tip) * (1 / length(s.tipJoin - s.tip));
+    const double fromDown = std::acos(std::clamp(-d.z, -1.0, 1.0)) / kDegree;
+    if (s.kind == SupportKind::Island) {
+      ++onEdge;
+      CHECK(fromDown < 15);
+    } else if (s.kind == SupportKind::Overhang) {
+      ++onFace;
+      CHECK(std::fabs(fromDown - 45) < 1);
+      const double fromEdge = std::min((s.tip.z - 8) * std::sqrt(2.0), 5 - std::fabs(s.tip.y));
+      CHECK(fromEdge > s.size.contactD / 2 - 1e-3);
+    }
   }
+  CHECK(onEdge > 0 && onFace > 0);
 }
 
 TEST(near_supports_join_onto_a_lower_column) {

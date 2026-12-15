@@ -56,7 +56,14 @@ class MainWindow : public QMainWindow {
   // Starts loading files and folders (every model file directly inside a folder). Decoding runs on worker
   // threads while the window stays responsive and shows the progress; the models are arranged once at the end
   // and selected together. Returns the number of files queued.
-  int loadModels(const QStringList& paths);
+  // A project (isProject) opened over models that are there already asks first: a window of its own, or `import`, which
+  // adds it to the plate without asking.
+  int loadModels(const QStringList& paths, bool import = false);
+  static bool isProject(const QString& path);  // .rsproj, .lys, .chitubox
+  enum class ProjectPlace { Cancel, NewWindow, Import };
+  static ProjectPlace askProjectPlace(QWidget* parent, const QStringList& projects);
+  // Imports what another start of the program hands over, as soon as no work or dialog is in the way.
+  void receiveFiles(const QStringList& paths);
   // Spins the event loop until the supports being made and the repair or hollowing under way are done (for scripted
   // runs); false on timeout.
   bool waitForSupports(int timeoutMs = 600000);
@@ -283,6 +290,8 @@ class MainWindow : public QMainWindow {
 
   // project files
   bool saveProject(bool askPath);
+  bool hasModels() const;  // on any plate
+  bool importProject(const QString& path);
   bool confirmDiscard();  // false when the person chose to stay with the unsaved work
 
   // progress in the status bar (loading, slicing)
@@ -444,6 +453,8 @@ class MainWindow : public QMainWindow {
   QToolButton *orthoBtn_ = nullptr, *xrayBtn_ = nullptr, *shadowBtn_ = nullptr, *detailBtn_ = nullptr;
   QToolButton* overhangBtn_ = nullptr;  // on while the shader shows the overhangs
   QToolButton* layersBtn_ = nullptr;    // on while the print layers show on the models
+  QToolButton* supViewBtn_ = nullptr;   // supports mode: what of the supports is shown
+  QButtonGroup* supViewGroup_ = nullptr;
   QToolButton *shadingBtn_ = nullptr, *overlapBtn_ = nullptr;  // at the right end of the printer bar
   QWidget* infoPanel_ = nullptr;
   QLabel* ovLoad_ = nullptr;  // the peak film load: of the last slice, or estimated live

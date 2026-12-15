@@ -914,6 +914,45 @@ TEST(project_file_brings_everything_back) {
   CHECK(!r.loadProject(path, &back, &err));
 }
 
+TEST(importing_a_project_keeps_what_is_open) {
+  const QString path = QDir::temp().filePath("rs_import_test.rsproj");
+  Scene s;  // two models on one plate, a third on another
+  s.at(addBox(s)).pl.position.x = -15;
+  s.touch(0);
+  s.at(addBox(s)).pl.position.x = 15;
+  s.touch(1);
+  rs::Support sup;
+  sup.tip = {15, 0, 3};
+  sup.tipJoin = sup.knee = {15, 0, 2};
+  sup.base = {15, 0, 0};
+  s.addSupport(1, sup);
+  s.addPlate();
+  addBox(s, 5);
+  s.setCurrentPlate(0);
+  QString err;
+  CHECK(s.saveProject(path, {}, &err));
+  const auto data = Scene::readProject(path, &err);
+  QFile::remove(path);
+  CHECK(data);
+  if (!data) return;
+
+  rs::PrinterProfile printer;
+  Scene r;
+  addBox(r);
+  const rs::Box before = r.at(0).box;
+  CHECK(r.importProject(*data, printer, 5));
+  CHECK(r.count() == 3 && r.plateCount() == 2 && r.plateModelCount(1) == 1 && r.plateName(1) != r.plateName(0));
+  CHECK(dist(r.at(0).box.mn, before.mn) < 1e-9 && !r.at(0).selected && r.selectedCount() == 2);
+  CHECK(std::fabs(r.at(1).box.mn.x - before.mx.x - 5) < 1e-6);  // beside it, and as they stood to each other
+  CHECK(std::fabs(r.at(2).pl.position.x - r.at(1).pl.position.x - 30) < 1e-9);
+  CHECK(std::fabs(r.supportsWorld(2)[0].tip.x - r.at(2).pl.position.x) < 1e-9);  // the supports go along
+  CHECK(r.undo() && r.count() == 1 && r.plateCount() == 1);
+
+  r.at(0).pl.position.x = 60;  // nothing in the way: the models stay where the project has them
+  r.touch(0);
+  CHECK(r.importProject(*data, printer, 5) && r.at(1).pl.position.x == -15);
+}
+
 TEST(load_groups_count_copies_only) {
   const auto all = [](const ModelItem&) { return true; };
   Scene s;

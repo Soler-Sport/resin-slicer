@@ -405,6 +405,12 @@ void Viewport::platesChanged() {
   update();
 }
 
+void Viewport::setSupportView(int view) {
+  SupportSet::view = view;
+  dirty_ = supSelDirty_ = true;
+  update();
+}
+
 void Viewport::commitMove(const QVector3D& delta) {
   const rs::Box b = scene_->selectionBox();
   if (b.valid()) {
@@ -1146,7 +1152,7 @@ void Viewport::paintGL() {
         std::vector<rs::Support> list;
         for (; a < supSel_.size() && supSel_[a].first == model; ++a)
           list.push_back(scene_->at(model).supports->supports[static_cast<size_t>(supSel_[a].second)]);
-        supSelGpu_.push_back({model, uploadMesh(rs::supportMesh(list, rs::kSupportViewSegments))});
+        supSelGpu_.push_back({model, uploadMesh(rs::supportMesh(list, rs::kSupportViewSegments, supportViewParts(SupportSet::view)))});
       }
       supSelDirty_ = false;
     }
@@ -1608,14 +1614,39 @@ static double raySegment(const QVector3D& o, const QVector3D& d, const QVector3D
   return (o + d * static_cast<float>(t) - (a + v * static_cast<float>(tc))).length();
 }
 
+// The parts of a support the visibility leaves to pick: thin lines stand for all of it.
+static unsigned pickableParts() {
+  const unsigned parts = supportViewParts(SupportSet::view);
+  return parts & rs::kPartLines ? rs::kPartSolid : parts;
+}
+
+// The pickable pieces of its axis: tip (tip..tipJoin), middle (tipJoin..knee..foot), base (foot..bottom).
+static std::vector<std::pair<rs::Vec3, rs::Vec3>> pickablePieces(const rs::Support& s, unsigned parts) {
+  const bool footed = !s.brace && !s.joined;  // a brace and a joined support end on a column: no base of their own
+  const rs::Vec3 bottom = s.onModel || !footed ? s.base : rs::Vec3{s.knee.x, s.knee.y, 0};
+  const double footLen = !footed ? 0 : s.onModel ? s.size.baseTipLength : s.size.baseH + s.size.coneH;
+  const double up = length(s.knee - bottom);
+  const rs::Vec3 foot = up > 1e-9 ? bottom + (s.knee - bottom) * (std::min(footLen, up) / up) : bottom;
+  std::vector<std::pair<rs::Vec3, rs::Vec3>> r;
+  if (parts & rs::kPartTips && !s.brace) r.push_back({s.tip, s.tipJoin});
+  if (parts & rs::kPartMiddles) r.insert(r.end(), {{s.tipJoin, s.knee}, {s.knee, foot}});
+  if (footed && (parts & rs::kPartBases || (parts & rs::kPartTips && s.onModel))) r.push_back({foot, bottom});
+  if (parts & rs::kPartContacts && !s.brace) {
+    r.push_back({s.tip, s.tip});
+    if (footed && s.onModel) r.push_back({bottom, bottom});
+  }
+  return r;
+}
+
 // The support the ray from the cursor meets first, by its true thickness (plus a few pixels of slack): one behind
-// another is not picked through it.
+// another is not picked through it, nor by a part the support visibility hides.
 bool Viewport::pickSupport(const QPoint& p, int& model, int& index, std::pair<int, int> skip) const {
   const Ray r = rayAt(p);
   const V3 d = r.dir.normalized();
   double best = 1e30;
   V3 modelHit;  // a support the model hides is not picked (its tip touches the model, hence the slack)
   const double modelAt = pickHit(p, &modelHit) >= 0 ? (modelHit - r.origin).length() + 1.5 : 1e30;
+  const unsigned parts = pickableParts();
   for (int i = 0; i < scene_->count(); ++i) {
     const ModelItem& it = scene_->at(i);
     if (!it.visible || !it.supports) continue;
@@ -1623,11 +1654,10 @@ bool Viewport::pickSupport(const QPoint& p, int& model, int& index, std::pair<in
     for (size_t k = 0; k < it.supports->supports.size(); ++k) {
       if (std::make_pair(i, static_cast<int>(k)) == skip) continue;
       const rs::Support& s = it.supports->supports[k];
-      const rs::Vec3 pts[4] = {s.tip + sh, s.tipJoin + sh, s.knee + sh, s.base + sh};
-      for (int seg = 0; seg < 3; ++seg) {
-        const V3 a(static_cast<float>(pts[seg].x), static_cast<float>(pts[seg].y), static_cast<float>(pts[seg].z));
-        const V3 b(static_cast<float>(pts[seg + 1].x), static_cast<float>(pts[seg + 1].y),
-                   static_cast<float>(pts[seg + 1].z));
+      for (const auto& [pa, pb] : pickablePieces(s, parts)) {
+        const rs::Vec3 ga = pa + sh, gb = pb + sh;
+        const V3 a(static_cast<float>(ga.x), static_cast<float>(ga.y), static_cast<float>(ga.z));
+        const V3 b(static_cast<float>(gb.x), static_cast<float>(gb.y), static_cast<float>(gb.z));
         double t = 0;
         const double dist = raySegment(r.origin, d, a, b, t);
         const double wpp = 2.0 * (ortho_ ? dist_ : t) * std::tan(kFov * 0.5f * kDeg) / std::max(1, height());
@@ -1834,9 +1864,11 @@ int Viewport::supportPartAt(const QPoint& p, QVector3D& a, QVector3D& b, float& 
     V3 a, b;
     int joint;  // the joint the gizmo takes: the tip arm's end, the middle's end, the column's top
   };
-  std::vector<Piece> pieces = {{w(s.tip), w(s.tipJoin), 1}};
-  if (bent) pieces.push_back({w(s.tipJoin), w(s.knee), 2});
-  pieces.push_back({w(s.knee), w(s.onModel ? s.base : rs::Vec3{s.knee.x, s.knee.y, 0}), bent ? 2 : 1});
+  const unsigned parts = pickableParts();
+  std::vector<Piece> pieces;
+  if (parts & rs::kPartTips) pieces.push_back({w(s.tip), w(s.tipJoin), 1});
+  if (bent && parts & rs::kPartMiddles) pieces.push_back({w(s.tipJoin), w(s.knee), 2});
+  if (parts & rs::kPartMiddles) pieces.push_back({w(s.knee), w(s.onModel ? s.base : rs::Vec3{s.knee.x, s.knee.y, 0}), bent ? 2 : 1});
   const Ray r = rayAt(p);
   const V3 d = r.dir.normalized();
   int best = -1;
@@ -2497,8 +2529,9 @@ void Viewport::endModelDrag(bool commit) {
 void Viewport::finishBand(Qt::KeyboardModifiers mods) {
   const QRect rect = QRect(pressPos_, lastPos_).normalized();
   const QMatrix4x4 vp = projMatrix() * viewMatrix();
-  if (supportEdit_) {  // supports whose tip, joint, knee or foot lies in the rectangle (Shift/Ctrl: added to the picked)
+  if (supportEdit_) {  // supports with an end of a shown part in the rectangle (Shift/Ctrl: added to the picked)
     std::vector<std::pair<int, int>> sel;
+    const unsigned parts = pickableParts();
     if (mods & (Qt::ControlModifier | Qt::ShiftModifier)) sel = supSel_;
     for (int m = 0; m < scene_->count(); ++m) {
       const ModelItem& it = scene_->at(m);
@@ -2506,14 +2539,13 @@ void Viewport::finishBand(Qt::KeyboardModifiers mods) {
       const rs::Vec3 sh = Scene::supportShift(it);
       for (size_t k = 0; k < it.supports->supports.size(); ++k) {
         const rs::Support& s = it.supports->supports[k];
-        for (const rs::Vec3* p : {&s.tip, &s.tipJoin, &s.knee, &s.base}) {
-          const QPointF q = project(vp, V3(static_cast<float>(p->x + sh.x), static_cast<float>(p->y + sh.y),
-                                           static_cast<float>(p->z + sh.z)));
-          if (rect.contains(q.toPoint())) {
-            sel.push_back({m, static_cast<int>(k)});
-            break;
-          }
-        }
+        auto inRect = [&](const rs::Vec3& p) {
+          return rect.contains(project(vp, V3(static_cast<float>(p.x + sh.x), static_cast<float>(p.y + sh.y),
+                                              static_cast<float>(p.z + sh.z))).toPoint());
+        };
+        const auto pieces = pickablePieces(s, parts);
+        if (std::any_of(pieces.begin(), pieces.end(), [&](const auto& q) { return inRect(q.first) || inRect(q.second); }))
+          sel.push_back({m, static_cast<int>(k)});
       }
     }
     setSupportSelection(sel);

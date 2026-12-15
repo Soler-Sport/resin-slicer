@@ -28,7 +28,6 @@ constexpr double kDeg = kPi / 180.0;
 constexpr double kPlateClearance = 0.3;  // points this close to the plate are carried by it
 constexpr double kSafeDist = 0.3;        // extra clearance of a column from the model (Lychee: 0.3 mm)
 constexpr double kMaxTipAngle = 60;      // tip axis from the vertical (Lychee: support.max_tip_angle)
-constexpr double kTipToNormal = 60;      // straight tips: at most this far from the surface normal, degrees
 thread_local int gRound = 10;            // segments of the round parts (set by supportMesh)
 
 // --- catalog
@@ -94,7 +93,6 @@ void readPreset(const Json& j, AutoSupportPreset& p) {
   }
   p.searchGround = j.num("searchGround", p.searchGround);
   p.onlyOnGround = j.boolean("onlyOnGround", p.onlyOnGround);
-  p.straightTips = j.boolean("straightTips", p.straightTips);
   p.autolift = j.boolean("autolift", p.autolift);
   p.liftHeight = j.num("liftHeight", p.liftHeight);
   if (const Json* l = j.find("learned"); l && l->type == Json::Obj) {
@@ -867,7 +865,6 @@ SupportCatalog defaultSupportCatalog() {
       l.joinAngle = kOlegJoinAngle;
       l.braces = true;
       l.brace = olegBraces();
-      l.straightTips = true;
     }
     for (SupportClass& k : l.islandClasses) k.size = size;
     c.presets.push_back(l);
@@ -1043,22 +1040,6 @@ Vec3 tipDirection(const Vec3& n) {
   return d;
 }
 
-// The most vertical tip direction, from straight down towards `along` (the tip along the normal), that leaves the
-// surface at most kTipToNormal from its normal with the tip's cone clear of the model; else `along`.
-template <class Clear>
-Vec3 straightTip(const SupportPoint& pt, const Vec3& along, Clear clear) {
-  constexpr int kSteps = 6;
-  constexpr double kOffSurface = 0.3;  // mm along the tip before the cone is checked: the contact touches the model
-  const Vec3 n = normalized(pt.n);
-  for (int i = 0; i < kSteps; ++i) {
-    const Vec3 d = normalized(Vec3{0, 0, -1} * (1 - double(i) / kSteps) + along * (double(i) / kSteps));
-    if (dot(d, n) < std::cos(kTipToNormal * kDeg)) continue;
-    const Vec3 mid = pt.p + d * (pt.size.tipLength / 2), end = pt.p + d * pt.size.tipLength;
-    if (clear(pt.p + d * kOffSurface, mid, 0.0) && clear(mid, end, pt.size.tipD / 2)) return d;
-  }
-  return along;
-}
-
 // Pass 1: a straight pillar; pass 2: a tilted column (at least 60 degrees with the floor) to a point from where the
 // floor is free; pass 3: standing on the model below.
 // `modelTris`: how many of the grid's first triangles are the model; the supports appended after them are in the way
@@ -1096,8 +1077,7 @@ Placed placeSupport(const TriGrid& grid, const SupportPoint& pt, const AutoSuppo
   s.size = pt.size;
   s.tip = pt.p;
   s.onModel = false;
-  Vec3 d = tipDirection(pt.n);
-  if (preset.straightTips) d = straightTip(pt, d, [&](const Vec3& a, const Vec3& b, double rr) { return tubeClear(a, b, rr); });
+  const Vec3 d = tipDirection(pt.n);
   s.tipJoin = pt.p + d * pt.size.tipLength;
   const double floorZ = pt.size.baseH + 0.3;
   if (s.tipJoin.z < floorZ)  // too close to the plate for a whole tip: a short straight one
@@ -1814,42 +1794,64 @@ int snapSupports(const Mesh& model, std::vector<Support>& supports, double reach
   return gone;
 }
 
-Mesh supportMesh(const std::vector<Support>& supports, int segments) {
+Mesh supportMesh(const std::vector<Support>& supports, int segments, unsigned parts) {
   gRound = std::max(6, segments);
   struct Reset {
     ~Reset() { gRound = 10; }
   } reset;
+  const bool tips = parts & kPartTips, mids = parts & kPartMiddles, bases = parts & kPartBases;
+  constexpr double kLineD = 0.12;   // the thin lines of kPartLines
   Mesh m;
+  auto line = [&m](const Vec3& a, const Vec3& b) {
+    if (length(b - a) > 1e-6) addFrustum(m, a, b, kLineD / 2, kLineD / 2);
+  };
   for (const Support& s : supports) {
     const SupportSize& z = s.size;
     const double rc = z.columnD / 2;
+    if (parts & kPartContacts && !s.brace) {
+      addSphere(m, s.tip, z.contactD / 2);  // as wide as the contact itself
+      if (s.onModel && !s.joined) addSphere(m, s.base, z.baseTipContactD / 2);
+    }
+    if (parts & kPartLines) {
+      if (s.brace) {
+        line(s.tip, s.base);
+      } else {
+        line(s.tip, s.tipJoin);
+        line(s.tipJoin, s.knee);
+        line(s.knee, s.joined || s.onModel ? s.base : Vec3{s.knee.x, s.knee.y, 0});
+      }
+    }
     if (s.brace) {
+      if (!mids) continue;
       if (length(s.base - s.tip) > 1e-6) addFrustum(m, s.tip, s.base, rc, rc);
       addSphere(m, s.tip, rc);
       addSphere(m, s.base, rc);
       continue;
     }
-    // tip: slightly into the model so the contact fuses with it
-    const Vec3 d = normalized(s.tipJoin - s.tip);
-    const double tipLen = length(s.tipJoin - s.tip), ballR = z.breakD / 2;
-    // the wide end of a tip is the column's: whatever the column is made, thinner or thicker, the tip follows it
-    const double tipR = rc, baseTipR = rc;
-    if (ballR > z.contactD / 2 && tipLen > 2 * ballR + 0.05) {
-      // a break point: a ball that sits in the model itself, nothing between them. Its centre is as far from the
-      // surface as makes the circle they share the contact diameter; the penetration pushes it in further.
-      const double h = std::sqrt(ballR * ballR - z.contactD * z.contactD / 4);
-      const Vec3 ball = s.tip + d * std::max(0.0, h - z.penetration);
-      addSphere(m, ball, ballR);
-      addFrustum(m, ball, s.tipJoin, z.contactD / 2, tipR);  // the cone starts thin again: the ball stands out of it
-    } else {
-      addFrustum(m, s.tip - d * z.penetration, s.tipJoin, z.contactD / 2, tipR);
+    if (tips) {
+      // tip: slightly into the model so the contact fuses with it
+      const Vec3 d = normalized(s.tipJoin - s.tip);
+      const double tipLen = length(s.tipJoin - s.tip), ballR = z.breakD / 2;
+      // the wide end of a tip is the column's: whatever the column is made, thinner or thicker, the tip follows it
+      const double tipR = rc;
+      if (ballR > z.contactD / 2 && tipLen > 2 * ballR + 0.05) {
+        // a break point: a ball that sits in the model itself, nothing between them. Its centre is as far from the
+        // surface as makes the circle they share the contact diameter; the penetration pushes it in further.
+        const double h = std::sqrt(ballR * ballR - z.contactD * z.contactD / 4);
+        const Vec3 ball = s.tip + d * std::max(0.0, h - z.penetration);
+        addSphere(m, ball, ballR);
+        addFrustum(m, ball, s.tipJoin, z.contactD / 2, tipR);  // the cone starts thin again: the ball stands out of it
+      } else {
+        addFrustum(m, s.tip - d * z.penetration, s.tipJoin, z.contactD / 2, tipR);
+      }
+      addSphere(m, s.tipJoin, rc);
     }
-    addSphere(m, s.tipJoin, rc);
-    if (length(s.knee - s.tipJoin) > 1e-6) {
+    if (mids && length(s.knee - s.tipJoin) > 1e-6) {
       addFrustum(m, s.tipJoin, s.knee, rc, rc);
       addSphere(m, s.knee, rc);
     }
     if (s.joined) {  // the rest runs into the column of another support
+      if (!mids) continue;
       if (length(s.base - s.knee) > 1e-6) addFrustum(m, s.knee, s.base, rc, rc);
       // no ball at the joint: a fillet under the part, from a little before the joint down to the other column's
       // axis below it, so the two blend without a bulge (`base` is on that axis)
@@ -1867,19 +1869,22 @@ Mesh supportMesh(const std::vector<Support>& supports, int segments) {
     if (s.onModel) {
       const Vec3 up = length(s.footDir) > 1e-9 ? normalized(s.footDir) : Vec3{0, 0, 1};
       const Vec3 foot = s.base + up * z.baseTipLength;
-      if (length(s.knee - foot) > 1e-6) {
+      if (mids && length(s.knee - foot) > 1e-6) {
         addFrustum(m, s.knee, foot, rc, rc);
         addSphere(m, foot, rc);
       }
-      addFrustum(m, s.base - up * z.penetration, foot, z.baseTipContactD / 2, baseTipR);
+      // the lower tip on the model is a tip and the base of the support at once
+      if (tips || bases) addFrustum(m, s.base - up * z.penetration, foot, z.baseTipContactD / 2, rc);
       continue;
     }
     // base on the plate: a disc and a cone up to the column
     const Vec3 b0{s.knee.x, s.knee.y, 0}, b1{s.knee.x, s.knee.y, z.baseH};
-    addFrustum(m, b0, b1, z.baseD / 2, z.baseD / 2);
     const double coneH = std::min(z.coneH, std::max(0.0, s.knee.z - z.baseH));
-    if (coneH > 0) addFrustum(m, b1, b1 + Vec3{0, 0, coneH}, std::max(rc, z.baseD * z.coneStart), rc);
-    if (s.knee.z > z.baseH) addFrustum(m, s.knee, b1, rc, rc);
+    if (bases) {
+      addFrustum(m, b0, b1, z.baseD / 2, z.baseD / 2);
+      if (coneH > 0) addFrustum(m, b1, b1 + Vec3{0, 0, coneH}, std::max(rc, z.baseD * z.coneStart), rc);
+    }
+    if (mids && s.knee.z > z.baseH) addFrustum(m, s.knee, b1, rc, rc);
   }
   return m;
 }
@@ -2082,6 +2087,54 @@ OlegCheck olegCheck() {
   return c;
 }
 
+namespace {
+
+// Whether a circle `d` wide around p on the surface (normal n), just under it, lies inside the model: false by an edge.
+bool footprintInside(const TriGrid& grid, const Vec3& p, const Vec3& n, double d) {
+  constexpr int kDirs = 8;
+  constexpr double kUnder = 0.05;  // mm under the surface the footprint is checked at
+  const Vec3 a = normalized(cross(n, std::fabs(n.z) < 0.9 ? Vec3{0, 0, 1} : Vec3{1, 0, 0})), b = cross(n, a);
+  for (int k = 0; k < kDirs; ++k) {
+    const double t = 2 * kPi * k / kDirs;
+    if (!grid.inside(p + (a * std::cos(t) + b * std::sin(t)) * (d / 2) - n * kUnder)) return false;
+  }
+  return true;
+}
+
+// The normal of the underside around p rather than of the one face p is on: an island starts at a corner or a rim, where
+// that face may be a sliver turned any way. Rays up from just below, each face weighed by its area; `n` when none meets it.
+Vec3 normalAround(const TriGrid& grid, const Vec3& p, const Vec3& n) {
+  constexpr double kRadius = 0.4, kReach = 0.5;  // mm across, and up or down from p
+  constexpr int kRings = 3, kDirs = 12;
+  constexpr double kSteepest = 0.1;  // a face steeper than this (its normal's z) weighs no more than one at it
+  Vec3 sum;
+  for (int r = 0; r <= kRings; ++r)
+    for (int k = 0; k < (r ? kDirs : 1); ++k) {
+      const double a = 2 * kPi * k / kDirs, d = kRadius * r / kRings;
+      double hz = 0;
+      int tri = -1;
+      if (!grid.vertical(p.x + d * std::cos(a), p.y + d * std::sin(a), p.z - kReach, +1, hz, &tri) || hz > p.z + kReach) continue;
+      const Vec3 f = grid.normal(tri);
+      if (f.z < 0) sum = sum + f * ((r ? r : 1.0 / kDirs) / std::max(kSteepest, -f.z));  // an outer ray stands for more
+    }
+  return length(sum) > 1e-9 ? normalized(sum) : n;
+}
+
+// The widest break ball up to `breakD` whose footprint (a circle of its width on the surface at p, just under it)
+// stays inside the model, so that no part of the ball hangs past an edge; 0 when none wider than the contact fits.
+double fitBreak(const TriGrid& grid, const Vec3& p, const Vec3& n, double breakD, double contactD) {
+  constexpr double kShrink = 0.8;
+  for (double d = breakD; d > contactD; d *= kShrink)
+    if (footprintInside(grid, p, n, d)) return d;
+  return 0;
+}
+
+}  // namespace
+
+double fittingBreakD(const Mesh& model, const Vec3& p, const Vec3& n, double breakD, double contactD) {
+  return fitBreak(TriGrid(model, 2.0), p, n, breakD, contactD);
+}
+
 std::vector<SupportPoint> learnedSupportPoints(const Mesh& model, const LearnedOptions& o, const AutoSupportPreset& preset,
                                                const SupportCatalog& cat, double layerHeight, SupportControl* ctl) {
   AutoSupportPreset islandsOnly = preset;
@@ -2099,10 +2152,17 @@ std::vector<SupportPoint> learnedSupportPoints(const Mesh& model, const LearnedO
   std::stable_sort(order.begin(), order.end(), [&](uint32_t a, uint32_t b) { return score[a] > score[b]; });
   PointSet taken(2.0);
   for (const SupportPoint& p : pts) taken.add(p.p);
+  const TriGrid grid(model, 2.0);
+  if (o.set == LearnedSet::Oleg)
+    for (SupportPoint& p : pts) p.n = normalAround(grid, p.p, p.n);
   for (uint32_t i : order) {
     if (taken.near(cs[i].p, o.spacing)) continue;
+    SupportSize size = o.set == LearnedSet::Oleg ? olegSize(cs[i].f, o.size) : o.size;
+    // a contact on an edge hangs half over it: the next candidate nearby, on the face itself, takes its place
+    if (o.set == LearnedSet::Oleg && !footprintInside(grid, cs[i].p, cs[i].n, size.contactD)) continue;
     taken.add(cs[i].p);
-    pts.push_back({cs[i].p, cs[i].n, SupportKind::Overhang, o.set == LearnedSet::Oleg ? olegSize(cs[i].f, o.size) : o.size});
+    if (size.breakD > size.contactD) size.breakD = fitBreak(grid, cs[i].p, cs[i].n, size.breakD, size.contactD);
+    pts.push_back({cs[i].p, cs[i].n, SupportKind::Overhang, size});
   }
   // stabilization (when the preset has it) where the learned points left the faces looking down bare: a smooth slope
   // the model rates low everywhere (an upside-down cone) would else hang on its islands alone

@@ -13,7 +13,8 @@ enum class Ico {
   Select, Move, Rotate, Scale, Mirror, Bolt, Menu, Undo, Redo, Open, Folder, Export, Copy, Cube, Layout, Drop,
   Printer, Gear, Trash, Layers, List, Plus, Home, Fit, Xray, Persp, Ortho, Import, Reset, Edit,
   Minimize, Maximize, Restore, Close, Plate, Save, Hollow, Hole, CloseHoles, Orient, Shells, Iso, Shading, Overlap, ShadowView, DetailView,
-  Overhang, Feedback, Language, ExportAll, ExportSelected, ExportEach, Cut, Split, Replace, Union, Subtract, Intersect
+  Overhang, Feedback, Language, ExportAll, ExportSelected, ExportEach, Cut, Split, Replace, Union, Subtract, Intersect,
+  SupAll, SupNoRaft, SupTipsBases, SupTips, SupTipsMid, SupContact, SupLine  // what of the supports is shown
 };
 
 namespace icons_detail {
@@ -129,6 +130,20 @@ inline const char* body(Ico k) {
       return R"(<path d="M12 5.94A7 7 0 1 0 12 18.06A7 7 0 0 1 12 5.94z" fill="#1a8cff" fill-opacity="0.8" stroke="none"/><circle cx="8.5" cy="12" r="7"/><circle cx="15.5" cy="12" r="7" stroke-dasharray="2 2"/>)";
     case Ico::Intersect:
       return R"(<path d="M12 5.94A7 7 0 0 0 12 18.06A7 7 0 0 0 12 5.94z" fill="#1a8cff" fill-opacity="0.8" stroke="none"/><circle cx="8.5" cy="12" r="7"/><circle cx="15.5" cy="12" r="7"/>)";
+    case Ico::SupAll:
+      return R"(<path d="M12 4 10.6 9.5h2.8z"/><rect x="10.6" y="9.5" width="2.8" height="7.5"/><path d="M10.6 17 7 19.5h10L13.4 17"/><line x1="3" y1="21.5" x2="21" y2="21.5"/>)";
+    case Ico::SupNoRaft:
+      return R"(<path d="M12 4 10.6 9.5h2.8z"/><rect x="10.6" y="9.5" width="2.8" height="7.5"/><path d="M10.6 17 7 19.5h10L13.4 17"/>)";
+    case Ico::SupTipsBases:
+      return R"(<path d="M12 4 10.6 9.5h2.8z"/><path d="M10.6 17 7 19.5h10L13.4 17"/>)";
+    case Ico::SupTips:
+      return R"(<path d="M12 4 10.6 9.5h2.8z"/>)";
+    case Ico::SupTipsMid:
+      return R"(<path d="M12 4 10.6 9.5h2.8z"/><rect x="10.6" y="9.5" width="2.8" height="7.5"/>)";
+    case Ico::SupContact:
+      return R"(<circle cx="12" cy="4.5" r="1.7" fill="currentColor"/><line x1="12" y1="9" x2="12" y2="20" stroke-dasharray="1.5 2.5" stroke-width="1"/>)";
+    case Ico::SupLine:
+      return R"(<polyline points="12 4 12 20" stroke-dasharray="2.5 2"/><line x1="9" y1="20" x2="15" y2="20"/>)";
     case Ico::Cut:  // a body crossed by the cutting plane
       return R"(<rect x="6" y="3" width="12" height="18" rx="1.5"/><line x1="2" y1="12" x2="22" y2="12" stroke="#1a8cff"/>)";
     case Ico::Split:  // one model falls apart into separate bodies

@@ -64,7 +64,7 @@
       "overhangs": {"enabled": true, "ignoreUnder": 40, "minArea": 1.7, "classes": [
         {"from": 0, "spacing": 3.3, "size": "spl0"}, {"from": 1000, "spacing": 2.55, "size": "spl1"}, {"from": 2000, "spacing": 1.8, "size": "spl2"}]},
       "stabilization": {"enabled": true, "density": 7.9, "minArea": 3.4, "angle": 10, "size": "spl3"},
-      "searchGround": 20, "onlyOnGround": false, "straightTips": true, "autolift": true, "liftHeight": 5,
+      "searchGround": 20, "onlyOnGround": false, "autolift": true, "liftHeight": 5,
       "learned": {"set": "oleg", "threshold": 0.4, "spacing": 0.8},
       "links": {"joinTips": 1.0, "joinAngle": 27,
         "braces": {"step": 5, "distance": 3.6, "neighbours": 2, "diameter": 0.5, "cross": true, "ends": false, "gap": 2.5}}
