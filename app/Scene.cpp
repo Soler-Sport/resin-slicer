@@ -1548,6 +1548,43 @@ rs::Mesh Scene::plateCuts(int p) const {
   return all;
 }
 
+std::vector<int> Scene::floating() const {
+  constexpr double kTouch = 0.05;  // mm
+  // shortcut: touching is told by the boxes, so a loose part inside the box of another is missed; compare the meshes
+  // if that ever matters
+  const auto touch = [](const rs::Box& a, const rs::Box& b) {
+    return a.valid() && b.valid() && a.mn.x <= b.mx.x + kTouch && b.mn.x <= a.mx.x + kTouch && a.mn.y <= b.mx.y + kTouch &&
+           b.mn.y <= a.mx.y + kTouch && a.mn.z <= b.mx.z + kTouch && b.mn.z <= a.mx.z + kTouch;
+  };
+  std::vector<int> loose;
+  std::vector<rs::Box> held;  // what may hold others: the models that are held and the supports
+  for (int i = 0; i < count(); ++i) {
+    const ModelItem& m = at(i);
+    if (!m.visible) continue;
+    const bool supported = m.supports && !m.supports->supports.empty();
+    if (supported && m.supports->mesh) {
+      rs::Box b = m.supports->mesh->bounds();
+      const rs::Vec3 sh = supportShift(m);
+      b.mn = b.mn + sh;
+      b.mx = b.mx + sh;
+      held.push_back(b);
+    }
+    if (supported || m.lift <= kTouch) held.push_back(m.box);
+    else loose.push_back(i);
+  }
+  for (size_t h = 0; h < held.size(); ++h)  // grows: what is held holds in turn
+    for (size_t k = 0; k < loose.size();) {
+      const rs::Box& b = at(loose[k]).box;
+      if (!touch(held[h], b)) {
+        ++k;
+        continue;
+      }
+      held.push_back(b);
+      loose.erase(loose.begin() + static_cast<std::ptrdiff_t>(k));
+    }
+  return loose;
+}
+
 rs::Box Scene::combinedBox() const {
   rs::Box b;
   for (const ModelItem& it : items_)

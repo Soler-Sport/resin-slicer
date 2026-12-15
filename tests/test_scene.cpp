@@ -914,6 +914,32 @@ TEST(project_file_brings_everything_back) {
   CHECK(!r.loadProject(path, &back, &err));
 }
 
+TEST(only_models_that_hang_in_the_air_are_floating) {
+  Scene s;
+  const auto put = [&s](double x, double lift) {
+    const int i = addBox(s, 10);
+    s.at(i).pl.position.x = x;
+    s.at(i).lift = lift;
+    s.touch(i);
+    return i;
+  };
+  const int supported = put(0, 5);
+  put(0, 15);               // stands on the supported one
+  put(40, 0);               // on the platform
+  put(40, 20);              // held by the next one only
+  put(40, 10);
+  const int loose = put(80, 5);
+  CHECK(s.floating().size() == 3);  // the supported pair has no supports yet
+  rs::Support sup;
+  sup.tip = {0, 0, 5};
+  sup.tipJoin = sup.knee = {0, 0, 4};
+  sup.base = {0, 0, 0};
+  s.addSupport(supported, sup);
+  CHECK(s.floating() == std::vector<int>{loose});
+  s.at(loose).visible = false;
+  CHECK(s.floating().empty());
+}
+
 TEST(importing_a_project_keeps_what_is_open) {
   const QString path = QDir::temp().filePath("rs_import_test.rsproj");
   Scene s;  // two models on one plate, a third on another

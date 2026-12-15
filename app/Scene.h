@@ -297,6 +297,9 @@ class Scene : public QObject {
 
   rs::Mesh combinedWorld(bool selectedOnly = false) const;  // visible (and selected) models with their supports
   rs::Box combinedBox() const;
+  // The visible models that hang in the air: lifted, with no supports, touching nothing that stands on the platform or
+  // on supports, directly or through others.
+  std::vector<int> floating() const;
   using ArrangeAlign = rs::ArrangeAlign;  // the middle of the plate, or against its X (front) or Y (left) side
   void arrange(const rs::PrinterProfile& printer, double gap, std::vector<std::string>* warnings = nullptr,
                ArrangeAlign align = ArrangeAlign::Center);

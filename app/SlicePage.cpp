@@ -709,9 +709,8 @@ void SlicePage::updateNumbers() {
   if (b.valid() && !pr.fitsArea(b.mn.x, b.mn.y, b.mx.x, b.mx.y))
     w << lang::tr("Часть модели выходит за область печати и будет обрезана.");
   if (b.valid() && b.mx.z > pr.sizeZ) w << lang::tr("Модель выше рабочей высоты принтера.");
-  for (int i = 0; i < scene_->count(); ++i)
-    if (scene_->at(i).visible && scene_->at(i).lift > 0.05)
-      w << lang::tr("«%1» поднята над платформой: без поддержек не напечатается.").arg(scene_->at(i).name);
+  for (int i : scene_->floating())
+    w << lang::tr("«%1» поднята над платформой: без поддержек не напечатается.").arg(scene_->at(i).name);
   warn_->setText(w.join('\n'));
   warn_->setVisible(!w.isEmpty());
   warnCap_->setVisible(!w.isEmpty());
