@@ -3155,6 +3155,18 @@ TEST(nearest_surface_finds_the_face_a_support_may_touch) {
   CHECK(!nearestSurface(m, {2, 2, 20}, 10, 0.2, hit, n));  // too far
   m.t = {{0, 2, 1}};  // turned over: faces up, no place for a support
   CHECK(!nearestSurface(m, {2, 2, 0}, 10, 0.2, hit, n));
+
+  const Mesh ball = makePrimitive(PrimitiveKind::Sphere, 20, 20, 20);  // through the grid: the same answers
+  const SupportBuilder grid(ball);
+  int found = 0;
+  for (int k = 0; k < 500; ++k) {
+    const Vec3 p{std::sin(k * 1.7) * 12, std::cos(k * 2.3) * 12, 10 + std::sin(k * 0.9) * 12};
+    Vec3 hit2, n2;
+    const bool a = nearestSurface(ball, p, 2, 0.2, hit, n), b = grid.nearest(p, 2, 0.2, hit2, n2);
+    CHECK(a == b && (!a || std::fabs(length(hit - p) - length(hit2 - p)) < 1e-9));
+    found += a;
+  }
+  CHECK(found > 50);
 }
 
 TEST(boolean_stops_when_cancelled) {

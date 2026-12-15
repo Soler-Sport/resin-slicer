@@ -244,6 +244,17 @@ class MainWindow : public QMainWindow {
   // The support a click would put at `point`; false (and a message unless quiet) when it cannot stand there.
   bool buildManualSupport(int i, const QVector3D& point, const QVector3D& normal, bool thin, bool anySurface,
                           rs::Support& out, bool quiet);
+  // Mirrored placing (supMirror_): the supports a click at `point` puts on the other sides of the model as well. None
+  // where the model has no surface there, or where they would stand in the one clicked.
+  std::vector<rs::Support> mirrorSupports(int i, const rs::Vec3& point, bool thin, bool anySurface);
+  // The same for a support whose foot was put by hand (Alt): its image, foot and all.
+  std::vector<rs::Support> mirrorFooted(int i, const rs::Support& s);
+  // The images of `p` (by their place in Scene::mirrorImages) put on the surface there, with its normal.
+  struct MirrorTip {
+    size_t image;
+    rs::Vec3 p, n;
+  };
+  std::vector<MirrorTip> mirrorTips(int i, const rs::Vec3& p, double apart, bool anySurface);
   void ghostSupport(int i, const QVector3D& point, const QVector3D& normal, bool thin, bool anySurface);
   // Each of these supports (model, index; sorted) is built again with its own size after `edit`: the picked ones
   // when `which` is empty.
@@ -358,6 +369,7 @@ class MainWindow : public QMainWindow {
   QCheckBox *supIslands_ = nullptr, *supOverhangs_ = nullptr, *supStab_ = nullptr, *supLift_ = nullptr,
             *supGround_ = nullptr;
   QDoubleSpinBox* supLiftH_ = nullptr;
+  QToolButton* supMirror_[2] = {};         // on: supports put by hand go to the other side too, across X / across Y
   QDoubleSpinBox* supRowStep_ = nullptr;  // distance between the supports of an Alt row
   int rowModel_ = -1;  // the first click of an Alt row: its model and point (-1: none)
   QVector3D rowFrom_;

@@ -235,6 +235,9 @@ class Scene : public QObject {
   static rs::Vec3 supportShift(const ModelItem& m);
   // Supports placed by hand, in world coordinates of now (one undo step each).
   void addSupport(int i, const rs::Support& s);
+  // Where a symmetrical model i has the point p (world) again: across the middle of the model along its own axis that
+  // runs nearest to X (`acrossX`), along the one nearest to Y, and, with both, across the two.
+  std::vector<rs::Vec3> mirrorImages(int i, const rs::Vec3& p, bool acrossX, bool acrossY) const;
   rs::Mesh supportWorld(int i) const;
   // The supports of model i in world coordinates of now, and their replacement by another list (one undo step;
   // an empty list removes them). Used to move, resize and delete supports picked by hand.

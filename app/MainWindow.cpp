@@ -1827,6 +1827,10 @@ void MainWindow::buildCommands() {
     supPreset_->setCurrentIndex(i);
     runAutoSupports();
   });
+  addCmd(mSupport, gSupport, "support.mirrorX", u8("Ставить поддержки зеркально: слева и справа модели"), "",
+         [this] { supMirror_[0]->toggle(); });
+  addCmd(mSupport, gSupport, "support.mirrorY", u8("Ставить поддержки зеркально: спереди и сзади модели"), "",
+         [this] { supMirror_[1]->toggle(); });
   addCmd(mSupport, gSupport, "support.braces", u8("Поставить распорки между поддержками"), "Alt+B",
          [this] { bracesCommand(true); });
   addCmd(mSupport, gSupport, "support.merge", u8("Объединить выбранные поддержки на одно основание"), "Alt+N",

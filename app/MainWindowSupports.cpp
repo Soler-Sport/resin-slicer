@@ -313,6 +313,23 @@ QWidget* MainWindow::buildSupportPage(QWidget* header) {
   connect(supRowStep_, &QDoubleSpinBox::valueChanged, this, [](double v) { appSettings().setValue("supports/rowStep", v); });
   sr->addWidget(gear(u8("Ручная расстановка"), {{u8("Шаг ряда (Alt и два клика)"), supRowStep_}}));
 
+  {  // mirrored placing by hand
+    auto* row = new QHBoxLayout;
+    auto* title = new QLabel(u8("Зеркально"));
+    title->setMinimumWidth(70);
+    row->addWidget(title);
+    const std::pair<const char*, const char*> sides[] = {{"Лево/право", "support.mirrorX"}, {"Перед/зад", "support.mirrorY"}};
+    for (int k = 0; k < 2; ++k) {
+      auto* b = supMirror_[k] = new QToolButton;
+      b->setText(u8(sides[k].first));
+      b->setCheckable(true);
+      b->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+      tips_.push_back({b, sides[k].second});
+      row->addWidget(b, 1);
+    }
+    f->addLayout(row);
+  }
+
   // the dimensions of the support, as Lychee has them: tabs for its parts, of the picked supports or of the chosen size
   sizeApply_ = new QTimer(this);
   sizeApply_->setSingleShot(true);
@@ -1128,7 +1145,9 @@ void MainWindow::footGhost(const QVector3D& at, bool onSupport) {
     view_->setSupportPreview({});
     return;
   }
-  view_->setSupportPreview(rs::supportMesh({s}, rs::kSupportViewSegments), true);
+  std::vector<rs::Support> all = mirrorFooted(rowModel_, s);
+  all.push_back(s);
+  view_->setSupportPreview(rs::supportMesh(all, rs::kSupportViewSegments), true);
 }
 
 void MainWindow::placeFoot(const QVector3D& at, bool onSupport) {
@@ -1138,7 +1157,11 @@ void MainWindow::placeFoot(const QVector3D& at, bool onSupport) {
     statusBar()->showMessage(u8("Alt+клик по модели ставит кончик, второй Alt+клик — основание на столе или слияние с поддержкой"), 5000);
     return;
   }
+  const std::vector<rs::Support> others = mirrorFooted(rowModel_, s);
+  scene_.beginBatch();
   scene_.addSupport(rowModel_, s);
+  for (const rs::Support& o : others) scene_.addSupport(rowModel_, o);
+  scene_.endBatch();
   endRow();  // the pair of clicks is used up
   view_->setSupportPreview({});
   statusBar()->showMessage(s.brace ? u8("Распорка поставлена") : onSupport ? u8("Поддержка слита с другой")
@@ -1567,6 +1590,44 @@ bool MainWindow::buildManualSupport(int i, const QVector3D& point, const QVector
   return true;
 }
 
+std::vector<MainWindow::MirrorTip> MainWindow::mirrorTips(int i, const rs::Vec3& p, double apart, bool anySurface) {
+  constexpr double kReach = 2;  // mm: how far from the exact image the surface may be
+  const std::vector<rs::Vec3> images = scene_.mirrorImages(i, p, supMirror_[0]->isChecked(), supMirror_[1]->isChecked());
+  std::vector<MirrorTip> out;
+  std::vector<rs::Vec3> taken{p};
+  for (size_t k = 0; k < images.size(); ++k) {
+    MirrorTip t{k, {}, {}};
+    if (!supportTarget(i, true, {}, true)->nearest(images[k], kReach, anySurface ? 1.0 : 0.2, t.p, t.n)) continue;
+    if (std::any_of(taken.begin(), taken.end(), [&](const rs::Vec3& q) { return rs::length(q - t.p) < apart; })) continue;
+    taken.push_back(t.p);
+    out.push_back(t);
+  }
+  return out;
+}
+
+std::vector<rs::Support> MainWindow::mirrorSupports(int i, const rs::Vec3& point, bool thin, bool anySurface) {
+  constexpr double kApart = 0.5;  // mm: nearer to the middle of the model the two would be one
+  std::vector<rs::Support> out;
+  for (const MirrorTip& t : mirrorTips(i, point, kApart, anySurface)) {
+    rs::Support s;
+    if (buildManualSupport(i, QVector3D(t.p.x, t.p.y, t.p.z), QVector3D(t.n.x, t.n.y, t.n.z), thin, anySurface, s, true))
+      out.push_back(s);
+  }
+  return out;
+}
+
+std::vector<rs::Support> MainWindow::mirrorFooted(int i, const rs::Support& s) {
+  if (s.brace || s.joined) return {};  // they end on another support, which may have no image
+  const std::vector<rs::Vec3> feet = scene_.mirrorImages(i, s.base, supMirror_[0]->isChecked(), supMirror_[1]->isChecked());
+  std::vector<rs::Support> out;
+  for (const MirrorTip& t : mirrorTips(i, s.tip, s.size.columnD, true)) {
+    rs::Support o = s;
+    o.base = {feet[t.image].x, feet[t.image].y, 0};
+    out.push_back(rs::moveSupportTip(o, t.p, t.n));
+  }
+  return out;
+}
+
 // The grey ghost of the support under the cursor. Made on every move: Qt merges the moves that come while one is
 // worked out, so a slow model only makes it come less often, and it always ends where the cursor stopped.
 void MainWindow::ghostSupport(int i, const QVector3D& point, const QVector3D& normal, bool thin, bool anySurface) {
@@ -1588,7 +1649,9 @@ void MainWindow::ghostSupport(int i, const QVector3D& point, const QVector3D& no
     view_->setSupportPreview({});
     return;
   }
-  view_->setSupportPreview(rs::supportMesh({s}, rs::kSupportViewSegments), true);
+  std::vector<rs::Support> all = mirrorSupports(i, s.tip, thin, anySurface);
+  all.push_back(s);
+  view_->setSupportPreview(rs::supportMesh(all, rs::kSupportViewSegments), true);
 }
 
 void MainWindow::addManualSupport(int i, const QVector3D& point, const QVector3D& normal, bool thin, bool anySurface) {
@@ -1604,7 +1667,9 @@ void MainWindow::addManualSupport(int i, const QVector3D& point, const QVector3D
     rowPending_[thin] = s;
     if (!buildManualSupport(i, point, normal, !thin, true, rowPending_[!thin], true)) rowPending_[!thin] = s;
     rowThin_ = thin;
-    view_->setSupportPreview(rs::supportMesh({s}, rs::kSupportViewSegments), true);
+    std::vector<rs::Support> all = mirrorSupports(i, s.tip, thin, true);
+    all.push_back(s);
+    view_->setSupportPreview(rs::supportMesh(all, rs::kSupportViewSegments), true);
     statusBar()->showMessage(u8("Alt: второй клик по столу ставит основание, по поддержке сливает с ней, по модели "
                                 "ставит ряд (в ту же точку — одну поддержку)"),
                              8000);
@@ -1614,8 +1679,16 @@ void MainWindow::addManualSupport(int i, const QVector3D& point, const QVector3D
     const QVector3D d = point - rowFrom_;
     rowThin_ = thin;  // Ctrl as held at the second click
     scene_.beginBatch();
-    scene_.addSupport(i, rowPending_[thin]);
-    int put = 1;
+    int put = 0;
+    const auto add = [&](const rs::Support& r) {
+      scene_.addSupport(i, r);
+      ++put;
+      for (const rs::Support& o : mirrorSupports(i, r.tip, thin, true)) {
+        scene_.addSupport(i, o);
+        ++put;
+      }
+    };
+    add(rowPending_[thin]);
     if (d.length() >= 0.5f) {
       const int n = std::max(1, static_cast<int>(std::lround(d.length() / supRowStep_->value())));
       for (int k = 1; k < n; ++k) {
@@ -1624,25 +1697,31 @@ void MainWindow::addManualSupport(int i, const QVector3D& point, const QVector3D
         rs::Support r;
         if (!rs::nearestSurface(scene_.at(i).world(), {p.x(), p.y(), p.z()}, 8.0, 1.0, hit, hn)) continue;
         if (!buildManualSupport(i, QVector3D(hit.x, hit.y, hit.z), QVector3D(hn.x, hn.y, hn.z), rowThin_, true, r, true)) continue;
-        scene_.addSupport(i, r);
-        ++put;
+        add(r);
       }
       rs::Support last;
-      if (buildManualSupport(i, point, normal, rowThin_, true, last, true)) {
-        scene_.addSupport(i, last);
-        ++put;
-      }
+      if (buildManualSupport(i, point, normal, rowThin_, true, last, true)) add(last);
     }
     scene_.endBatch();
     endRow();
     view_->setSupportPreview({});
-    statusBar()->showMessage(put > 1 ? u8("Ряд: поставлено поддержек %1").arg(put) : u8("Поддержка поставлена"), 4000);
+    statusBar()->showMessage(put > 1 ? u8("Поставлено поддержек: %1").arg(put) : u8("Поддержка поставлена"), 4000);
     return;
   }
   rs::Support s;
   if (!buildManualSupport(i, point, normal, thin, anySurface, s, false)) return;
+  const std::vector<rs::Support> others = mirrorSupports(i, s.tip, thin, anySurface);
+  scene_.beginBatch();
   scene_.addSupport(i, s);
+  for (const rs::Support& o : others) scene_.addSupport(i, o);
+  scene_.endBatch();
   endRow();
+  if (supMirror_[0]->isChecked() || supMirror_[1]->isChecked()) {
+    statusBar()->showMessage(others.empty() ? u8("Поставлена одна поддержка: зеркальной негде встать")
+                                            : u8("Поставлено поддержек: %1").arg(others.size() + 1),
+                             4000);
+    return;
+  }
   statusBar()->showMessage(s.onModel ? u8("Поддержка поставлена на модель")
                                      : thin ? u8("Тонкая поддержка поставлена (%1 мм)").arg(s.tip.z, 0, 'f', 1)
                                             : u8("Поддержка поставлена (%1 мм)").arg(s.tip.z, 0, 'f', 1),

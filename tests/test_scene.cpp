@@ -914,6 +914,29 @@ TEST(project_file_brings_everything_back) {
   CHECK(!r.loadProject(path, &back, &err));
 }
 
+TEST(mirror_images_follow_the_axes_of_the_model) {
+  Scene s;
+  const int i = s.add("m", rs::Mesh::makeBox(40, 20, 10));
+  s.at(i).pl.position.x = 5;
+  s.at(i).lift = 6;
+  s.touch(i);
+  CHECK(s.mirrorImages(i, {15, 4, 6}, false, false).empty());
+  const auto four = s.mirrorImages(i, {15, 4, 6}, true, true);
+  CHECK(four.size() == 3);
+  if (four.size() != 3) return;
+  CHECK(dist(four[0], {-5, 4, 6}) < 1e-9 && dist(four[1], {15, -4, 6}) < 1e-9 && dist(four[2], {-5, -4, 6}) < 1e-9);
+  // turned on the plate: across the middle of the model as it stands, not across the world's X
+  s.at(i).pl.rotationDeg = {0, 0, 30};
+  s.touch(i);
+  const auto point = [&](double x, double y, double z) { return rs::placePoint(s.at(i).pl, {x, y, z}); };
+  CHECK(dist(s.mirrorImages(i, point(10, 4, 0), true, false)[0], point(-10, 4, 0)) < 1e-9);
+  CHECK(dist(s.mirrorImages(i, point(10, 4, 0), false, true)[0], point(10, -4, 0)) < 1e-9);
+  // stood on its side: its own Z now runs along X (the mesh is 0..10 high)
+  s.at(i).pl.rotationDeg = {0, 90, 0};
+  s.touch(i);
+  CHECK(dist(s.mirrorImages(i, point(3, 4, 2), true, false)[0], point(3, 4, 8)) < 1e-9);
+}
+
 TEST(only_models_that_hang_in_the_air_are_floating) {
   Scene s;
   const auto put = [&s](double x, double lift) {

@@ -671,7 +671,6 @@
  "Ремонт: исправлять нечего": "Repair: nothing to fix",
  "Рентген (Alt+Z)": "X-ray (Alt+Z)",
  "Рентген (прозрачные модели)": "X-ray (transparent models)",
- "Ряд: поставлено поддержек %1": "Row: supports placed %1",
  "Рядов по Y": "Rows along Y",
  "Самое короткое время. По умолчанию — 0,6 от обычной экспозиции профиля.": "The shortest time. By default 0.6 of the normal exposure of the profile.",
  "Самонесущий угол": "Self-supporting angle",
@@ -1227,5 +1226,12 @@
  "В новом окне": "In a new window",
  "Импортировать на плиту": "Import onto the plate",
  "Не удалось запустить новое окно": "Could not start a new window",
- "Проект добавлен на плиту: %1": "Project added to the plate: %1"
+ "Проект добавлен на плиту: %1": "Project added to the plate: %1",
+ "Зеркально": "Mirrored",
+ "Лево/право": "Left/right",
+ "Перед/зад": "Front/back",
+ "Ставить поддержки зеркально: слева и справа модели": "Put supports mirrored: left and right of the model",
+ "Ставить поддержки зеркально: спереди и сзади модели": "Put supports mirrored: front and back of the model",
+ "Поставлено поддержек: %1": "Supports put: %1",
+ "Поставлена одна поддержка: зеркальной негде встать": "One support put: there is no place for the mirrored one"
 }

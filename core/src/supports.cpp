@@ -196,6 +196,15 @@ class TriGrid {
     });
   }
 
+  // The triangles of the columns of cells within r of p seen from above (some of them more than once).
+  template <class Visit>
+  void around(const Vec3& p, double r, Visit visit) const {
+    const int x0 = cx(p.x - r), x1 = cx(p.x + r), y1 = cy(p.y + r);
+    for (int y = cy(p.y - r); y <= y1; ++y)
+      for (int x = x0; x <= x1; ++x)
+        for (uint32_t i : cellAt(x, y)) visit(i);
+  }
+
   const Vec3& normal(int tri) const { return normal_[static_cast<size_t>(tri)]; }
 
   // The nearest surface crossed by the vertical line through (x, y) below z (dir -1) or above it (dir +1), among
@@ -1725,28 +1734,38 @@ static Vec3 closestOnTriangle(const Vec3& p, const Vec3& a, const Vec3& b, const
   return a + ab * (vb * k) + ac * (vc * k);
 }
 
+// Takes triangle t for the nearest surface to p when it is nearer than `best`.
+static bool nearer(const Mesh& m, const Tri& t, const Vec3& p, double maxNz, double& best, Vec3& hit, Vec3& normal) {
+  const Vec3 &a = m.v[t.a], &b = m.v[t.b], &c = m.v[t.c];
+  if (p.x < std::min({a.x, b.x, c.x}) - best || p.x > std::max({a.x, b.x, c.x}) + best ||
+      p.y < std::min({a.y, b.y, c.y}) - best || p.y > std::max({a.y, b.y, c.y}) + best ||
+      p.z < std::min({a.z, b.z, c.z}) - best || p.z > std::max({a.z, b.z, c.z}) + best)
+    return false;
+  Vec3 n = cross(b - a, c - a);
+  const double nl = length(n);
+  if (nl < 1e-12) return false;
+  n = n * (1.0 / nl);
+  if (n.z > maxNz) return false;
+  const Vec3 q = closestOnTriangle(p, a, b, c);
+  const double d = length(q - p);
+  if (d >= best) return false;
+  best = d;
+  hit = q;
+  normal = n;
+  return true;
+}
+
 bool nearestSurface(const Mesh& m, const Vec3& p, double maxDist, double maxNz, Vec3& hit, Vec3& normal) {
-  double best = maxDist;
   bool found = false;
-  for (const Tri& t : m.t) {
-    const Vec3 &a = m.v[t.a], &b = m.v[t.b], &c = m.v[t.c];
-    if (p.x < std::min({a.x, b.x, c.x}) - best || p.x > std::max({a.x, b.x, c.x}) + best ||
-        p.y < std::min({a.y, b.y, c.y}) - best || p.y > std::max({a.y, b.y, c.y}) + best ||
-        p.z < std::min({a.z, b.z, c.z}) - best || p.z > std::max({a.z, b.z, c.z}) + best)
-      continue;
-    Vec3 n = cross(b - a, c - a);
-    const double nl = length(n);
-    if (nl < 1e-12) continue;
-    n = n * (1.0 / nl);
-    if (n.z > maxNz) continue;
-    const Vec3 q = closestOnTriangle(p, a, b, c);
-    const double d = length(q - p);
-    if (d >= best) continue;
-    best = d;
-    hit = q;
-    normal = n;
-    found = true;
-  }
+  for (const Tri& t : m.t) found |= nearer(m, t, p, maxNz, maxDist, hit, normal);
+  return found;
+}
+
+bool SupportBuilder::nearest(const Vec3& p, double maxDist, double maxNz, Vec3& hit, Vec3& normal) const {
+  bool found = false;
+  d_->grid.around(p, maxDist, [&](uint32_t i) {
+    if (i < d_->modelTris) found |= nearer(d_->mesh, d_->mesh.t[i], p, maxNz, maxDist, hit, normal);
+  });
   return found;
 }
 

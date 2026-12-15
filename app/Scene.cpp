@@ -1205,6 +1205,36 @@ void countSupport(rs::SupportReport& r, const rs::Support& s, int sign) {
 
 }  // namespace
 
+std::vector<rs::Vec3> Scene::mirrorImages(int i, const rs::Vec3& p, bool acrossX, bool acrossY) const {
+  if (i < 0 || i >= count() || !(acrossX || acrossY)) return {};
+  const ModelItem& m = at(i);
+  static std::weak_ptr<rs::Mesh> lastMesh;  // the ghost asks at every move of the mouse
+  static rs::Vec3 middle;
+  if (lastMesh.lock() != m.base) {
+    lastMesh = m.base;
+    middle = m.base->bounds().center();
+  }
+  // the axes of the model as they stand in the world
+  const rs::Mat3 r = rs::Mat3::rotationXYZ(m.pl.rotationDeg.x, m.pl.rotationDeg.y, m.pl.rotationDeg.z);
+  const rs::Vec3 axes[3] = {r.apply({1, 0, 0}), r.apply({0, 1, 0}), r.apply({0, 0, 1})};
+  int ax = 0, ay = -1;
+  for (int k = 1; k < 3; ++k)
+    if (std::fabs(axes[k].x) > std::fabs(axes[ax].x) + 1e-9) ax = k;
+  for (int k = 0; k < 3; ++k)
+    if (k != ax && (ay < 0 || std::fabs(axes[k].y) > std::fabs(axes[ay].y) + 1e-9)) ay = k;
+  const auto across = [&](const rs::Vec3& at, int k) {
+    rs::Vec3 q = rs::unplacePoint(m.pl, at);
+    double& c = k == 0 ? q.x : k == 1 ? q.y : q.z;
+    c = 2 * (k == 0 ? middle.x : k == 1 ? middle.y : middle.z) - c;
+    return rs::placePoint(m.pl, q);
+  };
+  std::vector<rs::Vec3> out;
+  if (acrossX) out.push_back(across(p, ax));
+  if (acrossY) out.push_back(across(p, ay));
+  if (acrossX && acrossY) out.push_back(across(out[0], ay));
+  return out;
+}
+
 void Scene::addSupport(int i, const rs::Support& s) {
   if (i < 0 || i >= count()) return;
   pushUndo();
