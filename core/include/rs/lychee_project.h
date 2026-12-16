@@ -4,10 +4,12 @@
 #pragma once
 
 #include <cstdint>
+#include <memory>
 #include <string>
 #include <vector>
 
 #include "rs/mesh.h"
+#include "rs/meshtools.h"
 #include "rs/supports.h"
 
 namespace rs {
@@ -81,5 +83,24 @@ bool parseLycheeSettings(const std::vector<uint8_t>& data, LycheeSupportSettings
 // mesh stands at R * (scale * p) + shift, R being the object's rotation; `shift` is what the caller's placement of
 // the mesh works out to.
 std::vector<Support> lycheeSupports(const LycheeObject& object, const Vec3& shift);
+
+// A model of the plate on its way into a Lychee project.
+struct LycheeExportModel {
+  std::string name;
+  std::shared_ptr<const Mesh> mesh;  // copies that share it are stored once
+  Placement pl;                      // world = R * (scale * p) + position, position.z included
+  std::vector<Support> supports;     // in plate coordinates
+  std::vector<DrainHole> holes;      // in the coordinates of `mesh`
+  bool raft = false;
+  double raftThickness = 1, raftMargin = 3;
+  RaftShape raftShape = RaftShape::Hull;
+};
+
+// Writes the models with their supports, holes and rafts as a Lychee project. `templatePath` is the shipped
+// data/lychee/scene.json: a scene of Lychee 7.6 without models, and an object, a support and a hole of one, which give
+// every field we have no value for. `previewPng` is the picture Lychee shows for the file. Not carried over: what
+// Lychee has no shape for (the fillet of joined supports, the exact outline of a raft).
+bool saveLycheeProject(const std::string& path, const std::string& templatePath, const std::vector<LycheeExportModel>& models,
+                       const std::vector<uint8_t>& previewPng, std::string& err);
 
 }  // namespace rs

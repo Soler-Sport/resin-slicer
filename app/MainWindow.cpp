@@ -5,6 +5,7 @@
 #include "SupportDiagram.h"
 #include "Lang.h"
 
+#include <QBuffer>
 #include <QActionGroup>
 #include <QApplication>
 #include <QCheckBox>
@@ -77,6 +78,7 @@
 #include "rs/calibration.h"
 #include "rs/chitubox_project.h"
 #include "rs/lychee_project.h"
+#include "rs/preview.h"
 #include "rs/mesh_io.h"
 
 namespace {
@@ -1639,6 +1641,7 @@ void MainWindow::buildCommands() {
          [this] { exportStl(StlExport::Selected); });
   addCmd(mFile, gFile, "file.exportEach", u8("Экспорт STL отдельными файлами…"), {},
          [this] { exportStl(StlExport::Each); });
+  addCmd(mFile, gFile, "file.exportLychee", u8("Экспорт в проект Lychee (.lys)…"), {}, [this] { exportLychee(); });
   addCmd(mFile, gFile, "support.importLychee", u8("Импорт профилей поддержек из Lychee…"), "",
          [this] { importLycheeSupports(); }, false);
   addCmd(mFile, gFile, "calib.matrix", u8("Калибровка: матрица экспозиций…"), "", [this] { calibrationDialog(); }, false);
@@ -3778,6 +3781,52 @@ void MainWindow::exportStl(StlExport mode) {
     statusBar()->showMessage(u8("Отверстия вырезаются только при нарезке: в этом STL их нет"), kHolesMessageMs);
   else if (mode == StlExport::Each)
     statusBar()->showMessage(u8("Сохранено файлов STL: %1").arg(paths.size()), kMessageMs);
+}
+
+// The visible models of the plate with their supports, holes and rafts, for Lychee Slicer.
+void MainWindow::exportLychee() {
+  std::vector<rs::LycheeExportModel> models;
+  for (int i = 0; i < scene_.count(); ++i) {
+    const ModelItem& it = scene_.at(i);
+    if (!it.visible) continue;
+    rs::LycheeExportModel m;
+    m.name = it.name.toStdString();
+    m.mesh = it.base;
+    m.pl = it.pl;
+    m.supports = scene_.supportsWorld(i);
+    m.holes = it.holes;
+    if (it.supports && it.supports->raft) {
+      m.raft = true;
+      m.raftThickness = it.supports->raftThickness;
+      m.raftMargin = it.supports->raftMargin;
+      m.raftShape = static_cast<rs::RaftShape>(it.supports->raftShape);
+    }
+    models.push_back(std::move(m));
+  }
+  if (models.empty()) {
+    statusBar()->showMessage(u8("Нет моделей для экспорта"), 4000);
+    return;
+  }
+  const QString name = projectName_.isEmpty() ? "export" : uniqueFileStems({projectName_}).first();
+  const QString path = !exportDir.isEmpty() ? QDir(exportDir).filePath("export.lys")
+                       : QFileDialog::getSaveFileName(this, u8("Экспорт в проект Lychee"), state_.lastDir + "/" + name + ".lys",
+                                                      u8("Проект Lychee (*.lys)"));
+  if (path.isEmpty()) return;
+  std::string err;
+  bool ok = false;
+  const std::string scene = QDir(QCoreApplication::applicationDirPath()).filePath("lychee/scene.json").toStdString();
+  runBusy(u8("Экспорт в проект Lychee…"), [&] {
+    constexpr int kPreview = 512;  // as Lychee's own
+    std::vector<uint8_t> rgb;
+    rs::renderPreviewRGB(scene_.combinedWorld(false), kPreview, rgb);
+    QByteArray png;
+    QBuffer out(&png);
+    out.open(QIODevice::WriteOnly);
+    QImage(rgb.data(), kPreview, kPreview, kPreview * 3, QImage::Format_RGB888).save(&out, "PNG");
+    ok = rs::saveLycheeProject(QDir::toNativeSeparators(path).toStdString(), scene, models, {png.begin(), png.end()}, err);
+  });
+  if (!ok) return warn("Lychee", QString::fromStdString(err));
+  statusBar()->showMessage(u8("Проект Lychee сохранён: %1. Принтер и смолу выберите в Lychee").arg(QDir::toNativeSeparators(path)), 8000);
 }
 
 void MainWindow::autoArrange(Scene::ArrangeAlign align) {

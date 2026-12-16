@@ -14,4 +14,7 @@ namespace rs {
 // (a few bytes cannot ask for gigabytes: every length is checked against the bytes left).
 bool parseMsgpack(const uint8_t* data, size_t size, Json& out, std::string& err, size_t maxNodes = 20000000);
 
+// The tree as MessagePack (whole numbers of up to 32 bits as integers), added to `out`.
+void packMsgpack(const Json& j, std::string& out);
+
 }  // namespace rs
