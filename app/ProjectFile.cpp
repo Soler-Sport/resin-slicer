@@ -295,7 +295,7 @@ std::shared_ptr<Scene::ProjectData> Scene::readProject(const QString& path, QStr
     setError(err, f.errorString());
     return nullptr;
   }
-  const QString broken = lang::tr("Файл повреждён или это не проект");
+  const QString broken = lang::tr("project.broken");
   QDataStream in(&f);
   in.setVersion(QDataStream::Qt_6_5);
   char magic[sizeof(kMagic)];
@@ -307,7 +307,7 @@ std::shared_ptr<Scene::ProjectData> Scene::readProject(const QString& path, QStr
   QByteArray packed;
   in >> version;
   if (version > kVersion) {
-    setError(err, lang::tr("Проект сохранён более новой версией программы"));
+    setError(err, lang::tr("project.newerVersion"));
     return nullptr;
   }
   in >> packed >> meshCount;
@@ -391,7 +391,7 @@ std::shared_ptr<Scene::ProjectData> Scene::readProject(const QString& path, QStr
 
 bool Scene::applyProject(const ProjectData& data, QJsonObject* extra, QString* err) {
   if (batch_ > 0) {
-    setError(err, lang::tr("Сейчас идёт другая операция"));
+    setError(err, lang::tr("common.otherOperation"));
     return false;
   }
   plates_ = data.plates;

@@ -15,11 +15,11 @@ constexpr int kGrayScale = -2;  // item data of the gray scale (as Gray Scale Le
 // Item data: -1 off, N gray levels, kGrayScale the gray scale. (A profile asking for every level of the format,
 // grayLevels 0, shows as the most levels offered.)
 inline void fill(QComboBox* c) {
-  c->addItem(lang::tr("выкл"), -1);
-  c->addItem(lang::tr("2 уровня"), 2);
-  c->addItem(lang::tr("4 уровня"), 4);
-  c->addItem(lang::tr("8 уровней"), 8);
-  c->addItem(lang::tr("16 уровней"), 16);
+  c->addItem(lang::tr("gray.off"), -1);
+  c->addItem(lang::tr("gray.levels2"), 2);
+  c->addItem(lang::tr("gray.levels4"), 4);
+  c->addItem(lang::tr("gray.levels8"), 8);
+  c->addItem(lang::tr("gray.levels16"), 16);
   c->addItem("Gray Scale", kGrayScale);
 }
 

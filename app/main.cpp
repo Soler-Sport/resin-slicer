@@ -105,7 +105,7 @@ int main(int argc, char** argv) {
   QCommandLineOption scalexUpload("scalex-upload", "Upload (never start) the --scalex file to the printers with these IPs "
                                                    "(comma separated), save the --screenshot when done", "ips");
   parser.addOption(scalexUpload);
-  QCommandLineOption sendScalex("send-scalex", "Press \"Отправить в ScaleX\" on the slice page (with --screenshot: picture of the window)");
+  QCommandLineOption sendScalex("send-scalex", "Press \"Send to ScaleX\" on the slice page (with --screenshot: picture of the window)");
   parser.addOption(sendScalex);
   // Scripted input for smoke tests: select a model, pick a gizmo tool, drag with the left mouse button
   // between two points given in window coordinates, then take the --screenshot.

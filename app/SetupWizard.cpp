@@ -34,18 +34,18 @@ constexpr int kTempHoursMax = 24 * 30;
 constexpr int kPartColumns = 4;
 // the parts of the slice file name ("Общие настройки"): the AppState::outputName field and its check box
 constexpr std::pair<const char*, const char*> kNameParts[] = {
-    {"{model}", "Модель"}, {"{printer}", "Принтер"}, {"{profile}", "Профиль печати"}, {"{resin}", "Смола"},
-    {"{models}", "Число моделей"}, {"{date}", "Дата"}, {"{time}", "Время"}};
+    {"{model}", "menu.model"}, {"{printer}", "common.printer"}, {"{profile}", "profile.print"}, {"{resin}", "printerDialog.resin"},
+    {"{models}", "setup.modelCount"}, {"{date}", "setup.date"}, {"{time}", "setup.time"}};
 
 class PrinterStep : public QWizardPage {
  public:
   explicit PrinterStep(AppState& state) : state_(state) {
-    setTitle(u8("Принтер"));
-    setSubTitle(u8("Принтер, для которого готовятся модели и нарезка. Позже его можно сменить на вкладках принтеров."));
+    setTitle(u8("common.printer"));
+    setSubTitle(u8("setup.printer.note"));
     current_ = new QLabel;
-    auto* choose = new QPushButton(u8("Выбрать принтер…"));
+    auto* choose = new QPushButton(u8("setup.choosePrinter"));
     auto* f = new QFormLayout(this);
-    f->addRow(u8("Принтер"), current_);
+    f->addRow(u8("common.printer"), current_);
     f->addRow(choose);
     connect(choose, &QPushButton::clicked, this, [this] {
       AddPrinterDialog dlg(state_, this);
@@ -65,8 +65,8 @@ class PrinterStep : public QWizardPage {
 class AddressStep : public QWizardPage {
  public:
   AddressStep() {
-    setTitle(u8("ScaleX LAN Manager"));
-    setSubTitle(u8("Адрес сервера ScaleX, через который нарезка уходит на принтеры фермы."));
+    setTitle(QString::fromUtf8("ScaleX LAN Manager"));
+    setSubTitle(u8("setup.scalexAddress.note"));
     box_ = new ScaleXAddressBox;
     (new QVBoxLayout(this))->addWidget(box_);
   }
@@ -79,8 +79,8 @@ class AddressStep : public QWizardPage {
 class AccessStep : public QWizardPage {
  public:
   AccessStep() {
-    setTitle(u8("Доступ к ScaleX"));
-    setSubTitle(u8("ScaleX принимает только устройства, которым администратор выдал доступ (ScaleX → «Доступ устройств»)."));
+    setTitle(u8("setup.access"));
+    setSubTitle(u8("setup.access.note"));
     box_ = new ScaleXAccessBox;
     (new QVBoxLayout(this))->addWidget(box_);
   }
@@ -98,12 +98,12 @@ class AccessStep : public QWizardPage {
 ScaleXAccessBox::ScaleXAccessBox(QWidget* parent) : QWidget(parent) {
   name_ = new QLineEdit(appSettings().value("scalex/deviceName", QSysInfo::machineHostName()).toString());
   name_->setMaxLength(kDeviceNameMax);
-  ask_ = new QPushButton(u8("Запросить доступ"));
+  ask_ = new QPushButton(u8("setup.requestAccess"));
   state_ = new QLabel;
   state_->setWordWrap(true);
   auto* f = new QFormLayout(this);
   f->setContentsMargins(0, 0, 0, 0);
-  f->addRow(u8("Имя этого ПК в менеджере"), name_);
+  f->addRow(u8("setup.pcName"), name_);
   f->addRow(ask_);
   f->addRow(state_);
   poll_.setInterval(kAccessPollMs);
@@ -115,7 +115,7 @@ void ScaleXAccessBox::start() {
   delete client_;
   client_ = new ScaleXClient(sx::loadAddress(), this);
   seenPending_ = false;
-  state_->setText(u8("Проверка доступа…"));
+  state_->setText(u8("setup.checkingAccess"));
   refresh();
   poll_.start();
 }
@@ -131,24 +131,24 @@ void ScaleXAccessBox::refresh() {
 void ScaleXAccessBox::ask() {
   const QString name = name_->text().trimmed();
   if (name.isEmpty()) {
-    state_->setText(u8("✖ Укажите имя устройства"));
+    state_->setText(u8("setup.needName"));
     return;
   }
   ask_->setEnabled(false);
-  state_->setText(u8("Отправка заявки…"));
+  state_->setText(u8("setup.sending"));
   client_->requestAccess(name, [this](const QString& error) {
     if (error.isEmpty()) {
       saveName();
       return refresh();
     }
-    state_->setText(u8("✖ Заявка не отправлена: %1").arg(error));
+    state_->setText(u8("setup.notSent").arg(error));
     ask_->setEnabled(true);
   });
 }
 
 void ScaleXAccessBox::show(const QJsonObject& me, const QString& error) {
   if (!error.isEmpty()) {
-    state_->setText(u8("✖ ScaleX не ответил: %1").arg(error));
+    state_->setText(u8("setup.scalexNoAnswer").arg(error));
     return;
   }
   const QString known = me.value("device").toObject().value("name").toString();
@@ -156,21 +156,21 @@ void ScaleXAccessBox::show(const QJsonObject& me, const QString& error) {
   const sx::Access a = sx::accessState(me);
   switch (a) {
     case sx::Access::Open:
-      state_->setText(u8("✔ Этот сервер ScaleX не проверяет устройства: доступ не нужен"));
+      state_->setText(u8("setup.notNeeded"));
       break;
     case sx::Access::NotRequested:
       // a request that disappears while it was waiting was declined (the administrator deleted it)
-      state_->setText(seenPending_ ? u8("✖ Отказано: администратор отклонил заявку") : u8("Доступ ещё не запрошен"));
+      state_->setText(seenPending_ ? u8("setup.rejected") : u8("setup.notRequested"));
       break;
     case sx::Access::Pending:
       seenPending_ = true;
-      state_->setText(u8("⏳ Заявка «%1» ожидает подтверждения администратора").arg(known));
+      state_->setText(u8("setup.waiting").arg(known));
       break;
     case sx::Access::Granted:
-      state_->setText(u8("✔ Доступ выдан"));
+      state_->setText(u8("setup.granted"));
       break;
     case sx::Access::Revoked:
-      state_->setText(u8("✖ Отказано: администратор отозвал доступ"));
+      state_->setText(u8("setup.revoked"));
       break;
   }
   ask_->setEnabled(a == sx::Access::NotRequested);
@@ -180,17 +180,17 @@ void ScaleXAccessBox::show(const QJsonObject& me, const QString& error) {
 // --------------------------------------------------------------------------------------------- wizard
 
 SetupWizard::SetupWizard(AppState& state, QWidget* parent) : QWizard(parent), state_(state) {
-  setWindowTitle(u8("Мастер настройки"));
+  setWindowTitle(u8("setup.title"));
   setWizardStyle(QWizard::ClassicStyle);  // the other styles draw native chrome that ignores the program's theme
   setOption(QWizard::NoBackButtonOnStartPage);
-  setButtonText(QWizard::BackButton, u8("Назад"));
-  setButtonText(QWizard::NextButton, u8("Далее"));
-  setButtonText(QWizard::FinishButton, u8("Готово"));
-  setButtonText(QWizard::CancelButton, u8("Отмена"));
+  setButtonText(QWizard::BackButton, u8("setup.back"));
+  setButtonText(QWizard::NextButton, u8("printers.next"));
+  setButtonText(QWizard::FinishButton, u8("common.done"));
+  setButtonText(QWizard::CancelButton, u8("common.cancel"));
   setPage(PrinterPage, new PrinterStep(state));
   setPage(AddressPage, new AddressStep);
   setPage(AccessPage, new AccessStep);
-  for (int id : pageIds()) page(id)->setTitle(u8("Шаг %1 из %2 · %3").arg(id + 1).arg(pageIds().size()).arg(page(id)->title()));
+  for (int id : pageIds()) page(id)->setTitle(u8("setup.step").arg(id + 1).arg(pageIds().size()).arg(page(id)->title()));
 }
 
 bool SetupWizard::firstRun() { return !appSettings().contains("printers/mine"); }
@@ -203,7 +203,7 @@ void SetupWizard::accept() {
 // --------------------------------------------------------------------------------------------- general settings
 
 GeneralSettingsDialog::GeneralSettingsDialog(const AppState& state, QWidget* parent) : QDialog(parent) {
-  setWindowTitle(u8("Общие настройки"));
+  setWindowTitle(u8("setup.general"));
   setMinimumWidth(kSettingsWidth);
   const QSettings s = appSettings();
 
@@ -224,15 +224,15 @@ GeneralSettingsDialog::GeneralSettingsDialog(const AppState& state, QWidget* par
   preview_->setObjectName("muted");
   const QString ext = QString::fromLatin1(state.printer.fileExtension());
   const auto updatePreview = [this, &state, ext] {
-    preview_->setText(u8("Пример: %1").arg(state.outputName("model", 1, nameTemplate()) + ext));
+    preview_->setText(u8("setup.example").arg(state.outputName("model", 1, nameTemplate()) + ext));
   };
   for (QCheckBox* c : parts_) connect(c, &QCheckBox::toggled, this, updatePreview);
   updatePreview();
   dir_ = new QLineEdit(s.value("output/dir").toString());
-  dir_->setPlaceholderText(u8("последняя использованная"));
-  auto* browse = new QPushButton(u8("Обзор…"));
+  dir_->setPlaceholderText(u8("setup.lastUsed"));
+  auto* browse = new QPushButton(u8("setup.browse"));
   connect(browse, &QPushButton::clicked, this, [this, &state] {
-    const QString d = QFileDialog::getExistingDirectory(this, u8("Папка для нарезки"), state.outputDir());
+    const QString d = QFileDialog::getExistingDirectory(this, u8("setup.sliceFolder"), state.outputDir());
     if (!d.isEmpty()) dir_->setText(QDir::toNativeSeparators(d));
   });
   auto* dirRow = new QHBoxLayout;
@@ -244,41 +244,41 @@ GeneralSettingsDialog::GeneralSettingsDialog(const AppState& state, QWidget* par
   tempHours_->setRange(1, kTempHoursMax);
   tempHours_->setValue(s.value("scalex/tempHours", sx::kTempKeepHours).toInt());
 
-  auto* out = new QGroupBox(u8("Выходной файл"));
+  auto* out = new QGroupBox(u8("setup.outputFile"));
   auto* of = new QFormLayout(out);
-  of->addRow(u8("Имя файла"), partsBox);
+  of->addRow(u8("scalex.fileName"), partsBox);
   of->addRow(preview_);
-  of->addRow(u8("Папка"), dirRow);
-  auto* scalex = new QGroupBox(u8("ScaleX"));
+  of->addRow(u8("common.folder"), dirRow);
+  auto* scalex = new QGroupBox(QString::fromUtf8("ScaleX"));
   auto* sf = new QVBoxLayout(scalex);
   sf->addWidget(access_);
   auto* tf = new QFormLayout;
-  tf->addRow(u8("Хранить временные файлы отправки, ч"), tempHours_);
+  tf->addRow(u8("setup.keepTempHours"), tempHours_);
   sf->addLayout(tf);
 
   channel_ = new QComboBox;
-  channel_->addItem(u8("Релизы"), "release");
-  channel_->addItem(u8("Ночные сборки (nightly)"), "nightly");
+  channel_->addItem(u8("setup.releases"), "release");
+  channel_->addItem(u8("setup.nightly"), "nightly");
   channel_->setCurrentIndex(upd::savedChannel() == upd::Channel::Nightly ? 1 : 0);
-  updateOnStart_ = new QCheckBox(u8("Проверять обновления при запуске"));
+  updateOnStart_ = new QCheckBox(u8("setup.checkAtStart"));
   updateOnStart_->setChecked(upd::checkOnStart());
-  auto* checkNow = new QPushButton(u8("Проверить сейчас"));
+  auto* checkNow = new QPushButton(u8("setup.checkNow"));
   connect(checkNow, &QPushButton::clicked, this, [this] {  // the channel picked here, saved or not
     upd::check(this, channel_->currentData() == "nightly" ? upd::Channel::Nightly : upd::Channel::Release, false);
   });
-  auto* updates = new QGroupBox(u8("Обновления"));
+  auto* updates = new QGroupBox(u8("setup.updates"));
   auto* uf = new QFormLayout(updates);
-  uf->addRow(u8("Канал"), channel_);
+  uf->addRow(u8("setup.channel"), channel_);
   uf->addRow(updateOnStart_);
   auto* nowRow = new QHBoxLayout;
-  nowRow->addWidget(new QLabel(u8("Установлена версия %1 (%2)").arg(QString(RS_VERSION), QString(RS_GIT_REV))));
+  nowRow->addWidget(new QLabel(u8("setup.installed").arg(QString(RS_VERSION), QString(RS_GIT_REV))));
   nowRow->addStretch();
   nowRow->addWidget(checkNow);
   uf->addRow(nowRow);
 
   auto* buttons = new QDialogButtonBox;
-  buttons->addButton(u8("Применить"), QDialogButtonBox::AcceptRole);
-  buttons->addButton(u8("Отмена"), QDialogButtonBox::RejectRole);
+  buttons->addButton(u8("common.apply"), QDialogButtonBox::AcceptRole);
+  buttons->addButton(u8("common.cancel"), QDialogButtonBox::RejectRole);
   connect(buttons, &QDialogButtonBox::accepted, this, &GeneralSettingsDialog::apply);
   connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
 

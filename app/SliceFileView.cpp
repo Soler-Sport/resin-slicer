@@ -35,7 +35,7 @@ QString number(double v, int decimals) { return QString::number(v, 'f', decimals
 
 SliceFileView::SliceFileView(const QString& path, QWidget* parent) : QWidget(parent, Qt::Window) {
   setAttribute(Qt::WA_DeleteOnClose);
-  setWindowTitle(lang::tr("Просмотр файла нарезки — %1").arg(QFileInfo(path).fileName()));
+  setWindowTitle(lang::tr("sliceView.title").arg(QFileInfo(path).fileName()));
   const std::string file = path.toStdString();
   std::string err;
   Header h;
@@ -79,7 +79,7 @@ SliceFileView::SliceFileView(const QString& path, QWidget* parent) : QWidget(par
     };
   }
   if (h.layers <= 0 || h.width <= 0 || h.height <= 0 || maxLevel_ <= 0) {
-    error_ = lang::tr("В файле нет слоёв");
+    error_ = lang::tr("sliceView.noLayers");
     return;
   }
   layerCount_ = h.layers;
@@ -99,16 +99,16 @@ SliceFileView::SliceFileView(const QString& path, QWidget* parent) : QWidget(par
     form->addRow(lang::tr(label), v);
   };
   const int secs = int(h.printSeconds);
-  row("Принтер:", h.printer);
-  row("Разрешение:", lang::tr("%1 × %2 пикс.").arg(h.width).arg(h.height));
-  row("Слоёв:", QString::number(h.layers));
-  row("Высота слоя:", lang::tr("%1 мм").arg(number(h.layerHeight, 3)));
-  row("Экспозиция:", lang::tr("%1 с").arg(number(h.exposure, 2)));
-  row("Нижние слои:", lang::tr("%1 по %2 с").arg(h.bottomLayers).arg(number(h.bottomExposure, 2)));
-  row("Подъём:", lang::tr("%1 мм, %2 мм/мин").arg(number(h.liftHeight, 2), number(h.liftSpeed, 0)));
-  row("Опускание:", lang::tr("%1 мм/мин").arg(number(h.retractSpeed, 0)));
-  row("Время печати:", lang::tr("%1 ч %2 мин").arg(secs / 3600).arg(secs / 60 % 60));
-  row("Смола:", lang::tr("%1 мл, %2 г").arg(number(h.milliliters, 1), number(h.grams, 1)));
+  row("sliceView.printer", h.printer);
+  row("sliceView.resolution", lang::tr("sliceView.pixels").arg(h.width).arg(h.height));
+  row("info.layers", QString::number(h.layers));
+  row("sliceView.layerHeight", lang::tr("unit.mmValue").arg(number(h.layerHeight, 3)));
+  row("info.exposure", lang::tr("unit.seconds").arg(number(h.exposure, 2)));
+  row("sliceView.bottomLayers", lang::tr("sliceView.bottomLayersValue").arg(h.bottomLayers).arg(number(h.bottomExposure, 2)));
+  row("sliceView.lift", lang::tr("sliceView.liftValue").arg(number(h.liftHeight, 2), number(h.liftSpeed, 0)));
+  row("sliceView.lower", lang::tr("sliceView.lowerValue").arg(number(h.retractSpeed, 0)));
+  row("info.printTime", lang::tr("unit.hoursMinutes").arg(secs / 3600).arg(secs / 60 % 60));
+  row("info.resin", lang::tr("sliceView.resinValue").arg(number(h.milliliters, 1), number(h.grams, 1)));
 
   auto* side = new QVBoxLayout;
   side->addWidget(preview, 0, Qt::AlignHCenter);
@@ -152,6 +152,6 @@ void SliceFileView::showLayer(int layer1) {
     for (int x = 0; x < width_; ++x) dst[x] = uint8_t(src[x] * 255 / maxLevel_);
   }
   view_->setImage(img);
-  layerInfo_->setText(lang::tr("Слой %1 / %2 · Z %3 мм").arg(i + 1).arg(layerCount_).arg(z, 0, 'f', 2) + " · " +
-                      lang::tr("экспозиция %1 с").arg(number(exposure, 2)));
+  layerInfo_->setText(lang::tr("sliceView.layer").arg(i + 1).arg(layerCount_).arg(z, 0, 'f', 2) + " · " +
+                      lang::tr("sliceView.exposure").arg(number(exposure, 2)));
 }

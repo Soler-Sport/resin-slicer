@@ -23,12 +23,12 @@ V norm(const V& a) {
 
 const char* label(int preset) {
   switch (preset) {
-    case 1: return "ВЕРХ";
-    case 2: return "ПЕРЕД";
-    case 3: return "ЛЕВО";
-    case 4: return "ЗАД";
-    case 5: return "ПРАВО";
-    default: return "НИЗ";
+    case 1: return "cube.top";
+    case 2: return "cube.front";
+    case 3: return "cube.left";
+    case 4: return "cube.back";
+    case 5: return "cube.right";
+    default: return "cube.bottom";
   }
 }
 

@@ -237,7 +237,7 @@ void Scene::setCurrentPlate(int p) {
 
 QString Scene::freePlateName() const {
   for (int n = 1;; ++n) {
-    const QString name = lang::tr("Стол %1").arg(n);
+    const QString name = lang::tr("plate.name").arg(n);
     if (std::none_of(plates_.begin(), plates_.end(), [&](const Plate& pl) { return pl.name == name; })) return name;
   }
 }
@@ -274,7 +274,7 @@ void Scene::removePlate(int p) {
 void Scene::clearAll() {
   if ((plateCount() == 1 && items_.empty()) || batch_ > 0) return;
   pushUndo();
-  plates_.assign(1, Plate{lang::tr("Стол 1"), {}});
+  plates_.assign(1, Plate{lang::tr("plate.first"), {}});
   items_.clear();
   plate_ = 0;
   sel_ = -1;
@@ -639,7 +639,7 @@ int Scene::duplicate(int i) {
   pushUndo();
   ModelItem copy = items_[static_cast<size_t>(i)];
   copy.id = newModelId();
-  copy.name += lang::tr(" (копия)");
+  copy.name += lang::tr("common.copySuffix");
   copy.pl.position.x += copy.box.size().x + 5.0;
   for (ModelItem& o : items_) o.selected = false;
   copy.selected = true;
@@ -677,7 +677,7 @@ int Scene::applyCut(int i, rs::CutResult r, CutKeep keep, QString* why) {
   if (i < 0 || i >= count()) return 0;
   const ModelItem src = items_[static_cast<size_t>(i)];
   if (r.above.empty() || r.below.empty()) {
-    if (why) *why = lang::tr("Плоскость не пересекает модель");
+    if (why) *why = lang::tr("cut.missesModel");
     return 0;
   }
   struct Piece {
@@ -685,8 +685,8 @@ int Scene::applyCut(int i, rs::CutResult r, CutKeep keep, QString* why) {
     QString suffix;
   };
   std::vector<Piece> pieces;
-  if (keep != CutKeep::Below) pieces.push_back({std::move(r.above), lang::tr(" (верх)")});
-  if (keep != CutKeep::Above) pieces.push_back({std::move(r.below), lang::tr(" (низ)")});
+  if (keep != CutKeep::Below) pieces.push_back({std::move(r.above), lang::tr("cut.topSuffix")});
+  if (keep != CutKeep::Above) pieces.push_back({std::move(r.below), lang::tr("cut.bottomSuffix")});
 
   beginBatch();
   std::vector<int> made;
@@ -717,9 +717,9 @@ bool Scene::replaceByBoolean(const std::vector<int>& rows, int primary, rs::Bool
   if (primary < 0 || primary >= count() || others.empty()) return false;
   const QString name = items_[static_cast<size_t>(primary)].name;
   const QString file = items_[static_cast<size_t>(primary)].fileName;
-  const QString suffix = op == rs::BoolOp::Union        ? lang::tr(" (объединение)")
-                         : op == rs::BoolOp::Difference ? lang::tr(" (вычитание)")
-                                                        : lang::tr(" (пересечение)");
+  const QString suffix = op == rs::BoolOp::Union        ? lang::tr("boolean.unionSuffix")
+                         : op == rs::BoolOp::Difference ? lang::tr("boolean.subtractSuffix")
+                                                        : lang::tr("boolean.intersectSuffix");
   const rs::Mesh world = acc;
   std::vector<int> gone = others;
   gone.push_back(primary);
@@ -744,7 +744,7 @@ int Scene::splitModel(int i) {
   int n = 0;
   for (rs::Mesh& m : parts) {
     const rs::Mesh world = m;
-    const int idx = add(src.name + lang::tr(" (часть %1)").arg(++n), std::move(m), src.fileName);
+    const int idx = add(src.name + lang::tr("model.partSuffix").arg(++n), std::move(m), src.fileName);
     items_[static_cast<size_t>(idx)].visible = src.visible;
     placeLikeWorld(items_[static_cast<size_t>(idx)], world);
     recompute(idx);
@@ -769,7 +769,7 @@ void Scene::duplicateSelected() {
   for (int r : rows) {
     ModelItem c = items_[static_cast<size_t>(r)];
     c.id = newModelId();
-    c.name += lang::tr(" (копия)");
+    c.name += lang::tr("common.copySuffix");
     c.pl.position.x += step;
     copies.push_back(std::move(c));
   }
@@ -1383,11 +1383,11 @@ bool Scene::setRaft(int i, bool on, double thickness, double margin, QString* wh
     if (!m.supports || !m.supports->raft) return true;
   } else {
     if (!m.supports) {
-      if (why) *why = lang::tr("У модели нет поддержек: подложке не на что встать");
+      if (why) *why = lang::tr("support.raft.noSupports");
       return false;
     }
     if (m.lift < thickness - 1e-9) {
-      if (why) *why = lang::tr("Модель стоит ниже, чем толщина подложки: поднимите её хотя бы на %1 мм").arg(thickness);
+      if (why) *why = lang::tr("support.raft.modelTooLow").arg(thickness);
       return false;
     }
   }
@@ -1406,7 +1406,7 @@ bool Scene::setRaft(int i, bool on, double thickness, double margin, QString* wh
     if (shape == rs::RaftShape::Hull)  // the other shapes follow the bases alone
       for (const rs::Vec2& p : rs::convexHull(std::move(pts))) set->footprint.push_back({p.x - shift.x, p.y - shift.y});
     if (rs::makeRaft(set->supports, set->footprint, {thickness, margin, shape}).empty()) {
-      if (why) *why = lang::tr("Под подложку нечего ставить: у поддержек нет оснований на столе");
+      if (why) *why = lang::tr("support.raft.noBases");
       return false;
     }
   }

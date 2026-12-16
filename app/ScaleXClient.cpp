@@ -87,7 +87,7 @@ void ScaleXClient::fetchAccess(ObjectCallback cb) {
     const QByteArray body = r->readAll();
     const QJsonDocument doc = QJsonDocument::fromJson(body);
     if (r->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt() != 200) return cb({}, describe(r, body));
-    if (!doc.isObject()) return cb({}, u8("неожиданный ответ сервера"));
+    if (!doc.isObject()) return cb({}, u8("scalex.job.badAnswer"));
     saveCookies();
     cb(doc.object(), {});
   });
@@ -139,7 +139,7 @@ void ScaleXClient::getList(const QString& path, const QByteArray& context, const
     }
     const QJsonDocument doc = QJsonDocument::fromJson(body);
     if (key.isEmpty() ? !doc.isArray() : !doc.object().value(key).isArray()) {
-      cb({}, u8("неожиданный ответ сервера"));
+      cb({}, u8("scalex.job.badAnswer"));
       return;
     }
     const QJsonArray arr = key.isEmpty() ? doc.array() : doc.object().value(key).toArray();
@@ -206,7 +206,7 @@ ScaleXUpload::ScaleXUpload(ScaleXClient* client, const Job& job, std::shared_ptr
 }
 
 void ScaleXUpload::start() {
-  emit progress("sending", -1, u8("В очереди"));
+  emit progress("sending", -1, u8("scalex.job.queued"));
   // A courtesy check against the free space ScaleX reported: an upload that cannot fit fails at once with the
   // reason instead of after the transfer. The server's own answer is still the final word.
   const sx::MemoryFit fit = sx::memoryFit(job_.printer, QFileInfo(job_.file).size());
@@ -224,11 +224,11 @@ void ScaleXUpload::start() {
     postFile();
     return;
   }
-  emit progress("sending", -1, u8("Передача на сервер для подстановки экспозиции"));
+  emit progress("sending", -1, u8("scalex.job.sendingForExposure"));
   QPointer<ScaleXUpload> self(this);
   withDraft([self](const QString& id, const QString& err) {
     if (!self) return;
-    if (!err.isEmpty()) self->fail(u8("Сервер не принял файл: ") + err);
+    if (!err.isEmpty()) self->fail(u8("scalex.job.serverRefused") + err);
     else self->postPatched(id);
   });
 }
@@ -251,7 +251,7 @@ void ScaleXUpload::withDraft(std::function<void(const QString&, const QString&)>
   };
   QFile* body = openBody(job_.file);
   if (!body) {
-    answer({}, u8("файл не открывается"));
+    answer({}, u8("scalex.job.fileNotOpened"));
     return;
   }
   QNetworkRequest req = client_->request("/api/ctb/params", kUploadTimeoutMs);
@@ -273,7 +273,7 @@ void ScaleXUpload::withDraft(std::function<void(const QString&, const QString&)>
 void ScaleXUpload::postFile() {
   QFile* body = openBody(job_.file);
   if (!body) {
-    fail(u8("Файл не открывается: ") + job_.file);
+    fail(u8("scalex.job.fileOpenError") + job_.file);
     return;
   }
   const QString id = sx::printerId(job_.printer);
@@ -286,7 +286,7 @@ void ScaleXUpload::postFile() {
   QNetworkReply* r = client_->network()->post(req, body);
   body->setParent(r);
   connect(r, &QNetworkReply::uploadProgress, this, [this](qint64 sent, qint64 total) {
-    if (total > 0 && !finished_) emit progress("sending", 100.0 * sent / total, u8("Передача на сервер"));
+    if (total > 0 && !finished_) emit progress("sending", 100.0 * sent / total, u8("scalex.job.sendingToServer"));
   });
   connect(r, &QNetworkReply::finished, this, [this, r] { onUploadAccepted(r); });
 }
@@ -299,7 +299,7 @@ void ScaleXUpload::postPatched(const QString& draftId) {
   if (job_.testPrint) payload["testPrint"] = true;
   QNetworkRequest req = client_->request("/api/ctb/patch-and-upload", kUploadTimeoutMs);
   req.setHeader(QNetworkRequest::ContentTypeHeader, "application/json");
-  emit progress("sending", -1, u8("Сервер готовит копию с экспозицией принтера"));
+  emit progress("sending", -1, u8("scalex.job.preparingCopy"));
   QNetworkReply* r = client_->network()->post(req, QJsonDocument(payload).toJson(QJsonDocument::Compact));
   connect(r, &QNetworkReply::finished, this, [this, r] { onUploadAccepted(r); });
 }
@@ -310,26 +310,26 @@ void ScaleXUpload::onUploadAccepted(QNetworkReply* r) {
   const int code = r->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
   if (code < 200 || code >= 300) {
     // 409: ScaleX found the printer busy with something else at the moment of the transfer
-    fail(code == 409 ? u8("Принтер сейчас занят другой задачей") : ScaleXClient::describe(r, body));
+    fail(code == 409 ? u8("scalex.job.printerBusy") : ScaleXClient::describe(r, body));
     return;
   }
   const QJsonObject o = QJsonDocument::fromJson(body).object();
   uploadId_ = o.value("uploadId").toString();
   uploadedPath_ = o.value("lastUploadedPath").toString();
   if (!uploadId_.isEmpty()) {
-    emit progress("sending", -1, u8("Передача на принтер"));
+    emit progress("sending", -1, u8("scalex.job.sendingToPrinter"));
     pollUntil_ = QDateTime::currentMSecsSinceEpoch() + kUploadTimeoutMs;
     pollTimer_.start(kPollIntervalMs);
   } else if (deferredStart_) {
     registerDeferredStart();
   } else {
-    succeed("done", u8("Готово"));
+    succeed("done", u8("common.done"));
   }
 }
 
 void ScaleXUpload::poll() {
   if (QDateTime::currentMSecsSinceEpoch() > pollUntil_) {
-    fail(u8("Тайм-аут ожидания статуса"));
+    fail(u8("scalex.job.statusTimeout"));
     return;
   }
   QNetworkReply* r = client_->network()->get(client_->request("/api/uploads/" + pathPart(uploadId_)));
@@ -339,7 +339,7 @@ void ScaleXUpload::poll() {
     const int code = r->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
     const QJsonDocument doc = QJsonDocument::fromJson(body);
     if (code != 200 || !doc.isObject()) {
-      if (++pollFailures_ > kPollFailuresAllowed) fail(u8("Не удалось получить статус: ") + ScaleXClient::describe(r, body));
+      if (++pollFailures_ > kPollFailuresAllowed) fail(u8("scalex.job.statusFailed") + ScaleXClient::describe(r, body));
       else pollTimer_.start(kPollIntervalMs);
       return;
     }
@@ -354,12 +354,12 @@ void ScaleXUpload::poll() {
     const QString stage = s.value("stage").toString().isEmpty() ? state : s.value("stage").toString();
     if (error) {
       const QString why = s.value("error").toString();
-      fail(why.isEmpty() ? u8("ScaleX: ") + (stage.isEmpty() ? u8("ошибка передачи") : stage) : why);
+      fail(why.isEmpty() ? QString::fromUtf8("ScaleX: ") + (stage.isEmpty() ? u8("scalex.job.sendFailed") : stage) : why);
     } else if (terminal) {
       if (deferredStart_) registerDeferredStart();
-      else succeed("done", u8("Готово"));
+      else succeed("done", u8("common.done"));
     } else {
-      emit progress("sending", percent, stage.isEmpty() ? u8("Передача на принтер") : u8("Передача на принтер · ") + stage);
+      emit progress("sending", percent, stage.isEmpty() ? u8("scalex.job.sendingToPrinter") : u8("scalex.job.sendingProgress") + stage);
       pollTimer_.start(kPollIntervalMs);
     }
   });
@@ -367,7 +367,7 @@ void ScaleXUpload::poll() {
 
 void ScaleXUpload::registerDeferredStart() {
   if (uploadedPath_.isEmpty()) {
-    fail(u8("Загружено, но ScaleX не сообщил путь файла: старт не назначен"));
+    fail(u8("scalex.job.noFilePath"));
     return;
   }
   QNetworkRequest req =
@@ -379,8 +379,8 @@ void ScaleXUpload::registerDeferredStart() {
     r->deleteLater();
     const QByteArray body = r->readAll();
     const int code = r->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
-    if (code >= 200 && code < 300) succeed("queued_prepared", u8("Загружено — старт назначен, ждём подтверждения подготовки"));
-    else fail(u8("Загружено, но старт не назначен: ") + ScaleXClient::describe(r, body));
+    if (code >= 200 && code < 300) succeed("queued_prepared", u8("scalex.job.startAssigned"));
+    else fail(u8("scalex.job.startNotAssigned") + ScaleXClient::describe(r, body));
   });
 }
 
