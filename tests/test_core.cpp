@@ -2139,6 +2139,21 @@ TEST(oleg_tips_stand_square_to_the_model) {
   CHECK(onEdge > 0 && onFace > 0);
 }
 
+TEST(oleg_contacts_keep_off_the_edges) {
+  Mesh plate = Mesh::makeBox(20, 12, 4);  // a flat underside: the islands are found at its rim
+  plate.translate({0, 0, 8});
+  const SupportCatalog cat = defaultSupportCatalog();
+  int n = 0;
+  for (const Support& s : autoSupport(plate, *cat.preset("oleg"), cat, 0.05)) {
+    if (s.brace || s.kind == SupportKind::Stabilization) continue;
+    ++n;
+    const double fromEdge = std::min(10 - std::fabs(s.tip.x), 6 - std::fabs(s.tip.y));
+    CHECK(std::fabs(s.tip.z - 8) < 1e-6);
+    CHECK(fromEdge > s.size.contactD / 2 + 0.27);  // 0.3 mm of solid beside the contact (the ring checked has 8 points)
+  }
+  CHECK(n > 0);
+}
+
 TEST(near_supports_join_onto_a_lower_column) {
   // a floor far below, so the model is not in the way
   Mesh floor = Mesh::makeBox(40, 40, 1);
