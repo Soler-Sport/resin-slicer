@@ -120,6 +120,7 @@
  "Импорт из Lychee": "Import from Lychee",
  "Файл не прочитан: %1": "The file was not read: %1",
  "Не удалось сохранить копию в %1: после перезапуска профилей не будет": "Could not keep a copy in %1: the profiles will be gone after a restart",
+ "в проекте Lychee нет сетки объекта «%1»": "the Lychee project holds no mesh of the object \"%1\"",
  "Из Lychee: размеров поддержек %1, пресетов автоподдержек %2": "From Lychee: %1 support sizes, %2 auto-support presets",
  "Не конус и не цилиндр в Lychee, у нас будут круглыми: %1": "Not a cone or cylinder in Lychee, round here: %1",
  "Обратная связь…": "Feedback…",

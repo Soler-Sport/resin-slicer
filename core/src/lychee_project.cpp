@@ -20,7 +20,9 @@
 //   I u32 vertex indices (three per triangle), C f32 coordinates (x, y, z per vertex), centred on the mesh's box
 // scene.bin: MessagePack with the bytes of kSceneKey added to it, byte by byte, over and over (the key shows in the
 //   statistics of the files: 36 columns, each a shifted copy of the same text). Of the scene:
-//   objects.present.byId.<id>: name, isOnScene, properties.lysHash or properties.hash (the mesh file without ".bin"), scale {x,y,z},
+//   objects.present.byId.<id>: name, isOnScene, properties.hash or, in older files, properties.lysHash (the mesh file without
+//     ".bin"; with both, hash is the mesh as it is now: a text copied from another project and changed keeps the
+//     lysHash of the old one), type ("file", "text", "cube", ...: all of them are stored as meshes), scale {x,y,z},
 //     rotation {x,y,z} (degrees, about X, then Y, then Z), position {x, y, z}: x, y on the plate, z the height of
 //     the lowest point. A mesh point p stands at R * (scale * p) + (x, y, that height - the lowest R * scale * p).
 //   supports.present.byId.<id>: objectIdTip; tip, tipNormal (mesh coordinates; the tip cone runs from tip along the
@@ -144,7 +146,7 @@ bool readSupport(const Json& j, LycheeSupport& s) {
 
 // The objects on the plate and their supports; false with `err` when the scene is not what the samples hold.
 bool readScene(const std::vector<uint8_t>& d, uint64_t off, uint64_t n, const std::vector<std::string>& meshFiles,
-               std::vector<LycheeObject>& objects, std::string& err) {
+               std::vector<LycheeObject>& objects, std::vector<std::string>& skipped, std::string& err) {
   if (!fits(d, off, n)) {
     err = "scene outside the file";
     return false;
@@ -163,11 +165,14 @@ bool readScene(const std::vector<uint8_t>& d, uint64_t off, uint64_t n, const st
   for (const auto& [id, o] : byId->o) {
     if (o.type != Json::Obj || !o.boolean("isOnScene", true)) continue;
     const Json* props = child(&o, "properties");
-    const Json* hash = child(props, "lysHash");  // older files; newer ones name the same hash "hash"
-    if (!hash || hash->type != Json::Str) hash = child(props, "hash");
-    if (!hash || hash->type != Json::Str) continue;
-    const auto file = std::find(meshFiles.begin(), meshFiles.end(), hash->s + ".bin");
-    if (file == meshFiles.end()) continue;
+    auto file = meshFiles.end();
+    for (const char* key : {"hash", "lysHash"})  // the lysHash of a changed text or cube is out of date
+      if (const Json* hash = child(props, key); file == meshFiles.end() && hash && hash->type == Json::Str)
+        file = std::find(meshFiles.begin(), meshFiles.end(), hash->s + ".bin");
+    if (file == meshFiles.end()) {
+      skipped.push_back(o.str("name", id));
+      continue;
+    }
     LycheeObject obj;
     obj.name = o.str("name", "");
     obj.mesh = static_cast<int>(file - meshFiles.begin());
@@ -285,7 +290,7 @@ bool parseLycheeProject(const std::vector<uint8_t>& d, LycheeProject& out, std::
     return false;
   }
   if (!haveScene) out.sceneError = "no scene in the project";
-  else if (!readScene(d, sceneAt, sceneSize, out.meshFiles, out.objects, out.sceneError)) out.objects.clear();
+  else if (!readScene(d, sceneAt, sceneSize, out.meshFiles, out.objects, out.skipped, out.sceneError)) out.objects.clear();
   return true;
 }
 

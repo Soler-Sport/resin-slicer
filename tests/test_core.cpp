@@ -1286,7 +1286,8 @@ void packSupport(Pack& p, const std::string& id, const Vec3& tip, const Vec3& ba
 
 // The scene of a project with one model (a box of 10 x 20 x 30, half size, a quarter turn about Z, at (10, 20) and
 // 5 mm above the plate) and four supports.
-std::string lycheeScene(const char* hashKey = "lysHash", bool extras = false) {
+std::string lycheeScene(const char* hashKey = "lysHash", bool extras = false, const char* hash = "ab12",
+                        const char* staleLysHash = nullptr) {
   Pack p;
   p.map(extras ? 3 : 2);
   p.key("objects");
@@ -1314,8 +1315,9 @@ std::string lycheeScene(const char* hashKey = "lysHash", bool extras = false) {
   p.key("name"); p.str("Box");
   p.key("isOnScene"); p.boolean(true);
   p.key("properties");
-  p.map(1);
-  p.key(hashKey); p.str("ab12");
+  p.map(staleLysHash ? 2 : 1);
+  if (staleLysHash) { p.key("lysHash"); p.str(staleLysHash); }
+  p.key(hashKey); p.str(hash);
   p.vec("position", 10, 20, 5);
   p.vec("rotation", 0, 0, 90);
   p.vec("scale", 0.5, 0.5, 0.5);
@@ -1475,6 +1477,14 @@ TEST(lychee_projects) {
   LycheeProject newer;
   CHECK(parseLycheeProject(project(lycheeScene("hash"), true), newer, err) && newer.meshes.size() == 1 &&
         newer.objects.size() == 1 && newer.objects[0].supports.size() == 4);
+  // a text copied from another project: its lysHash names a mesh that is not here, "hash" the one that is
+  LycheeProject text;
+  CHECK(parseLycheeProject(project(lycheeScene("hash", false, "ab12", "dead")), text, err) && text.objects.size() == 1 &&
+        text.objects[0].mesh == 0 && text.skipped.empty());
+  CHECK(parseLycheeProject(project(lycheeScene("hash", false, "dead", "ab12")), text, err) && text.objects.size() == 1);
+  // an object without its mesh is named, not dropped in silence
+  CHECK(parseLycheeProject(project(lycheeScene("hash", false, "dead")), text, err) && text.objects.empty() &&
+        text.skipped == std::vector<std::string>{"Box"});
   CHECK(!pr.objects[0].hollow && !pr.objects[0].foundation && pr.objects[0].holes.empty());
   // hollowing, foundation and holes come with the object
   LycheeProject more;

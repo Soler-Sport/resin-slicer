@@ -56,6 +56,7 @@ struct LycheeProject {
   std::vector<std::string> meshFiles;
   std::vector<LycheeObject> objects;  // empty when the scene could not be read: then only the meshes are known
   std::string sceneError;             // why, in that case
+  std::vector<std::string> skipped;   // names of the objects on the scene whose mesh is not in the file
 };
 
 // False with `err` set when the file is not a Lychee project or is damaged (sizes, offsets and indices are checked

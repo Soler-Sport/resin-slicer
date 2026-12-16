@@ -99,6 +99,7 @@ struct Loaded {
   bool lychee = false;      // a Lychee project
   bool lycheeBare = false;  // ... whose scene did not read: the models came in as they were loaded into Lychee
   std::string lycheeWhy;    // ... and why
+  std::vector<std::string> lycheeSkipped;  // objects of the project without a mesh
   int lycheeSupports = 0;
 };
 
@@ -144,6 +145,7 @@ Loaded decodeModel(const QString& path) {
       }
       return l;
     }
+    l.lycheeSkipped = std::move(project.skipped);
     for (rs::LycheeObject& o : project.objects) {
       Loaded::Part part;
       part.name = o.name.empty() ? base : QString::fromUtf8(o.name.c_str());
@@ -3567,6 +3569,8 @@ void MainWindow::loadTick() {
       st.lycheeBare |= l.lycheeBare;
       if (!l.lycheeWhy.empty()) st.lycheeWhy = QString::fromStdString(l.lycheeWhy);
       st.lycheeSupports += l.lycheeSupports;
+      for (const std::string& name : l.lycheeSkipped)
+        st.errors << fi.fileName() + ": " + u8("в проекте Lychee нет сетки объекта «%1»").arg(QString::fromStdString(name).simplified());
       for (Loaded::Part& part : l.parts) {
         const int idx = scene_.add(part.name, std::move(part.mesh), fi.fileName());
         if (part.lychee) {
