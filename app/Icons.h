@@ -11,7 +11,7 @@
 
 enum class Ico {
   Select, Move, Rotate, Scale, Mirror, Bolt, Menu, Undo, Redo, Open, Folder, Export, Copy, Cube, Layout, Drop,
-  Printer, Gear, Trash, Layers, List, Plus, Home, Fit, Xray, Persp, Ortho, Import, Reset, Edit,
+  Printer, ResinPrinter, Gear, Trash, Layers, List, Plus, Home, Fit, Xray, Persp, Ortho, Import, Reset, Edit,
   Minimize, Maximize, Restore, Close, Plate, Save, Hollow, Hole, CloseHoles, Orient, Shells, Iso, Shading, Overlap, ShadowView, DetailView,
   Overhang, Feedback, Language, ExportAll, ExportSelected, ExportEach, Cut, Split, Replace, Union, Subtract, Intersect,
   SupAll, SupNoRaft, SupTipsBases, SupTips, SupTipsMid, SupContact, SupLine  // what of the supports is shown
@@ -57,6 +57,8 @@ inline const char* body(Ico k) {
       return R"(<path d="M12 17V3"/><path d="m6 11 6 6 6-6"/><path d="M19 21H5"/>)";
     case Ico::Printer:
       return R"(<polyline points="6 9 6 2 18 2 18 9"/><path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><rect x="6" y="14" width="12" height="8"/>)";
+    case Ico::ResinPrinter:
+      return R"(<rect x="5" y="2" width="14" height="13" rx="1"/><path d="M4 15h16v7H4z"/><path d="M12 2v6"/><path d="M8.5 8h7"/><path d="M10 18.5h4"/>)";
     case Ico::Gear:
       return R"(<line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/><line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/><line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/><line x1="1" y1="14" x2="7" y2="14"/><line x1="9" y1="8" x2="15" y2="8"/><line x1="17" y1="16" x2="23" y2="16"/>)";
     case Ico::Trash:

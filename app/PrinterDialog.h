@@ -14,14 +14,13 @@
 #include <QPushButton>
 #include <QSpinBox>
 #include <QTcpSocket>
-#include <QTreeWidget>
 #include <vector>
 
 #include "AppState.h"
 #include "ScaleXCore.h"
 
 // "Add printer": on the left the printers already added (click one to switch to it), on the right the supported
-// printers read from the catalog files, grouped by manufacturer, with a search field. "Next" adds the picked
+// printers read from the catalog files as cards under their manufacturers, with a search field. "Next" adds the picked
 // printer to the user's list and makes it the active one; the "+" card makes a custom printer from a picked one.
 #include <QSet>
 
@@ -30,20 +29,22 @@ class AddPrinterDialog : public QDialog {
  public:
   AddPrinterDialog(AppState& state, QWidget* parent = nullptr);
   const std::string& chosenId() const { return chosen_; }
+  void pick(const QString& id);                    // as after a click on that printer on the right
   bool createdCustom() const { return created_; }  // a new custom printer was made: its parameters need editing
 
  private:
   void buildCards();
-  void refreshTree();
+  void refreshAll();
+  void showVendor(const QString& vendor, bool open);
   std::string pickedId() const;  // the catalog printer selected on the right, or the card selected on the left
   void updateNext();
 
   AppState& state_;
   QLineEdit* search_;
   QListWidget* cards_;
-  QTreeWidget* tree_;
+  QListWidget* all_;
   QPushButton* next_;
-  QSet<QString> collapsed_;  // manufacturers whose list is folded
+  QSet<QString> open_;  // manufacturers whose printers are shown; a search shows all it finds
   std::string chosen_;
   bool created_ = false;
 };

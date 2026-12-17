@@ -89,7 +89,8 @@ build:linux:
       libxkbcommon0 libxkbcommon-x11-0 libx11-xcb1 libxcb-cursor0 libxcb-icccm4 libxcb-image0 libxcb-keysyms1
       libxcb-randr0 libxcb-render-util0 libxcb-shape0 libxcb-xinerama0 libxcb-xkb1
     - pip3 install -q aqtinstall
-    - python3 -m aqt install-qt linux desktop "$QT_VERSION" linux_gcc_64 -O /opt/qt
+    # a mirror by name: download.qt.io sends Odessa to ftp.icm.edu.pl, which answers aqt with 403 ("corrupted" archives)
+    - python3 -m aqt install-qt linux desktop "$QT_VERSION" linux_gcc_64 -b https://mirrors.dotsrc.org/qtproject -O /opt/qt
   script:
     - cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH="$QT_DIR"
     # one compiler per 1.5 GB of free memory, at most one per core: with more the machine kills cc1plus
