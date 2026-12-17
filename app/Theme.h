@@ -69,16 +69,11 @@ QListWidget { background: transparent; border: 0; outline: 0; }
 QListWidget::item { padding: 5px 10px; border: 0; }
 QListWidget::item:hover { background: #2a2a2a; }
 QListWidget::item:selected { background: #1a8cff; color: #ffffff; }
-QListWidget#bigList, QTreeWidget#bigTree { background: #2c2c2e; border: 1px solid #4d4d52; border-radius: 8px; padding: 6px;
+QListWidget#bigList { background: #2c2c2e; border: 1px solid #4d4d52; border-radius: 8px; padding: 6px;
                                            outline: 0; font-size: 14px; color: #eceef1; }
 QListWidget#bigList::item { background: #3a3a3e; border: 1px solid #55555b; border-radius: 8px; margin: 6px; padding: 10px; color: #eceef1; }
 QListWidget#bigList::item:hover { background: #46464b; border-color: #7a7a82; }
 QListWidget#bigList::item:selected { background: #1a8cff; border-color: #7cc0ff; color: #ffffff; }
-QTreeWidget#bigTree::item { padding: 9px 8px; border-radius: 5px; color: #eceef1; }
-QTreeWidget#bigTree::item:hover { background: #3c3c40; }
-QTreeWidget#bigTree::item:selected { background: #1a8cff; color: #ffffff; }
-QTreeWidget#bigTree::item:selected:!has-children { border-top-left-radius: 0; border-bottom-left-radius: 0; }
-QTreeWidget#bigTree::branch:selected { background: #1a8cff; border-top-left-radius: 5px; border-bottom-left-radius: 5px; }
 QLabel#bigTitle { font-size: 15px; font-weight: 600; color: #ffffff; }
 QLineEdit#bigSearch { font-size: 14px; min-height: 28px; background: #2c2c2e; border: 1px solid #55555b; }
 QTabBar#modes { background: transparent; }
