@@ -2108,16 +2108,51 @@ OlegCheck olegCheck() {
 
 namespace {
 
-// Whether a circle `d` wide around p on the surface (normal n), just under it, lies inside the model: false by an edge.
-bool footprintInside(const TriGrid& grid, const Vec3& p, const Vec3& n, double d) {
+// Whether a circle `d` wide around p on the surface (normal n), `under` mm below it, lies inside the model: false by an edge.
+bool footprintInside(const TriGrid& grid, const Vec3& p, const Vec3& n, double d, double under = 0.05) {
   constexpr int kDirs = 8;
-  constexpr double kUnder = 0.05;  // mm under the surface the footprint is checked at
   const Vec3 a = normalized(cross(n, std::fabs(n.z) < 0.9 ? Vec3{0, 0, 1} : Vec3{1, 0, 0})), b = cross(n, a);
   for (int k = 0; k < kDirs; ++k) {
     const double t = 2 * kPi * k / kDirs;
-    if (!grid.inside(p + (a * std::cos(t) + b * std::sin(t)) * (d / 2) - n * kUnder)) return false;
+    if (!grid.inside(p + (a * std::cos(t) + b * std::sin(t)) * (d / 2) - n * under)) return false;
   }
   return true;
+}
+
+// A contact by an edge breaks it off with the support. The place nearest to p (it stays, when it is good) with the most
+// solid around a contact `contactD` wide, not higher than `rise` mm above p: p and n become that place. False when there
+// is none (a rib, a sharp corner): p and n stay.
+bool moveOffEdge(const Mesh& model, const TriGrid& grid, Vec3& p, Vec3& n, double contactD, double rise) {
+  constexpr double kUnder = 0.15;   // mm: a texture or a bend shallower than this is not an edge
+  constexpr double kReach = 0.8, kStep = 0.1, kSnap = 0.3;  // mm: how far to look, how densely, and from how far onto the surface
+  constexpr int kDirs = 12;
+  const Vec3 a = normalized(cross(n, std::fabs(n.z) < 0.9 ? Vec3{0, 0, 1} : Vec3{1, 0, 0})), b = cross(n, a);
+  constexpr double kRoom[] = {0.1, 0.2, 0.3};  // mm of solid on every side of the contact, the last one is enough
+  constexpr int kEnough = 3;
+  const auto roomAt = [&](const Vec3& at, const Vec3& up) {
+    int k = 0;
+    while (k < kEnough && footprintInside(grid, at, up, contactD + 2 * kRoom[k], kUnder)) ++k;
+    return k;
+  };
+  const Vec3 from = p, fromN = n;
+  int most = roomAt(p, n);
+  for (int r = 1; most < kEnough && r * kStep < kReach + 1e-9; ++r)
+    for (int k = 0; most < kEnough && k < kDirs; ++k) {
+      const double t = 2 * kPi * k / kDirs;
+      const Vec3 q = from + (a * std::cos(t) + b * std::sin(t)) * (r * kStep);
+      if (!grid.inside(q - fromN * kUnder)) continue;  // past the edge: the cheap test first
+      double best = kSnap;
+      bool found = false;
+      Vec3 hit, hn;
+      grid.around(q, kSnap, [&](uint32_t i) { found |= nearer(model, model.t[i], q, -std::cos(kCandidateMaxAngle * kDeg), best, hit, hn); });
+      if (!found || hit.z > from.z + rise) continue;
+      if (const int room = roomAt(hit, hn); room > most) {
+        most = room;
+        p = hit;
+        n = hn;
+      }
+    }
+  return most > 0;
 }
 
 // The normal of the underside around p rather than of the one face p is on: an island starts at a corner or a rim, where
@@ -2169,19 +2204,26 @@ std::vector<SupportPoint> learnedSupportPoints(const Mesh& model, const LearnedO
   for (uint32_t i = 0; i < cs.size(); ++i)
     if (score[i] >= o.threshold) order.push_back(i);
   std::stable_sort(order.begin(), order.end(), [&](uint32_t a, uint32_t b) { return score[a] > score[b]; });
-  PointSet taken(2.0);
-  for (const SupportPoint& p : pts) taken.add(p.p);
   const TriGrid grid(model, 2.0);
   if (o.set == LearnedSet::Oleg)
-    for (SupportPoint& p : pts) p.n = normalAround(grid, p.p, p.n);
+    for (SupportPoint& p : pts) {
+      p.n = normalAround(grid, p.p, p.n);
+      constexpr double kIslandRise = 0.1;  // mm: an island has to be held from its first layers on
+      moveOffEdge(model, grid, p.p, p.n, p.size.contactD, kIslandRise);
+    }
+  PointSet taken(2.0);
+  for (const SupportPoint& p : pts) taken.add(p.p);
   for (uint32_t i : order) {
     if (taken.near(cs[i].p, o.spacing)) continue;
     SupportSize size = o.set == LearnedSet::Oleg ? olegSize(cs[i].f, o.size) : o.size;
-    // a contact on an edge hangs half over it: the next candidate nearby, on the face itself, takes its place
-    if (o.set == LearnedSet::Oleg && !footprintInside(grid, cs[i].p, cs[i].n, size.contactD)) continue;
-    taken.add(cs[i].p);
-    if (size.breakD > size.contactD) size.breakD = fitBreak(grid, cs[i].p, cs[i].n, size.breakD, size.contactD);
-    pts.push_back({cs[i].p, cs[i].n, SupportKind::Overhang, size});
+    Vec3 p = cs[i].p, n = cs[i].n;
+    if (o.set == LearnedSet::Oleg) {
+      constexpr double kRise = 0.5;  // mm
+      if (!moveOffEdge(model, grid, p, n, size.contactD, kRise) || taken.near(p, o.spacing)) continue;
+    }
+    taken.add(p);
+    if (size.breakD > size.contactD) size.breakD = fitBreak(grid, p, n, size.breakD, size.contactD);
+    pts.push_back({p, n, SupportKind::Overhang, size});
   }
   // stabilization (when the preset has it) where the learned points left the faces looking down bare: a smooth slope
   // the model rates low everywhere (an upside-down cone) would else hang on its islands alone

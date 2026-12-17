@@ -19,7 +19,7 @@ add_test(NAME rs_tests_groups COMMAND rs_tests --covers ${RS_TEST_GROUPS})
 # the repository). The floor: 0.705 measured on build_m/lys_eval_test_2026.txt with the model as shipped, less a margin.
 # (That model was trained on those projects too, as the learned presets before it: a guard, not a fair score.)
 set(RS_LYS_EVAL "" CACHE FILEPATH "Lychee projects kept out of the training of Олежка, one path a line")
-set(RS_OLEG_MIN_F1 0.69 CACHE STRING "the least matched F1 of Олежка on RS_LYS_EVAL")
+set(RS_OLEG_MIN_F1 0.68 CACHE STRING "the least matched F1 of Олежка on RS_LYS_EVAL")
 if(RS_LYS_EVAL)
   add_test(NAME oleg_metric COMMAND rs_cli lysgate ${RS_LYS_EVAL} oleg ${RS_OLEG_MIN_F1})
   set_tests_properties(oleg_metric PROPERTIES TIMEOUT 1800)

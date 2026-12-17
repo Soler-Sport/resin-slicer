@@ -7,10 +7,12 @@
 #include <QApplication>
 #include <QDialogButtonBox>
 #include <QDir>
+#include <QDirIterator>
 #include <QFileDialog>
 #include <QFormLayout>
 #include <QGridLayout>
 #include <QGroupBox>
+#include <QHash>
 #include <QHBoxLayout>
 #include <QInputDialog>
 #include <QMenu>
@@ -19,7 +21,6 @@
 #include <QSignalBlocker>
 #include <QStackedWidget>
 #include <QStyle>
-#include <QStyleFactory>
 #include <QScrollArea>
 #include <QTabWidget>
 #include <QTimer>
@@ -71,6 +72,69 @@ QString headingText(const QString& vendor, int count, bool folded) {
   return QString("%1  %2   ·   %3").arg(folded ? QString::fromUtf8("▸") : QString::fromUtf8("▾"), vendor.toUpper()).arg(count);
 }
 
+constexpr int kPhoto = 84, kCardW = 138, kCardH = 160, kHeadingH = 50;  // a printer's card and a manufacturer's row
+enum CardRole { IdRole = Qt::UserRole, VendorRole };  // a card has its printer's id, a heading only the manufacturer
+
+// The photo of a printer, read from an installed CHITUBOX (its photos are not ours to ship); without one, a drawing.
+QIcon printerPhoto(const rs::PrinterProfile& p) {
+  static QHash<QString, QIcon> cache;
+  const QString type = QString::fromStdString(p.machineType);
+  if (const auto it = cache.constFind(type); it != cache.constEnd()) return *it;
+  static const QHash<QString, QString> files = [] {
+    QHash<QString, QString> f;
+    for (const char* dir : {"/CHITUBOX Pro/machinecfg", "/CHITUBOX/machinecfg"})
+      for (QDirIterator it(qEnvironmentVariable("ProgramFiles") + dir, {"*.png"}, QDir::Files, QDirIterator::Subdirectories); it.hasNext();) {
+        const QString path = it.next(), key = it.fileInfo().completeBaseName().toLower();
+        if (!f.contains(key)) f.insert(key, path);
+      }
+    return f;
+  }();
+  const QPixmap photo(files.value(QString(type).replace('/', '_').toLower()));
+  const qreal dpr = qApp->devicePixelRatio();
+  QIcon icon = makeIcon(Ico::ResinPrinter, kPhoto);
+  if (!photo.isNull()) {
+    QPixmap small = photo.scaled(QSize(kPhoto, kPhoto) * dpr, Qt::KeepAspectRatio, Qt::SmoothTransformation);
+    small.setDevicePixelRatio(dpr);
+    icon = QIcon();
+    for (QIcon::Mode m : {QIcon::Normal, QIcon::Selected}) icon.addPixmap(small, m);  // no blue tint when picked
+  }
+  return *cache.insert(type, icon);
+}
+
+QListWidgetItem* card(const QIcon& icon, const QString& name, const QString& id) {
+  auto* it = new QListWidgetItem(icon, name);
+  it->setData(IdRole, id);
+  it->setTextAlignment(Qt::AlignHCenter | Qt::AlignTop);
+  it->setSizeHint(QSize(kCardW, kCardH));
+  return it;
+}
+
+// Cards in rows; a manufacturer's heading takes a whole row.
+class CardList : public QListWidget {
+ public:
+  CardList() {
+    setObjectName("bigList");
+    setViewMode(QListView::IconMode);
+    setIconSize(QSize(kPhoto, kPhoto));
+    setResizeMode(QListView::Adjust);
+    setMovement(QListView::Static);
+    setWordWrap(true);
+    setVerticalScrollMode(QAbstractItemView::ScrollPerPixel);
+    setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOn);  // the rows do not change their width when a list opens
+  }
+  void fitHeadings() {
+    for (int i = 0; i < count(); ++i)
+      if (item(i)->data(VendorRole).isValid() && !item(i)->data(IdRole).isValid())
+        item(i)->setSizeHint(QSize(viewport()->width() - 1, kHeadingH));
+  }
+
+ protected:
+  void resizeEvent(QResizeEvent* e) override {
+    fitHeadings();
+    QListWidget::resizeEvent(e);
+  }
+};
+
 QWidget* scrollable(QWidget* inner) {
   auto* sa = new QScrollArea;
   sa->setWidgetResizable(true);
@@ -99,16 +163,8 @@ AddPrinterDialog::AddPrinterDialog(AppState& state, QWidget* parent) : QDialog(p
   left->setSpacing(10);
   auto* leftTitle = new QLabel(u8("printers.yours"));
   leftTitle->setObjectName("bigTitle");
-  cards_ = new QListWidget;
-  cards_->setObjectName("bigList");
-  cards_->setViewMode(QListView::IconMode);
-  cards_->setIconSize(QSize(72, 72));
-  cards_->setGridSize(QSize(200, 160));
-  cards_->setResizeMode(QListView::Adjust);
-  cards_->setMovement(QListView::Static);
-  cards_->setWordWrap(true);
-  cards_->setSpacing(2);
-  cards_->setFixedWidth(460);
+  cards_ = new CardList;
+  cards_->setFixedWidth(2 * kCardW + 28);  // two cards in a row, the frame and the scroll bar
   left->addWidget(leftTitle);
   left->addWidget(cards_, 1);
   body->addLayout(left);
@@ -122,20 +178,10 @@ AddPrinterDialog::AddPrinterDialog(AppState& state, QWidget* parent) : QDialog(p
   search_->setObjectName("bigSearch");
   search_->setPlaceholderText(u8("printers.search"));
   search_->setClearButtonEnabled(true);
-  tree_ = new QTreeWidget;
-  tree_->setObjectName("bigTree");
-  // the Windows 11 style marks the selected row with a bar left of it; the style sheet draws the selection instead
-  if (QStyle* plain = QStyleFactory::create("Fusion")) {
-    plain->setParent(tree_);
-    tree_->setStyle(plain);
-  }
-  tree_->setHeaderHidden(true);
-  tree_->setRootIsDecorated(false);  // manufacturers are plain headings, always open
-  tree_->setIndentation(14);
-  tree_->setUniformRowHeights(true);
+  all_ = new CardList;
   right->addWidget(rightTitle);
   right->addWidget(search_);
-  right->addWidget(tree_, 1);
+  right->addWidget(all_, 1);
   if (!state_.imported.entries().empty() || state_.importSkipped > 0) {
     auto* note = new QLabel(u8("printers.chituboxCount")
                                 .arg(state_.imported.entries().size())
@@ -157,34 +203,30 @@ AddPrinterDialog::AddPrinterDialog(AppState& state, QWidget* parent) : QDialog(p
   b->addWidget(cancel);
   root->addLayout(b);
 
+  open_.insert(QString::fromStdString(state_.printer.vendor));
   buildCards();
-  refreshTree();
+  refreshAll();
   updateNext();
 
-  connect(search_, &QLineEdit::textChanged, this, [this] { refreshTree(); });
-  connect(tree_, &QTreeWidget::currentItemChanged, this, [this](QTreeWidgetItem* cur) {
-    if (cur && cur->data(0, Qt::UserRole).isValid()) cards_->clearSelection();
+  connect(search_, &QLineEdit::textChanged, this, &AddPrinterDialog::refreshAll);
+  // one pick in both lists; by the selection, not the current card: a list that gets the focus makes one current
+  connect(all_, &QListWidget::itemSelectionChanged, this, [this] {
+    if (!all_->selectedItems().isEmpty()) cards_->clearSelection();
     updateNext();
   });
-  connect(cards_, &QListWidget::currentItemChanged, this, [this](QListWidgetItem* cur) {
-    if (cur && cur->data(Qt::UserRole).toString() != "+custom") tree_->clearSelection();
+  connect(cards_, &QListWidget::itemSelectionChanged, this, [this] {
+    const auto picked = cards_->selectedItems();
+    if (!picked.isEmpty() && picked.front()->data(IdRole) != "+custom") all_->clearSelection();
     updateNext();
   });
-  // the current item changes before it is selected: "Next" follows the selection itself too
-  connect(tree_, &QTreeWidget::itemSelectionChanged, this, &AddPrinterDialog::updateNext);
-  connect(cards_, &QListWidget::itemSelectionChanged, this, &AddPrinterDialog::updateNext);
-  connect(tree_, &QTreeWidget::itemClicked, this, [this](QTreeWidgetItem* it) {
-    const QVariant v = it->data(0, Qt::UserRole + 1);
-    if (!v.isValid()) return;  // not a heading
-    const QString vendor = v.toString();
-    const bool fold = !collapsed_.contains(vendor);
-    if (fold) collapsed_.insert(vendor);
-    else collapsed_.remove(vendor);
-    it->setExpanded(!fold);
-    it->setText(0, headingText(vendor, it->childCount(), fold));
+  connect(all_, &QListWidget::itemClicked, this, [this](QListWidgetItem* it) {
+    if (it->data(IdRole).isValid()) return;  // not a heading
+    const QString vendor = it->data(VendorRole).toString();
+    if (!open_.remove(vendor)) open_.insert(vendor);
+    showVendor(vendor, open_.contains(vendor));
   });
-  connect(tree_, &QTreeWidget::itemDoubleClicked, this, [this](QTreeWidgetItem* it) {
-    if (it->data(0, Qt::UserRole).isValid()) next_->click();
+  connect(all_, &QListWidget::itemDoubleClicked, this, [this](QListWidgetItem* it) {
+    if (it->data(IdRole).isValid()) next_->click();
   });
   connect(cards_, &QListWidget::itemClicked, this, [this](QListWidgetItem* it) {
     if (it->data(Qt::UserRole).toString() != "+custom") return;
@@ -213,36 +255,56 @@ AddPrinterDialog::AddPrinterDialog(AppState& state, QWidget* parent) : QDialog(p
 
 void AddPrinterDialog::buildCards() {
   cards_->clear();
-  for (const QString& id : state_.myPrinters) {
-    const rs::CatalogEntry* e = state_.catalog.find(id.toStdString());
-    if (!e) continue;
-    auto* it = new QListWidgetItem(makeIcon(Ico::Printer, 72), QString::fromStdString(e->printer.name));
-    it->setData(Qt::UserRole, id);
-    it->setTextAlignment(Qt::AlignHCenter | Qt::AlignTop);
-    it->setSizeHint(QSize(190, 148));
-    cards_->addItem(it);
-  }
-  auto* plus = new QListWidgetItem(makeIcon(Ico::Plus, 72), u8("printers.own.title"));
-  plus->setData(Qt::UserRole, "+custom");
-  plus->setTextAlignment(Qt::AlignHCenter | Qt::AlignTop);
-  plus->setSizeHint(QSize(190, 148));
+  for (const QString& id : state_.myPrinters)
+    if (const rs::CatalogEntry* e = state_.catalog.find(id.toStdString()))
+      cards_->addItem(card(printerPhoto(e->printer), QString::fromStdString(e->printer.name), id));
+  auto* plus = card(makeIcon(Ico::Plus, kPhoto), u8("printers.own.title"), "+custom");
   plus->setToolTip(u8("printers.own.create"));
   cards_->addItem(plus);
 }
 
 std::string AddPrinterDialog::pickedId() const {
-  if (const QTreeWidgetItem* t = tree_->currentItem(); t && t->data(0, Qt::UserRole).isValid() && t->isSelected())
-    return t->data(0, Qt::UserRole).toString().toStdString();
-  if (const QListWidgetItem* c = cards_->currentItem(); c && c->isSelected() && c->data(Qt::UserRole).toString() != "+custom")
-    return c->data(Qt::UserRole).toString().toStdString();
+  for (const QListWidget* list : {all_, cards_})
+    if (const QListWidgetItem* it = list->currentItem(); it && it->isSelected())
+      if (const QString id = it->data(IdRole).toString(); id != "+custom") return id.toStdString();
   return {};
 }
 
 void AddPrinterDialog::updateNext() { next_->setEnabled(!pickedId().empty()); }
 
-void AddPrinterDialog::refreshTree() {
+void AddPrinterDialog::pick(const QString& id) {
+  for (int i = 0; i < all_->count(); ++i)
+    if (QListWidgetItem* it = all_->item(i); it->data(IdRole) == id) {
+      const QString vendor = it->data(VendorRole).toString();
+      open_.insert(vendor);
+      showVendor(vendor, true);
+      all_->setCurrentItem(it);
+      all_->scrollToItem(it);
+    }
+}
+
+void AddPrinterDialog::showVendor(const QString& vendor, bool open) {
+  QListWidgetItem* heading = nullptr;
+  int count = 0;
+  for (int i = 0; i < all_->count(); ++i) {
+    QListWidgetItem* it = all_->item(i);
+    if (it->data(VendorRole).toString() != vendor) continue;
+    if (!it->data(IdRole).isValid()) {
+      heading = it;
+      continue;
+    }
+    ++count;
+    if (open && it->icon().isNull())  // read when first shown: a hundred photos take a while
+      it->setIcon(printerPhoto(state_.catalog.find(it->data(IdRole).toString().toStdString())->printer));
+    if (!open) it->setSelected(false);  // "Next" does not add a printer that is out of sight
+    it->setHidden(!open);
+  }
+  if (heading) heading->setText(headingText(vendor, count, !open));
+}
+
+void AddPrinterDialog::refreshAll() {
   const QString filter = search_->text().trimmed();
-  tree_->clear();
+  all_->clear();
   std::map<QString, std::vector<const rs::CatalogEntry*>> byVendor;
   for (const rs::CatalogEntry& e : state_.catalog.entries()) {
     const QString name = QString::fromStdString(e.printer.name);
@@ -250,30 +312,28 @@ void AddPrinterDialog::refreshTree() {
     if (!filter.isEmpty() && !name.contains(filter, Qt::CaseInsensitive) && !vendor.contains(filter, Qt::CaseInsensitive)) continue;
     byVendor[vendor].push_back(&e);
   }
-  QFont bold = tree_->font();
+  QFont bold = all_->font();
   bold.setBold(true);
   for (auto& [vendor, list] : byVendor) {
-    const bool folded = collapsed_.contains(vendor) && filter.isEmpty();
-    auto* top = new QTreeWidgetItem(tree_, QStringList(headingText(vendor, static_cast<int>(list.size()), folded)));
-    top->setFont(0, bold);
-    top->setForeground(0, QColor("#8fb8e8"));
-    top->setData(0, Qt::UserRole + 1, vendor);  // marks a heading; a click folds or unfolds its list
-    top->setFlags(Qt::ItemIsEnabled);           // a heading, not a choice
+    auto* heading = new QListWidgetItem(all_);
+    heading->setFont(bold);
+    heading->setTextAlignment(Qt::AlignLeft | Qt::AlignVCenter);
+    heading->setData(VendorRole, vendor);  // a click folds or unfolds its cards
+    heading->setFlags(Qt::ItemIsEnabled);  // a heading, not a choice
     std::sort(list.begin(), list.end(), [](const rs::CatalogEntry* a, const rs::CatalogEntry* b) { return a->printer.name < b->printer.name; });
     for (const rs::CatalogEntry* e : list) {
       const QString id = QString::fromStdString(e->printer.id);
-      auto* child = new QTreeWidgetItem(top, QStringList(QString::fromStdString(e->printer.name)));
-      child->setData(0, Qt::UserRole, id);
+      auto* it = card({}, QString::fromStdString(e->printer.name), id);
+      it->setData(VendorRole, vendor);
       if (state_.imported.find(e->printer.id))
-        child->setToolTip(0, u8("printers.chituboxUnchecked")
-                                 .arg(e->printer.format == rs::FileFormat::Ctb5 ? "CTB v5" : "Goo v5.1"));
-      if (state_.myPrinters.contains(id)) {  // already in the list: dimmer
-        child->setForeground(0, QColor("#8a8f98"));
-        child->setToolTip(0, u8("printers.alreadyListed"));
-      }
+        it->setToolTip(u8("printers.chituboxUnchecked")
+                           .arg(e->printer.format == rs::FileFormat::Ctb5 ? "CTB v5" : "Goo v5.1"));
+      if (state_.myPrinters.contains(id)) it->setToolTip(u8("printers.alreadyListed"));
+      all_->addItem(it);
     }
-    top->setExpanded(!folded);
+    showVendor(vendor, !filter.isEmpty() || open_.contains(vendor));
   }
+  static_cast<CardList*>(all_)->fitHeadings();
 }
 
 // --------------------------------------------------------------------------- the main dialog
