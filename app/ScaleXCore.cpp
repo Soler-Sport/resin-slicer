@@ -35,8 +35,8 @@ QString text(const QJsonValue& v) {
 }
 
 QString formatBytes(qint64 n) {
-  if (n >= 1024LL * 1024 * 1024) return u8("%1 ГБ").arg(n / (1024.0 * 1024 * 1024), 0, 'f', 1);
-  return u8("%1 МБ").arg(n / (1024.0 * 1024), 0, 'f', 0);
+  if (n >= 1024LL * 1024 * 1024) return u8("unit.gb").arg(n / (1024.0 * 1024 * 1024), 0, 'f', 1);
+  return u8("unit.mb").arg(n / (1024.0 * 1024), 0, 'f', 0);
 }
 
 QString normalizedKey(const QString& s) {
@@ -90,8 +90,8 @@ void saveAddress(const Address& a) {
 
 QString validateAddress(const QString& host, int port) {
   static const QRegularExpression re("^[A-Za-z0-9]([A-Za-z0-9.-]{0,251}[A-Za-z0-9])?$");
-  if (!re.match(host.trimmed()).hasMatch()) return u8("адрес должен быть именем хоста или IPv4-адресом");
-  if (port < 1 || port > 65535) return u8("порт должен быть от 1 до 65535");
+  if (!re.match(host.trimmed()).hasMatch()) return u8("scalex.badHost");
+  if (port < 1 || port > 65535) return u8("scalex.badPort");
   return {};
 }
 
@@ -158,8 +158,8 @@ MemoryFit memoryFit(const QJsonObject& p, qint64 fileSize) {
   if (remaining < 0) return f;
   f.known = true;
   f.fits = remaining >= fileSize;
-  f.text = f.fits ? u8("Поместится (свободно %1)").arg(formatBytes(remaining))
-                  : u8("Не хватит места (нужно %1, свободно %2)").arg(formatBytes(fileSize), formatBytes(remaining));
+  f.text = f.fits ? u8("scalex.fits").arg(formatBytes(remaining))
+                  : u8("scalex.noSpace").arg(formatBytes(fileSize), formatBytes(remaining));
   return f;
 }
 
@@ -171,11 +171,11 @@ bool hasRecommendations(const QJsonObject& p) {
 QString recommendationSummary(const QJsonObject& p) {
   QStringList parts;
   if (present(p.value("recommendedNormalExposure")))
-    parts << u8("обычная %1 с").arg(text(p.value("recommendedNormalExposure")));
+    parts << u8("scalex.normalExposure").arg(text(p.value("recommendedNormalExposure")));
   if (present(p.value("recommendedBottomExposure")))
-    parts << u8("нижняя %1 с").arg(text(p.value("recommendedBottomExposure")));
+    parts << u8("scalex.bottomExposure").arg(text(p.value("recommendedBottomExposure")));
   if (present(p.value("recommendedBottomLayers")))
-    parts << u8("нижних слоёв: %1").arg(text(p.value("recommendedBottomLayers")));
+    parts << u8("scalex.bottomLayers").arg(text(p.value("recommendedBottomLayers")));
   return parts.join(", ");
 }
 
@@ -255,11 +255,11 @@ Composition matchComposition(const QStringList& modelNames, const QVector<QJsonO
 QString componentLabel(const QJsonObject& c) {
   const QString name = c.value("name").toString(), code = c.value("code").toString();
   QString label;
-  if (!name.isEmpty() && !code.isEmpty() && name != code) label = u8("%1 (арт. %2)").arg(name, code);
+  if (!name.isEmpty() && !code.isEmpty() && name != code) label = u8("scalex.component").arg(name, code);
   else if (!name.isEmpty()) label = name;
   else if (!code.isEmpty()) label = code;
   else label = componentId(c).isEmpty() ? QStringLiteral("?") : componentId(c);
-  if (c.value("warehouseContext").toString() == "orders") label += u8(" [склад заказов]");
+  if (c.value("warehouseContext").toString() == "orders") label += u8("scalex.ordersWarehouse");
   return label;
 }
 

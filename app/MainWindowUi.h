@@ -33,17 +33,17 @@ struct SizeField {
   int decimals;
 };
 std::vector<SizeField> sizeFields(rs::SupportSize& z) {
-  return {{"penetration", "Вдавливание в модель", &z.penetration, 0, 2, 0.01, 2},
-          {"contactD", "Диаметр контакта", &z.contactD, 0.05, 5, 0.05, 2},
-          {"tipLength", "Длина кончика", &z.tipLength, 0.3, 10, 0.1, 2},
-          {"breakD", "Шарик слома", &z.breakD, 0, 3, 0.05, 2},
-          {"columnD", "Диаметр колонны", &z.columnD, 0.2, 5, 0.1, 2},
-          {"baseD", "Диаметр основания", &z.baseD, 1, 20, 0.1, 2},
-          {"baseH", "Высота основания", &z.baseH, 0.05, 2, 0.025, 3},
-          {"coneH", "Высота конуса", &z.coneH, 0.1, 10, 0.1, 2},
-          {"coneStart", "Низ конуса (доля)", &z.coneStart, 0.05, 1, 0.05, 2},
-          {"baseTipContactD", "Контакт", &z.baseTipContactD, 0.05, 5, 0.05, 2},
-          {"baseTipLength", "Длина", &z.baseTipLength, 0.3, 10, 0.1, 2}};
+  return {{"penetration", "param.penetration.title", &z.penetration, 0, 2, 0.01, 2},
+          {"contactD", "param.contactD.title", &z.contactD, 0.05, 5, 0.05, 2},
+          {"tipLength", "param.tipLength.title", &z.tipLength, 0.3, 10, 0.1, 2},
+          {"breakD", "param.breakD.title", &z.breakD, 0, 3, 0.05, 2},
+          {"columnD", "param.columnD.title", &z.columnD, 0.2, 5, 0.1, 2},
+          {"baseD", "param.baseD.title", &z.baseD, 1, 20, 0.1, 2},
+          {"baseH", "param.baseH.title", &z.baseH, 0.05, 2, 0.025, 3},
+          {"coneH", "param.coneH.title", &z.coneH, 0.1, 10, 0.1, 2},
+          {"coneStart", "param.coneStart.title", &z.coneStart, 0.05, 1, 0.05, 2},
+          {"baseTipContactD", "support.show.contact.title", &z.baseTipContactD, 0.05, 5, 0.05, 2},
+          {"baseTipLength", "common.length", &z.baseTipLength, 0.3, 10, 0.1, 2}};
 }
 
 // Keeps the fields of `now` that differ from the catalog's size; the ones that are the same again are forgotten.
@@ -71,23 +71,23 @@ struct PresetField {
 const std::vector<PresetField>& presetFields() {
 #define PF(m) [](rs::AutoSupportPreset& p) -> double& { return p.m; }
   static const std::vector<PresetField> f = {
-      {"searchGround", "Длина наклона", PF(searchGround), 0, 100, 1, 1, " мм"},
-      {"ignoreOverhangUnder", "Самонесущий угол", PF(ignoreOverhangUnder), 0, 89, 1, 0, "°"},
-      {"overhangMinArea", "Мин. площадь", PF(overhangMinArea), 0, 50, 0.1, 1, " мм²"},
-      {"stabilizationDensity", "Плотность", PF(stabilizationDensity), 0.5, 50, 0.1, 1, ""},
-      {"stabilizationMinArea", "Мин. площадь", PF(stabilizationMinArea), 0, 50, 0.1, 1, " мм²"},
-      {"stabilizationAngle", "Угол", PF(stabilizationAngle), 0, 89, 1, 0, "°"},
+      {"searchGround", "param.searchGround.title", PF(searchGround), 0, 100, 1, 1, "unit.mm"},
+      {"ignoreOverhangUnder", "param.ignoreOverhangUnder.title", PF(ignoreOverhangUnder), 0, 89, 1, 0, "°"},
+      {"overhangMinArea", "support.field.minArea", PF(overhangMinArea), 0, 50, 0.1, 1, "unit.mm2"},
+      {"stabilizationDensity", "support.field.density", PF(stabilizationDensity), 0.5, 50, 0.1, 1, ""},
+      {"stabilizationMinArea", "support.field.minArea", PF(stabilizationMinArea), 0, 50, 0.1, 1, "unit.mm2"},
+      {"stabilizationAngle", "support.field.angle", PF(stabilizationAngle), 0, 89, 1, 0, "°"},
       // the size classes: the smallest starts at 0, the next ones from an island area / a supported volume
-      {"island0Spacing", "Шаг: мелкие", PF(islandClasses[0].spacing), 0.3, 30, 0.1, 2, " мм"},
-      {"island1From", "Средние от", PF(islandClasses[1].from), 0, 10000, 0.1, 1, " мм²"},
-      {"island1Spacing", "Шаг: средние", PF(islandClasses[1].spacing), 0.3, 30, 0.1, 2, " мм"},
-      {"island2From", "Крупные от", PF(islandClasses[2].from), 0, 10000, 0.1, 1, " мм²"},
-      {"island2Spacing", "Шаг: крупные", PF(islandClasses[2].spacing), 0.3, 30, 0.1, 2, " мм"},
-      {"overhang0Spacing", "Шаг: мелкие", PF(overhangClasses[0].spacing), 0.3, 30, 0.1, 2, " мм"},
-      {"overhang1From", "Средние от", PF(overhangClasses[1].from), 0, 1e6, 100, 0, " мм³"},
-      {"overhang1Spacing", "Шаг: средние", PF(overhangClasses[1].spacing), 0.3, 30, 0.1, 2, " мм"},
-      {"overhang2From", "Крупные от", PF(overhangClasses[2].from), 0, 1e6, 100, 0, " мм³"},
-      {"overhang2Spacing", "Шаг: крупные", PF(overhangClasses[2].spacing), 0.3, 30, 0.1, 2, " мм"}};
+      {"island0Spacing", "support.field.smallStep", PF(islandClasses[0].spacing), 0.3, 30, 0.1, 2, "unit.mm"},
+      {"island1From", "support.field.mediumFrom", PF(islandClasses[1].from), 0, 10000, 0.1, 1, "unit.mm2"},
+      {"island1Spacing", "support.field.mediumStep", PF(islandClasses[1].spacing), 0.3, 30, 0.1, 2, "unit.mm"},
+      {"island2From", "support.field.largeFrom", PF(islandClasses[2].from), 0, 10000, 0.1, 1, "unit.mm2"},
+      {"island2Spacing", "support.field.largeStep", PF(islandClasses[2].spacing), 0.3, 30, 0.1, 2, "unit.mm"},
+      {"overhang0Spacing", "support.field.smallStep", PF(overhangClasses[0].spacing), 0.3, 30, 0.1, 2, "unit.mm"},
+      {"overhang1From", "support.field.mediumFrom", PF(overhangClasses[1].from), 0, 1e6, 100, 0, "unit.mm3"},
+      {"overhang1Spacing", "support.field.mediumStep", PF(overhangClasses[1].spacing), 0.3, 30, 0.1, 2, "unit.mm"},
+      {"overhang2From", "support.field.largeFrom", PF(overhangClasses[2].from), 0, 1e6, 100, 0, "unit.mm3"},
+      {"overhang2Spacing", "support.field.largeStep", PF(overhangClasses[2].spacing), 0.3, 30, 0.1, 2, "unit.mm"}};
 #undef PF
   return f;
 }
@@ -105,7 +105,7 @@ QDoubleSpinBox* dspin(double lo, double hi, double step, int dec = 2, const QStr
 
 QString dims(const rs::Box& b) {
   const rs::Vec3 s = b.size();
-  return lang::tr("%1 × %2 × %3 мм").arg(s.x, 0, 'f', 1).arg(s.y, 0, 'f', 1).arg(s.z, 0, 'f', 1);
+  return lang::tr("unit.size3").arg(s.x, 0, 'f', 1).arg(s.y, 0, 'f', 1).arg(s.z, 0, 'f', 1);
 }
 
 QFrame* separator(bool vertical) {
@@ -181,7 +181,7 @@ QWidget* favoriteChips(QComboBox* combo, const QString& key, QToolButton*& star)
     for (QToolButton* b : chips->findChildren<QToolButton*>()) b->setChecked(b->property("id").toString() == cur);
     const bool fav = ids().contains(cur);
     st->setText(fav ? QString::fromUtf8("★") : QString::fromUtf8("☆"));
-    st->setToolTip(fav ? u8("Убрать из избранного") : u8("В избранное: кнопкой под списком"));
+    st->setToolTip(fav ? u8("support.favorite.remove") : u8("support.favorite.add"));
   };
   auto rebuild = [combo, chips, g, ids, sync] {
     for (QToolButton* b : chips->findChildren<QToolButton*>()) {

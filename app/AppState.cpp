@@ -48,13 +48,13 @@ QJsonObject readObject(const QString& path, QString* err = nullptr) {
   QFile f(path);
   if (!f.exists()) return {};
   if (!f.open(QIODevice::ReadOnly)) {
-    if (err) *err = lang::tr("Не удалось открыть %1").arg(path);
+    if (err) *err = lang::tr("error.file.open").arg(path);
     return {};
   }
   QJsonParseError pe;
   const QJsonDocument doc = QJsonDocument::fromJson(f.readAll(), &pe);
   if (!doc.isObject()) {
-    if (err) *err = lang::tr("Ошибка разбора %1: %2").arg(path, pe.errorString());
+    if (err) *err = lang::tr("error.file.parse").arg(path, pe.errorString());
     return {};
   }
   return doc.object();
@@ -317,7 +317,7 @@ void applyLegacy(rs::PrintProfile& q, rs::ResinProfile& r, const std::string& id
 NamedProfile profileFromJson(const QJsonObject& o, const rs::CatalogEntry* base, const rs::PrintProfile& fallbackPrint,
                              const rs::ResinProfile& fallbackResin) {
   NamedProfile np;
-  np.name = o.value("name").toString(lang::tr("Профиль"));
+  np.name = o.value("name").toString(lang::tr("common.profile"));
   np.print = base ? base->print : fallbackPrint;
   np.resin = base ? base->resin : fallbackResin;
   printFromJson(o.value("print").toObject(), np.print);
@@ -390,7 +390,7 @@ bool AppState::selectPrinter(const std::string& id) {
   bool created = false;
   if (profiles.empty()) {
     NamedProfile d;
-    d.name = lang::tr("Стандартный");
+    d.name = lang::tr("common.standard");
     d.print = entry.print;
     d.resin = entry.resin;
     applyLegacy(d.print, d.resin, id);
@@ -474,7 +474,7 @@ bool AppState::exportProfiles(const QString& path, int index, QString* err) cons
   }
   QJsonObject root{{"version", 1}, {"printer", QString::fromStdString(printerId)}, {"profiles", arr}};
   if (!writeObject(path, root)) {
-    if (err) *err = lang::tr("Не удалось записать %1").arg(path);
+    if (err) *err = lang::tr("error.file.write").arg(path);
     return false;
   }
   return true;
@@ -485,7 +485,7 @@ int AppState::importProfiles(const QString& path, QString* err) {
   const QJsonObject root = readObject(path, &readErr);
   const QJsonArray arr = root.value("profiles").toArray();
   if (arr.isEmpty()) {
-    if (err) *err = readErr.isEmpty() ? lang::tr("В файле нет профилей: %1").arg(path) : readErr;
+    if (err) *err = readErr.isEmpty() ? lang::tr("error.noProfilesInFile").arg(path) : readErr;
     return -1;
   }
   profiles[static_cast<size_t>(profileIndex)].print = print;
@@ -570,7 +570,7 @@ void AppState::load() {
   std::string err;
   const QString dir = shippedPrintersDir();
   if (!shipped.loadDirectory(dir.toStdString(), err))
-    startupError = lang::tr("Каталог принтеров: %1").arg(QString::fromStdString(err).trimmed());
+    startupError = lang::tr("catalog.error").arg(QString::fromStdString(err).trimmed());
   catalog = shipped;
   repairSavedFlips(shipped);
   repairSavedFlipAxis(shipped);
@@ -605,7 +605,7 @@ void AppState::load() {
   QSettings s = makeSettings();
   lastDir = s.value("app/lastDir").toString();
   if (catalog.entries().empty()) {
-    if (startupError.isEmpty()) startupError = lang::tr("Каталог принтеров пуст: %1").arg(dir);
+    if (startupError.isEmpty()) startupError = lang::tr("catalog.empty").arg(dir);
     return;
   }
 

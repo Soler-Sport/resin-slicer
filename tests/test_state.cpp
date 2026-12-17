@@ -11,6 +11,7 @@
 
 #include "AppState.h"
 #include "Settings.h"
+#include "Lang.h"
 #include "test_main.h"
 
 namespace {
@@ -333,6 +334,7 @@ TEST(output_name_and_folder) {
 
 int main(int argc, char** argv) {
   QCoreApplication app(argc, argv);
+  lang::load("ru", RS_DATA_DIR "/lang");  // the checks compare with the Russian texts
   int ran = 0;
   for (const TestCase& t : testRegistry()) {
     const int before = testFailures();

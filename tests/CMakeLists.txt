@@ -37,6 +37,7 @@ if(RS_BUILD_APP)
     set_target_properties(rs_scene_tests PROPERTIES AUTOMOC ON)
     target_link_libraries(rs_scene_tests PRIVATE rs_core Qt6::Core)
     target_include_directories(rs_scene_tests PRIVATE ${CMAKE_SOURCE_DIR}/app)
+    target_compile_definitions(rs_scene_tests PRIVATE RS_DATA_DIR="${CMAKE_SOURCE_DIR}/data")
     add_test(NAME rs_scene_tests COMMAND rs_scene_tests)
 
     # printer files, print profiles and user printers, on temporary folders (never the user's real settings)
@@ -50,6 +51,7 @@ if(RS_BUILD_APP)
     add_executable(rs_scalex_tests test_scalex.cpp ${CMAKE_SOURCE_DIR}/app/ScaleXCore.cpp)
     target_link_libraries(rs_scalex_tests PRIVATE Qt6::Core)
     target_include_directories(rs_scalex_tests PRIVATE ${CMAKE_SOURCE_DIR}/app)
+    target_compile_definitions(rs_scalex_tests PRIVATE RS_DATA_DIR="${CMAKE_SOURCE_DIR}/data")
     add_test(NAME rs_scalex_tests COMMAND rs_scalex_tests)
 
     # what counts as an update: version order, the GitLab releases answer and the nightly manifest
@@ -58,6 +60,13 @@ if(RS_BUILD_APP)
     target_include_directories(rs_update_tests PRIVATE ${CMAKE_SOURCE_DIR}/app)
     target_compile_definitions(rs_update_tests PRIVATE RS_TEST_DATA="${CMAKE_CURRENT_SOURCE_DIR}/data")
     add_test(NAME rs_update_tests COMMAND rs_update_tests)
+
+    # the interface texts: the same keys in every language, every key of the code there, none unused
+    add_executable(rs_lang_tests test_lang.cpp)
+    target_link_libraries(rs_lang_tests PRIVATE Qt6::Core)
+    target_include_directories(rs_lang_tests PRIVATE ${CMAKE_SOURCE_DIR}/app)
+    target_compile_definitions(rs_lang_tests PRIVATE RS_DATA_DIR="${CMAKE_SOURCE_DIR}/data" RS_APP_DIR="${CMAKE_SOURCE_DIR}/app")
+    add_test(NAME rs_lang_tests COMMAND rs_lang_tests)
 
     # input helpers of the GUI on real widgets, drawn off-screen
     find_package(Qt6 COMPONENTS Widgets QUIET)

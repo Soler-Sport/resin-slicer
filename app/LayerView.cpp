@@ -34,7 +34,7 @@ void LayerView::paintEvent(QPaintEvent*) {
   p.fillRect(rect(), QColor("#0d1014"));
   if (img_.isNull()) {
     p.setPen(QColor("#5d6675"));
-    p.drawText(rect(), Qt::AlignCenter, lang::tr("Нет моделей"));
+    p.drawText(rect(), Qt::AlignCenter, lang::tr("common.noModels"));
     return;
   }
   const QRectF r = shownRect();
