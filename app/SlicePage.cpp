@@ -18,6 +18,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstdio>
+#include <utility>
 #include <cstring>
 
 #include <QFile>
@@ -27,9 +28,11 @@
 #include "GrayLevels.h"
 #include "GrayScaleBar.h"
 #include "PrinterDialog.h"
+#include "ChituLink.h"
 #include "ScaleXCore.h"
 #include "Settings.h"
 #include "ScaleXSendWindow.h"
+#include "ThemeColors.h"
 #include "rs/raster.h"
 
 #include <QPainter>
@@ -67,7 +70,7 @@ class FilmLoadChart : public QWidget {
       const double x = r.left() + r.width() * (kgf_.size() > 1 ? static_cast<double>(i) / (kgf_.size() - 1) : 0.5);
       return QPointF(x, r.bottom() - r.height() * v / std::max(top, 1e-6f));
     };
-    g.fillRect(r, QColor(0x26, 0x28, 0x2c));
+    g.fillRect(r, theme::neutral(QColor(0x26, 0x28, 0x2c)));
     QPainterPath line;
     // one point per pixel column at most: the heaviest layer in it, so a thin spike is never lost
     const size_t step = std::max<size_t>(1, kgf_.size() / static_cast<size_t>(std::max(1.0, r.width())));
@@ -76,23 +79,23 @@ class FilmLoadChart : public QWidget {
       for (size_t k = i; k < std::min(kgf_.size(), i + step); ++k) v = std::max(v, kgf_[k]);
       i == 0 ? line.moveTo(at(i, v)) : line.lineTo(at(i, v));
     }
-    g.setPen(QPen(QColor(0x4a, 0xa3, 0xff), 1.5));
+    g.setPen(QPen(theme::accentShade("accentCurve"), 1.5));
     g.drawPath(line);
     if (showLimit) {
       g.setPen(QPen(QColor(0xe5, 0x53, 0x4b), 1, Qt::DashLine));
       const double ly = at(0, static_cast<float>(limit_)).y();
       g.drawLine(QPointF(r.left(), ly), QPointF(r.right(), ly));
     }
-    g.setPen(QColor(0x9a, 0xa0, 0xa8));
+    g.setPen(theme::neutral(QColor(0x9a, 0xa0, 0xa8)));
     if (current_ >= 0 && static_cast<size_t>(current_) < kgf_.size()) {
       const float v = kgf_[static_cast<size_t>(current_)];
       const QPointF p = at(static_cast<size_t>(current_), v);
-      g.setPen(QPen(QColor(0x9a, 0xa0, 0xa8), 1, Qt::DotLine));
+      g.setPen(QPen(theme::neutral(QColor(0x9a, 0xa0, 0xa8)), 1, Qt::DotLine));
       g.drawLine(QPointF(p.x(), r.top()), QPointF(p.x(), r.bottom()));
       g.setPen(Qt::NoPen);
-      g.setBrush(v > limit_ ? QColor(0xe5, 0x53, 0x4b) : QColor(0xf3, 0xf5, 0xf8));
+      g.setBrush(v > limit_ ? QColor(0xe5, 0x53, 0x4b) : theme::neutral(QColor(0xf3, 0xf5, 0xf8)));
       g.drawEllipse(p, 3.5, 3.5);
-      g.setPen(QColor(0x9a, 0xa0, 0xa8));
+      g.setPen(theme::neutral(QColor(0x9a, 0xa0, 0xa8)));
       g.drawText(r.adjusted(4, 2, 0, 0), Qt::AlignLeft | Qt::AlignTop,
                  lang::tr("slice.graphPoint").arg(current_ + 1).arg(v, 0, 'f', 2));
     }
@@ -344,10 +347,10 @@ void SlicePage::buildUi() {
   goBtn_->setObjectName("primary");
   goBtn_->setMinimumHeight(38);
   previewBtn_ = new QPushButton(lang::tr("slice.button"));
-  previewBtn_->setToolTip(lang::tr("slice.slice.tip"));
+  previewBtn_->setToolTip(lang::tr("slice.button.tip"));
   cancelBtn_ = new QPushButton(lang::tr("common.abort"));
   cancelBtn_->setEnabled(false);
-  sendBtn_ = new QPushButton(lang::tr("slice.sendToScalex"));
+  sendBtn_ = new QPushButton(lang::tr("slice.networkSend"));
   sendBtn_->setEnabled(false);
   allBtn_ = new QPushButton(lang::tr("slice.allPlates"));
   allBtn_->setToolTip(lang::tr("slice.allPlates.tip"));
@@ -356,6 +359,7 @@ void SlicePage::buildUi() {
   rv->addWidget(previewBtn_);  // one place for both: "slice without saving" while idle, "stop" while a job runs
   rv->addWidget(cancelBtn_);
   rv->addWidget(sendBtn_);
+  showManager();  // once the button has its place: shown without one it would be a window
   root->addWidget(right);
 
   // --- wiring
@@ -399,7 +403,7 @@ void SlicePage::buildUi() {
     updateButtons();
   });
   fillPlateBox();
-  connect(sendBtn_, &QPushButton::clicked, this, &SlicePage::sendToScaleX);
+  connect(sendBtn_, &QPushButton::clicked, this, &SlicePage::sendToManager);
   connect(profileBox_, qOverload<int>(&QComboBox::currentIndexChanged), this, [this](int i) {
     if (updating_ || i < 0 || i == state_->profileIndex) return;
     state_->applyProfile(i);
@@ -538,8 +542,9 @@ void SlicePage::sliceWithoutSaving() {
 }
 
 // The send button works without a manual save: the last slice when nothing changed since, otherwise a new one
-// in the temporary folder; then the "Отправка в ScaleX" window for it.
-void SlicePage::sendToScaleX() {
+// in the temporary folder; then the window of the print manager for it.
+void SlicePage::sendToManager() {
+  if (sx::manager() == sx::Manager::None) return;
   if (running_) {  // the slice of this scene is already being made (opening the tab starts it): no second one
     pendingSend_ = true;
     return;
@@ -557,7 +562,29 @@ void SlicePage::sendToScaleX() {
   if (!running_) pendingSend_ = false;
 }
 
+void SlicePage::showManager() {
+  sendBtn_->setVisible(sx::manager() != sx::Manager::None);
+}
+
+void SlicePage::sendToChitu() {
+  if (!chitu_) {
+    chitu_ = new ChituLink(this);
+    chitu_->status = [this](const QString& text) { progressLabel_->setText(text); };
+    chitu_->failed = [this](const QString& reason) {
+      progressLabel_->setText(QString::fromUtf8("✖ ") + reason);
+      QMessageBox::warning(this, QStringLiteral("ChituManager"), reason);
+    };
+  }
+  // ChituManager asks for the file whenever the user sends from its window: a temporary one waits for the next send
+  const QString old = std::exchange(chituFolder_, sx::isTempFile(lastFile_) ? QFileInfo(lastFile_).absolutePath() : QString());
+  if (!chituFolder_.isEmpty()) ++tempUsers_[chituFolder_];
+  if (!old.isEmpty() && --tempUsers_[old] <= 0) releaseTempFolder(old);
+  chitu_->send({lastFile_, QFileInfo(sx::defaultUploadName(lastModels_, lastFile_)).completeBaseName(), lastMachine_,
+                state_->printer.xres, state_->printer.yres});
+}
+
 void SlicePage::openSendWindow() {
+  if (sx::manager() == sx::Manager::Chitu) return sendToChitu();
   // no owner: an owned window gets no button of its own in the Windows taskbar; the main window closes it (closeEvent)
   auto* w = new ScaleXSendWindow({lastFile_, sx::defaultUploadName(lastModels_, lastFile_), lastModels_, lastMachine_});
   connect(this, &QObject::destroyed, w, [w] { delete w; });
@@ -577,7 +604,7 @@ void SlicePage::openSendWindow() {
   w->show();
   w->raise();
   w->activateWindow();
-  progressLabel_->setText(lang::tr("slice.scalexOpened") + QFileInfo(lastFile_).fileName());
+  progressLabel_->setText(lang::tr("slice.sendOpened") + QFileInfo(lastFile_).fileName());
 }
 
 void SlicePage::releaseTempFolder(const QString& dir) {
@@ -858,7 +885,7 @@ void SlicePage::onDone(bool ok, double secs, int layers, double grams, const QSt
     msg = lang::tr("slice.ready")
               .arg(layers)
               .arg(grams, 0, 'f', 1)
-              .arg(clockText(secs), jobForSending_ ? lang::tr("slice.tempFile")
+              .arg(clockText(secs), jobForSending_ ? lang::tr("slice.sendFile")
                                                    : QDir::toNativeSeparators(jobOut_));
     if (!warnings.isEmpty()) msg += "\n" + warnings.join('\n');
     if (!jobForSending_) {  // a slice for sending changes neither the save folder nor the saved file

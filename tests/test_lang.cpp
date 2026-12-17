@@ -83,7 +83,7 @@ TEST(code_and_language_files_agree) {
   static const QSet<QString> notKeys = {"model.union", "model.subtract", "model.intersect", "printer.select",
                                         "view.shade.standard", "view.shade.edges", "view.shade.wire",
                                         "view.shade.overhangs", "shortcuts.json", "printers.json", "lychee.lyx",
-                                        "export.lys"};
+                                        "export.lys", "theme.json"};
   QSet<QString> sections;
   for (auto it = en.begin(); it != en.end(); ++it) sections << it.key().section('.', 0, 0);
   for (const QString& s : code.all) {

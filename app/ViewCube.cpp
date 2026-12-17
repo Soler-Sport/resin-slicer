@@ -1,5 +1,6 @@
 #include "ViewCube.h"
 #include "Lang.h"
+#include "ThemeColors.h"
 
 #include <QMouseEvent>
 #include <QPainter>
@@ -105,8 +106,8 @@ void ViewCube::paintEvent(QPaintEvent*) {
   f.setPixelSize(26);  // in the face's own 100 x 100 units
   f.setBold(true);
   for (const Face& face : faces) {
-    p.setPen(QPen(QColor("#1d1f22"), 1.2));
-    p.setBrush(face.preset == hover_ ? QColor("#1a8cff") : QColor("#4b4f55"));
+    p.setPen(QPen(theme::neutral(QColor("#1d1f22")), 1.2));
+    p.setBrush(face.preset == hover_ ? theme::color(theme::Accent) : theme::neutral(QColor("#4b4f55")));
     p.drawPolygon(face.poly);
     // The face area shrinks when it is seen edge-on: only label faces that are large enough.
     double area = 0;
@@ -124,7 +125,7 @@ void ViewCube::paintEvent(QPaintEvent*) {
     p.scale(fit, fit);
     p.translate(-tb.center());
     p.setPen(Qt::NoPen);
-    p.setBrush(QColor("#f4f6f8"));
+    p.setBrush(face.preset == hover_ ? theme::onAccent() : theme::neutral(QColor("#f4f6f8")));
     p.drawPath(path);
     p.restore();
   }

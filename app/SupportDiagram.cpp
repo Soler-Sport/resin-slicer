@@ -7,6 +7,7 @@
 #include <cmath>
 
 #include "Lang.h"
+#include "ThemeColors.h"
 
 SupportDiagram::SupportDiagram(QWidget* parent) : QWidget(parent) {
   setMinimumHeight(140);
@@ -32,8 +33,8 @@ double SupportDiagram::v(const char* key, double fallback) const {
 void SupportDiagram::paintEvent(QPaintEvent*) {
   QPainter p(this);
   p.setRenderHint(QPainter::Antialiasing);
-  p.fillRect(rect(), QColor(0x1c, 0x1c, 0x1c));
-  p.setPen(QColor(0x30, 0x30, 0x30));
+  p.fillRect(rect(), theme::neutral(QColor(0x1c, 0x1c, 0x1c)));
+  p.setPen(theme::neutral(QColor(0x30, 0x30, 0x30)));
   p.setBrush(Qt::NoBrush);
   p.drawRect(rect().adjusted(0, 0, -1, -1));
 
@@ -56,7 +57,8 @@ void SupportDiagram::paintEvent(QPaintEvent*) {
   const double cx = margin + drawW / 2, top = band + margin;
   auto Y = [&](double mm) { return top + (mm + pen) * s; };
 
-  const QColor part(0x5c, 0x63, 0x6b), edge(0x80, 0x88, 0x92), accent(0x1a, 0x8c, 0xff), model(0x3a, 0x3f, 0x45);
+  const QColor part = theme::neutral(QColor(0x5c, 0x63, 0x6b)), edge = theme::neutral(QColor(0x80, 0x88, 0x92)),
+               accent = theme::color(theme::Accent), model = theme::neutral(QColor(0x3a, 0x3f, 0x45));
   auto trap = [&](double y0, double w0, double y1, double w1, bool lit) {
     QPainterPath path;
     path.moveTo(cx - w0 * s / 2, Y(y0));
@@ -92,18 +94,18 @@ void SupportDiagram::paintEvent(QPaintEvent*) {
   } else {
     trap(colBottom, columnD, colBottom + coneH, std::max(columnD, coneStart * baseD), f == "coneH" || f == "coneStart");
     trap(colBottom + coneH, baseD, bottom, baseD, f == "baseD" || f == "baseH");
-    p.setPen(QPen(QColor(0x55, 0x55, 0x55), 1));
+    p.setPen(QPen(theme::neutral(QColor(0x55, 0x55, 0x55)), 1));
     p.drawLine(QPointF(0, Y(bottom)), QPointF(width(), Y(bottom)));
   }
   // the surface the tip touches, over the tip that goes into it
-  p.setPen(QPen(QColor(0x9a, 0xa0, 0xa8), 1, Qt::DashLine));
+  p.setPen(QPen(theme::neutral(QColor(0x9a, 0xa0, 0xa8)), 1, Qt::DashLine));
   p.drawLine(QPointF(0, Y(0)), QPointF(margin + drawW, Y(0)));
 
   // the measure of the parameter: across at a height, or along a stretch at the right of the drawing
   QFont small = font();
   small.setPointSizeF(small.pointSizeF() * 0.9);
   p.setFont(small);
-  const QColor line = accent.lighter(140);
+  const QColor line = theme::signal(accent.lighter(140));
   auto across = [&](double y, double w, const QString& text) {
     const double yy = Y(y), x0 = cx - w * s / 2, x1 = cx + w * s / 2;
     p.setPen(QPen(line, 1));

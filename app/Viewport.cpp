@@ -1,5 +1,6 @@
 #include "Viewport.h"
 #include "Profile.h"
+#include "ThemeColors.h"
 
 #include <QApplication>
 #include <QCursor>
@@ -229,6 +230,12 @@ void addRing(std::vector<float>& out, const V3& center, const V3& axis, float ra
     addTube(out, prev, cur, tube, 6);
     prev = cur;
   }
+}
+
+// A shade of the table and its lines, in the current theme.
+QVector4D shade(const char* dark) {
+  const QColor c = theme::neutral(QColor(dark));
+  return QVector4D(c.redF(), c.greenF(), c.blueF(), 1.f);
 }
 
 QVector4D axisColor(int axis, bool hot) {
@@ -960,7 +967,8 @@ void Viewport::paintGL() {
   } frameNote{this};
   if (dirty_) rebuild();
   uploadPrepared();
-  glClearColor(0.141f, 0.145f, 0.149f, 1.f);
+  const QColor ground = theme::color(theme::View3d);
+  glClearColor(ground.redF(), ground.greenF(), ground.blueF(), 1.f);
   glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
   glEnable(GL_DEPTH_TEST);
   glEnable(GL_BLEND);
@@ -1001,14 +1009,14 @@ void Viewport::paintGL() {
     shift.translate(plateShift(p));
     setModel(shift);
     const bool here = p == cur;
-    QVector4D plateCol = here ? QVector4D(0.286f, 0.286f, 0.286f, 1.f) : QVector4D(0.235f, 0.235f, 0.24f, 1.f);
+    QVector4D plateCol = here ? shade("#494949") : shade("#3c3c3d");
     if (below) plateCol.setW(0.25f);
     draw(platform_, GL_TRIANGLES, plateCol, true);
-    draw(grid_, GL_LINES, QVector4D(0.325f, 0.325f, 0.325f, 1.f), true);
-    draw(border_, GL_LINES, here ? QVector4D(0.46f, 0.46f, 0.46f, 1.f) : QVector4D(0.35f, 0.35f, 0.355f, 1.f), true);
-    draw(frame_, GL_TRIANGLES, QVector4D(0.278f, 0.282f, 0.282f, 1.f), true);
-    draw(frameBorder_, GL_LINES, here ? QVector4D(0.40f, 0.40f, 0.40f, 1.f) : QVector4D(0.32f, 0.32f, 0.325f, 1.f), true);
-    draw(usable_, GL_LINES, here ? QVector4D(0.62f, 0.62f, 0.62f, 1.f) : QVector4D(0.40f, 0.40f, 0.40f, 1.f), true);
+    draw(grid_, GL_LINES, shade("#535353"), true);
+    draw(border_, GL_LINES, here ? shade("#757575") : shade("#59595b"), true);
+    draw(frame_, GL_TRIANGLES, shade("#474848"), true);
+    draw(frameBorder_, GL_LINES, here ? shade("#666666") : shade("#525253"), true);
+    draw(usable_, GL_LINES, here ? shade("#9e9e9e") : shade("#666666"), true);
     glDepthMask(GL_TRUE);  // the models of the plate hide each other as usual
     if (here) {
       for (int a = 0; a < 3; ++a) draw(originAxis_[a], GL_TRIANGLES, axisColor(a, false), true);
@@ -1140,7 +1148,7 @@ void Viewport::paintGL() {
         selBoxData_ = std::move(d);
       }
       setModel(QMatrix4x4());
-      draw(selBox_, GL_LINES, QVector4D(0.93f, 0.94f, 0.96f, 1.f), true);
+      draw(selBox_, GL_LINES, shade("#edf0f5"), true);
     }
   }
   // the picked supports, amber over everything
@@ -1319,7 +1327,7 @@ void Viewport::paintLabels(QPainter& p) const {
   p.setPen(Qt::NoPen);
   for (int plate = 0; plate < scene_->plateCount(); ++plate) {
     if (layOnFloor(br, plateShift(plate), x0, yTop, s)) {
-      p.setBrush(plate == cur ? QColor(150, 156, 164) : QColor(105, 110, 116));
+      p.setBrush(theme::neutral(plate == cur ? QColor(150, 156, 164) : QColor(105, 110, 116)));
       p.drawPath(path);
       p.resetTransform();
     }
@@ -1341,9 +1349,9 @@ void Viewport::paintLabels(QPainter& p) const {
       fit.scale(k, k);
       if (!layOnFloor(box, plateShift(plate), -printer_.sizeX / 2 + margin, printer_.sizeY / 2 - margin, side / 100))
         continue;
-      p.setBrush(plate == cur ? QColor(26, 140, 255) : QColor(70, 72, 76));
+      p.setBrush(plate == cur ? theme::color(theme::Accent) : QColor(70, 72, 76));
       p.drawRoundedRect(box, 18, 18);
-      p.setBrush(Qt::white);
+      p.setBrush(plate == cur ? theme::onAccent() : QColor(Qt::white));
       p.drawPath(fit.map(digits));
       p.resetTransform();
     }

@@ -1,4 +1,4 @@
-// "Отправить в ScaleX": the window that picks printers of the ScaleX farm and uploads a slice to them, the native
+// "Сетевая отправка": the window that picks printers of the ScaleX farm and uploads a slice to them, the native
 // counterpart of slm_chitu_send's picker (same filters, cards, recommended exposure, composition and retries).
 // It talks to ScaleX LAN Manager directly over HTTP (ScaleXClient); nothing else has to run.
 #pragma once

@@ -1,6 +1,5 @@
 // "Параметры принтера и печати": one window for the printer (shared by all its print profiles), the resin, the
-// print parameters of the selected print profile, the container details and the ScaleX address. The printers
-// and the print profiles are picked and managed at the top.
+// print parameters of the selected print profile and the container details. The printers and the print profiles are picked and managed at the top.
 #pragma once
 
 #include <QCheckBox>
@@ -10,14 +9,11 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QListWidget>
-#include <QPointer>
 #include <QPushButton>
 #include <QSpinBox>
-#include <QTcpSocket>
 #include <vector>
 
 #include "AppState.h"
-#include "ScaleXCore.h"
 
 // "Add printer": on the left the printers already added (click one to switch to it), on the right the supported
 // printers read from the catalog files as cards under their manufacturers, with a search field. "Next" adds the picked
@@ -49,25 +45,10 @@ class AddPrinterDialog : public QDialog {
   bool created_ = false;
 };
 
-// The ScaleX LAN Manager address with its connection check (the check never blocks the window): the
-// "Отправка (ScaleX)" tab and the setup wizard.
-class ScaleXAddressBox : public QWidget {
- public:
-  explicit ScaleXAddressBox(QWidget* parent = nullptr);
-  bool save();  // stores a valid address; a wrong one is reported in a message box and nothing is stored
-
- private:
-  void test();
-  QLineEdit* host_;
-  QSpinBox* port_;
-  QLabel* result_;
-  QPointer<QTcpSocket> probe_;
-};
-
 class PrinterDialog : public QDialog {
   Q_OBJECT
  public:
-  // `startTab`: 0 printer, 1 resin, 2 print (default), 3 advanced, 4 ScaleX.
+  // `startTab`: 0 printer, 1 resin, 2 print (default), 3 advanced.
   PrinterDialog(AppState& state, QWidget* parent = nullptr, int startTab = 2);
 
  private slots:
@@ -90,7 +71,6 @@ class PrinterDialog : public QDialog {
   QWidget* buildResinTab();
   QWidget* buildPrintTab();
   QWidget* buildAdvancedTab();
-  QWidget* buildSendTab();
   void push();  // state -> widgets
   void pull();  // widgets -> state (printer, resin, active print profile)
   void fillPrinterCombo();
@@ -148,5 +128,4 @@ class PrinterDialog : public QDialog {
   QDoubleSpinBox *restAfterRetract_, *restAfterRetract2_, *restBeforeLift_;
   QSpinBox* aaLevel_;
   QWidget* ctbGroup_;
-  ScaleXAddressBox* scalex_;
 };

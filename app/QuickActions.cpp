@@ -283,7 +283,7 @@ QWidget* QuickActionsDialog::page(const QString& id) {
     saveAsk_ = new QCheckBox(u8("quick.askPath"));
     form->addRow(saveAsk_);
     saveDir_ = dirRow(form, u8("common.folder"));
-    managerOn_ = new QCheckBox(u8("quick.openScalex"));
+    managerOn_ = new QCheckBox(u8("quick.openSending"));
     form->addRow(managerOn_);
   }
   v->insertLayout(0, form);

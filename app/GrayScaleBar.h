@@ -15,6 +15,8 @@
 #include <cmath>
 #include <functional>
 
+#include "ThemeColors.h"
+
 class GrayScaleBar : public QWidget {
  public:
   explicit GrayScaleBar(QWidget* parent = nullptr) : QWidget(parent) {
@@ -67,10 +69,10 @@ class GrayScaleBar : public QWidget {
       const QRectF r = labelRect(k);
       if (k == chosen || k == hover_) {
         g.setPen(Qt::NoPen);
-        g.setBrush(k == chosen ? QColor(0x4a, 0x50, 0x57) : QColor(0x36, 0x3a, 0x40));
+        g.setBrush(k == chosen ? theme::neutral(QColor(0x4a, 0x50, 0x57)) : theme::neutral(QColor(0x36, 0x3a, 0x40)));
         g.drawRoundedRect(r, 3, 3);
       }
-      g.setPen(k == chosen ? QColor(0xf3, 0xf5, 0xf8) : QColor(0x9a, 0xa0, 0xa8));
+      g.setPen(k == chosen ? theme::neutral(QColor(0xf3, 0xf5, 0xf8)) : theme::neutral(QColor(0x9a, 0xa0, 0xa8)));
       g.drawText(r, Qt::AlignCenter, QString::number(k));
     }
     for (int i = 0; i < 2; ++i) {
@@ -81,8 +83,8 @@ class GrayScaleBar : public QWidget {
       tri.lineTo(x + kHandleHalf, top + kHandleHeight - 3);
       tri.lineTo(x - kHandleHalf, top + kHandleHeight - 3);
       tri.closeSubpath();
-      g.setPen(QPen(QColor(0xf3, 0xf5, 0xf8), 1.2));
-      g.setBrush(i == 1 ? QColor(0xf3, 0xf5, 0xf8) : QColor(Qt::transparent));  // as CHITUBOX: the most filled
+      g.setPen(QPen(theme::neutral(QColor(0xf3, 0xf5, 0xf8)), 1.2));
+      g.setBrush(i == 1 ? theme::neutral(QColor(0xf3, 0xf5, 0xf8)) : QColor(Qt::transparent));  // as CHITUBOX: the most filled
       g.drawPath(tri);
     }
   }
