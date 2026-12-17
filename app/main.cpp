@@ -17,8 +17,6 @@
 #include <QSettings>
 #include <QSurfaceFormat>
 #include <QTimer>
-#include <QTreeWidget>
-#include <QTreeWidgetItemIterator>
 
 #include <cstdio>
 #include <memory>
@@ -193,7 +191,11 @@ int main(int argc, char** argv) {
     const int tab = parser.value(dialogOpt).section(':', 1, 1).isEmpty() ? 2 : parser.value(dialogOpt).section(':', 1, 1).toInt();
     std::unique_ptr<QDialog> d;
     if (name == "printer") d = std::make_unique<PrinterDialog>(st, nullptr, tab);
-    else if (name == "add") d = std::make_unique<AddPrinterDialog>(st);
+    else if (name == "add") {
+      auto add = std::make_unique<AddPrinterDialog>(st);
+      add->pick(parser.value(dialogOpt).section(':', 1));  // "add:<printer id>" shows that printer picked
+      d = std::move(add);
+    }
     else if (name == "general") d = std::make_unique<GeneralSettingsDialog>(st);
     else if (name == "setup") {  // "setup:<step>" (0 printer, 1 ScaleX address, 2 access: the default)
       auto wiz = std::make_unique<SetupWizard>(st);
@@ -209,16 +211,6 @@ int main(int argc, char** argv) {
     }
     d->setAttribute(Qt::WA_ShowWithoutActivating);
     d->move(-20000, -20000);
-    // "add:<printer id>" shows that printer picked in the list, as after a click on it
-    if (name == "add" && !parser.value(dialogOpt).section(':', 1).isEmpty())
-      if (auto* tree = d->findChild<QTreeWidget*>("bigTree")) {
-        const QString id = parser.value(dialogOpt).section(':', 1);
-        for (QTreeWidgetItemIterator it(tree); *it; ++it)
-          if ((*it)->data(0, Qt::UserRole).toString() == id) {
-            tree->setCurrentItem(*it);
-            tree->scrollToItem(*it);
-          }
-      }
     if (parser.isSet(shot)) {
       const QString out = parser.value(shot);
       QTimer::singleShot(800, [&d, out] {
