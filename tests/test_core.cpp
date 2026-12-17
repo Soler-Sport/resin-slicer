@@ -1286,7 +1286,8 @@ void packSupport(Pack& p, const std::string& id, const Vec3& tip, const Vec3& ba
 
 // The scene of a project with one model (a box of 10 x 20 x 30, half size, a quarter turn about Z, at (10, 20) and
 // 5 mm above the plate) and four supports.
-std::string lycheeScene(const char* hashKey = "lysHash", bool extras = false) {
+std::string lycheeScene(const char* hashKey = "lysHash", bool extras = false, const char* hash = "ab12",
+                        const char* staleLysHash = nullptr) {
   Pack p;
   p.map(extras ? 3 : 2);
   p.key("objects");
@@ -1314,8 +1315,9 @@ std::string lycheeScene(const char* hashKey = "lysHash", bool extras = false) {
   p.key("name"); p.str("Box");
   p.key("isOnScene"); p.boolean(true);
   p.key("properties");
-  p.map(1);
-  p.key(hashKey); p.str("ab12");
+  p.map(staleLysHash ? 2 : 1);
+  if (staleLysHash) { p.key("lysHash"); p.str(staleLysHash); }
+  p.key(hashKey); p.str(hash);
   p.vec("position", 10, 20, 5);
   p.vec("rotation", 0, 0, 90);
   p.vec("scale", 0.5, 0.5, 0.5);
@@ -1427,6 +1429,86 @@ TEST(lychee_settings_backup) {
 }
 
 // A Lychee project laid out like the sample files: the archive table, the scene and one mesh.
+// The models of a project written as a project and read again: the same placement and the same supports.
+void checkLycheeRoundTrip(const std::vector<LycheeExportModel>& models, const std::string& path) {
+  std::string err;
+  CHECK(saveLycheeProject(path, RS_DATA_DIR "/lychee/scene.json", models, {1, 2, 3}, err));
+  LycheeProject p;
+  CHECK(loadLycheeProject(path, p, err) && p.sceneError.empty() && p.skipped.empty() && p.objects.size() == models.size());
+  double worst = 0, worstMesh = 0;
+  for (size_t i = 0; i < p.objects.size() && i < models.size(); ++i) {
+    const LycheeObject& o = p.objects[i];
+    const LycheeExportModel& m = models[i];
+    Placement pl;
+    pl.rotationDeg = o.rotationDeg;
+    pl.scale = o.scale;
+    Mesh got = p.meshes[static_cast<size_t>(o.mesh)].placed(pl);
+    const Vec3 shift{o.position.x, o.position.y, o.position.z - got.bounds().mn.z};
+    got.translate(shift);
+    const Box a = got.bounds(), b = m.mesh->placed(m.pl).bounds();
+    worstMesh = std::max({worstMesh, length(a.mn - b.mn), length(a.mx - b.mx)});
+    const std::vector<Support> s = lycheeSupports(o, shift);
+    CHECK(o.name == m.name && s.size() == m.supports.size() && o.holes.size() == m.holes.size() && o.foundation == m.raft);
+    for (size_t k = 0; k < s.size() && k < m.supports.size(); ++k) {
+      const Support& was = m.supports[k];
+      worst = std::max({worst, length(s[k].tip - was.tip), length(s[k].base - was.base)});
+      if (!was.brace) worst = std::max(worst, length(s[k].tipJoin - was.tipJoin));
+      CHECK(s[k].brace == was.brace && std::fabs(s[k].size.columnD - was.size.columnD) < 1e-9 &&
+            std::fabs(s[k].size.contactD - was.size.contactD) < 1e-9);
+    }
+  }
+  if (worst >= 1e-3 || worstMesh >= 1e-3) std::printf("    %s: supports off by %g mm, meshes by %g mm\n", models[0].name.c_str(), worst, worstMesh);
+  CHECK(worst < 1e-3 && worstMesh < 1e-3);
+  std::filesystem::remove(fsPath(path));
+}
+
+TEST(lychee_export) {
+  const std::string path = (std::filesystem::temp_directory_path() / "rs_lychee_export.lys").string();
+  LycheeExportModel m;
+  m.name = "Куб";
+  m.mesh = std::make_shared<Mesh>(Mesh::makeBox(10, 20, 30));
+  m.pl = {{12, -7, 14}, {20, -35, 50}, {1.5, 0.8, 1.2}};
+  Support straight;  // on the plate, a column straight down
+  straight.tip = {10, 0, 12};
+  straight.tipJoin = straight.knee = {10.5, 0.5, 10.5};
+  straight.base = {10.5, 0.5, 0};
+  Support leaning = straight;
+  leaning.tipJoin = {11, 0, 10};
+  leaning.knee = {14, 2, 4};
+  leaning.base = {14, 2, 0};
+  Support foot = straight;  // standing on the model
+  foot.onModel = true;
+  foot.base = {10.5, 0.5, 2};
+  Support joined = straight;  // ending on the first column
+  joined.joined = true;
+  joined.tip = {13, 0, 9};
+  joined.tipJoin = joined.knee = {13, 0.5, 8};
+  joined.base = {10.5, 0.5, 5};
+  Support brace;
+  brace.brace = brace.onModel = true;
+  brace.tip = brace.tipJoin = brace.knee = {10.5, 0.5, 3};
+  brace.base = {14, 2, 3};
+  m.supports = {straight, leaning, foot, joined, brace};
+  m.holes = {{{0, 0, 0}, {0, 0, 1}, 1, 4}};
+  m.raft = true;
+  m.raftThickness = 0.5;
+  LycheeExportModel copy = m;
+  copy.pl.position.x += 40;
+  copy.supports.clear();
+  copy.holes.clear();
+  copy.raft = false;
+  checkLycheeRoundTrip({m, copy}, path);
+
+  std::string err;
+  LycheeProject p;
+  CHECK(saveLycheeProject(path, RS_DATA_DIR "/lychee/scene.json", {m, copy}, {}, err) && loadLycheeProject(path, p, err));
+  CHECK(p.meshes.size() == 1 && p.objects[0].foundationSize == 0.5);  // copies share their mesh
+  CHECK(std::fabs(p.objects[0].holes[0].tip.z + 15) < 1e-9 && p.objects[0].holes[0].tipNormal.z < -0.999);
+  CHECK(!saveLycheeProject(path, RS_DATA_DIR "/lychee/scene.json", {}, {}, err));
+  CHECK(!saveLycheeProject(path, path, {m}, {}, err));  // not a template
+  std::filesystem::remove(fsPath(path));
+}
+
 TEST(lychee_projects) {
   const Mesh box = Mesh::makeBox(10, 20, 30);  // z from 0 to 30; Lychee keeps meshes centred on their boxes
   std::vector<uint8_t> mesh(20);
@@ -1475,6 +1557,14 @@ TEST(lychee_projects) {
   LycheeProject newer;
   CHECK(parseLycheeProject(project(lycheeScene("hash"), true), newer, err) && newer.meshes.size() == 1 &&
         newer.objects.size() == 1 && newer.objects[0].supports.size() == 4);
+  // a text copied from another project: its lysHash names a mesh that is not here, "hash" the one that is
+  LycheeProject text;
+  CHECK(parseLycheeProject(project(lycheeScene("hash", false, "ab12", "dead")), text, err) && text.objects.size() == 1 &&
+        text.objects[0].mesh == 0 && text.skipped.empty());
+  CHECK(parseLycheeProject(project(lycheeScene("hash", false, "dead", "ab12")), text, err) && text.objects.size() == 1);
+  // an object without its mesh is named, not dropped in silence
+  CHECK(parseLycheeProject(project(lycheeScene("hash", false, "dead")), text, err) && text.objects.empty() &&
+        text.skipped == std::vector<std::string>{"Box"});
   CHECK(!pr.objects[0].hollow && !pr.objects[0].foundation && pr.objects[0].holes.empty());
   // hollowing, foundation and holes come with the object
   LycheeProject more;
@@ -1542,6 +1632,7 @@ TEST(lychee_projects) {
       CHECK(loadLycheeProject(std::string(u.begin(), u.end()), pr, err) && !pr.objects.empty());
       ++seen;
       Mesh all;
+      std::vector<LycheeExportModel> back;
       for (const LycheeObject& obj : pr.objects) {
         Placement pl;
         pl.rotationDeg = obj.rotationDeg;
@@ -1552,8 +1643,15 @@ TEST(lychee_projects) {
         all.append(m);
         const std::vector<Support> ss = lycheeSupports(obj, shift);
         supports += static_cast<int>(ss.size());
+        LycheeExportModel x;
+        x.name = obj.name;
+        x.mesh = std::make_shared<Mesh>(pr.meshes[static_cast<size_t>(obj.mesh)]);
+        x.pl = {shift, obj.rotationDeg, obj.scale};
+        x.supports = ss;
+        back.push_back(std::move(x));
         all.append(supportMesh(ss));
       }
+      checkLycheeRoundTrip(back, (std::filesystem::temp_directory_path() / "rs_lychee_back.lys").string());
       if (const char* out = std::getenv("RS_LYS_DUMP")) {
         const auto stem = e.path().stem().u8string();
         CHECK(saveSTL(std::string(out) + "/" + std::string(stem.begin(), stem.end()) + ".stl", all, err));

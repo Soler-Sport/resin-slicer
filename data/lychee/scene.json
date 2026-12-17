@@ -1,0 +1,3021 @@
+{
+ "scene": {
+  "slicer": {
+   "effects": {
+    "enabled": false,
+    "level": 8,
+    "blurOnSupport": false,
+    "pro": false,
+    "updatedAt": 1786531238744,
+    "greyOffset": 0,
+    "visible": true,
+    "spread": 8,
+    "type": "antialiasV2",
+    "hdAA": false
+   },
+   "layers": [],
+   "generatedSlicesAt": -1,
+   "highest": 0,
+   "numSlices": 0,
+   "infill": {
+    "infill": 100,
+    "checkerDimming": 50,
+    "wall": 1,
+    "moving": true,
+    "wallPrecision": 1,
+    "checker": false,
+    "wallSmooth": 0.1,
+    "type": "lattice",
+    "outer": 2.5,
+    "dimming": 100
+   },
+   "gCodeLoading": 0,
+   "gCodeRendered": false,
+   "slicerSettingsUpdatedAt": 1792059376424,
+   "fileBase": null,
+   "resultExport": {
+    "printTime": null,
+    "volume": null,
+    "weight": null,
+    "filePath": null,
+    "bbox": null,
+    "price": null
+   },
+   "tempGCodeFile": null,
+   "initRendering": false,
+   "isCPU": false
+  },
+  "layers": {
+   "selectedId": null,
+   "byId": {},
+   "allIds": [],
+   "updatedAt": 1792059348595
+  },
+  "settings": {
+   "langUpdatedAt": 1791790013472,
+   "mustSaveOverrides": true,
+   "exportableHoleOffset": {
+    "value": 0.5,
+    "unit": "mm"
+   },
+   "effects": {
+    "modeExpert": false
+   },
+   "showFeedback": true,
+   "bracings": {
+    "interval": 7,
+    "start": 1,
+    "maxDistance": 20,
+    "maxDiameter": 10,
+    "mode": "classic"
+   },
+   "global": {
+    "gesture": true,
+    "showLabels": true,
+    "autoPrintTime": false,
+    "zoomOnCursor": true,
+    "recoveryScene": true
+   },
+   "saveExportHistory": true,
+   "saveOnLocalLocation": "",
+   "supports": {
+    "supportCreatorMode": "old",
+    "paintingThresholdHeavy": 66,
+    "defaultSupportFDM": {
+     "adaptiveBase": false,
+     "tip": {
+      "type": "cube",
+      "pointDiameter": 4,
+      "penetration": 0,
+      "diameter": 4,
+      "length": 3,
+      "breakPoint": 0,
+      "angle": 100
+     },
+     "base": {
+      "type": "cube",
+      "diameter": 4,
+      "length": 0.5,
+      "angle": 0,
+      "joinDiameter": 4,
+      "joinLength": 0.5,
+      "joinCone": 0
+     },
+     "baseTip": {
+      "type": "cube",
+      "pointDiameter": 4,
+      "penetration": 0,
+      "diameter": 4,
+      "length": 2,
+      "breakPoint": 0,
+      "angle": 100,
+      "isStraight": true
+     },
+     "mid": {
+      "type": "cube"
+     },
+     "extra": {
+      "tipDiameter2": 4,
+      "baseDiameter2": 4,
+      "baseTipDiameter2": 4,
+      "baseJoinDiameter2": 4,
+      "baseTipPointDiameter2": 4,
+      "tipPointDiameter2": 4
+     }
+    },
+    "supportGridGap": 5,
+    "groupMode": "nearest",
+    "supportsPresetsLychee": {
+     "byId": {
+      "spl0": {
+       "id": "spl0",
+       "name": "Autosupport - Light",
+       "settings": {
+        "adaptiveBase": false,
+        "mid": {
+         "type": "cylinder"
+        },
+        "baseTip": {
+         "type": "cone",
+         "pointDiameter": 0.24,
+         "penetration": 0,
+         "diameter": 1,
+         "length": 2,
+         "breakPoint": 0,
+         "angle": 100,
+         "isStraight": true
+        },
+        "extra": {
+         "tipDiameter2": 3,
+         "baseDiameter2": 12,
+         "baseTipDiameter2": 3,
+         "baseJoinDiameter2": 3,
+         "baseTipPointDiameter2": 1,
+         "tipPointDiameter2": 1
+        },
+        "base": {
+         "type": "cylinder",
+         "diameter": 5,
+         "length": 0.25,
+         "angle": 0,
+         "joinDiameter": 1.2,
+         "joinLength": 30.16782094273573,
+         "joinCone": 0.4
+        },
+        "tip": {
+         "type": "cone",
+         "pointDiameter": 0.24,
+         "penetration": 0,
+         "diameter": 1.2,
+         "length": 2,
+         "breakPoint": 0,
+         "angle": 100
+        }
+       }
+      },
+      "spl1": {
+       "id": "spl1",
+       "name": "Autosupport - Medium",
+       "settings": {
+        "adaptiveBase": false,
+        "mid": {
+         "type": "cylinder"
+        },
+        "baseTip": {
+         "type": "cone",
+         "pointDiameter": 0.3,
+         "penetration": 0,
+         "diameter": 1.1,
+         "length": 2,
+         "breakPoint": 0,
+         "angle": 100,
+         "isStraight": true
+        },
+        "extra": {
+         "tipDiameter2": 1.3,
+         "baseDiameter2": 9,
+         "baseTipDiameter2": 1.3,
+         "baseJoinDiameter2": 1.2,
+         "baseTipPointDiameter2": 0.5,
+         "tipPointDiameter2": 0.6
+        },
+        "base": {
+         "type": "cylinder",
+         "diameter": 5.5,
+         "length": 0.275,
+         "angle": 0,
+         "joinDiameter": 1.2,
+         "joinLength": 30.16782094273573,
+         "joinCone": 0.4
+        },
+        "tip": {
+         "type": "cone",
+         "pointDiameter": 0.3,
+         "penetration": 0,
+         "diameter": 1.2,
+         "length": 2,
+         "breakPoint": 0,
+         "angle": 100
+        }
+       }
+      },
+      "spl2": {
+       "id": "spl2",
+       "name": "Autosupport - Heavy",
+       "settings": {
+        "adaptiveBase": false,
+        "mid": {
+         "type": "cylinder"
+        },
+        "baseTip": {
+         "type": "cone",
+         "pointDiameter": 0.4,
+         "penetration": 0,
+         "diameter": 1.3,
+         "length": 2,
+         "breakPoint": 0,
+         "angle": 100,
+         "isStraight": true
+        },
+        "extra": {
+         "tipDiameter2": 1.3,
+         "baseDiameter2": 9,
+         "baseTipDiameter2": 1.3,
+         "baseJoinDiameter2": 1.2,
+         "baseTipPointDiameter2": 0.5,
+         "tipPointDiameter2": 0.6
+        },
+        "base": {
+         "type": "cylinder",
+         "diameter": 6.5,
+         "length": 0.325,
+         "angle": 0,
+         "joinDiameter": 1.2,
+         "joinLength": 4.534987932725272,
+         "joinCone": 0.4
+        },
+        "tip": {
+         "type": "cone",
+         "pointDiameter": 0.4,
+         "penetration": 0,
+         "diameter": 1.2,
+         "length": 2,
+         "breakPoint": 0,
+         "angle": 100
+        }
+       }
+      },
+      "spl3": {
+       "id": "spl3",
+       "name": "Autosupport - Stabilization - Ultra Light",
+       "settings": {
+        "adaptiveBase": false,
+        "mid": {
+         "type": "cylinder"
+        },
+        "baseTip": {
+         "type": "cone",
+         "pointDiameter": 0.18,
+         "penetration": 0,
+         "diameter": 0.9,
+         "length": 2,
+         "breakPoint": 0,
+         "angle": 100,
+         "isStraight": true
+        },
+        "extra": {
+         "tipDiameter2": 1.3,
+         "baseDiameter2": 9,
+         "baseTipDiameter2": 1.3,
+         "baseJoinDiameter2": 1.2,
+         "baseTipPointDiameter2": 0.5,
+         "tipPointDiameter2": 0.6
+        },
+        "base": {
+         "type": "cylinder",
+         "diameter": 4.5,
+         "length": 0.225,
+         "angle": 0,
+         "joinDiameter": 1.2,
+         "joinLength": 15.130330320877201,
+         "joinCone": 0.4
+        },
+        "tip": {
+         "type": "cone",
+         "pointDiameter": 0.18,
+         "penetration": 0,
+         "diameter": 1.2,
+         "length": 2,
+         "breakPoint": 0,
+         "angle": 100
+        }
+       }
+      }
+     },
+     "allIds": [
+      "spl0",
+      "spl1",
+      "spl2",
+      "spl3"
+     ]
+    },
+    "marginArrangeAll": 0.5,
+    "supportMedium": {
+     "adaptiveBase": false,
+     "tip": {
+      "type": "cone",
+      "pointDiameter": 0.2,
+      "penetration": 0,
+      "diameter": 0.7,
+      "length": 1.3,
+      "breakPoint": 0,
+      "angle": 100
+     },
+     "base": {
+      "type": "cylinder",
+      "diameter": 3.5,
+      "length": 0.175,
+      "angle": 0,
+      "joinDiameter": 0.7,
+      "joinLength": 0.8757874674141866,
+      "joinCone": 0.89
+     },
+     "baseTip": {
+      "type": "cone",
+      "pointDiameter": 0.2,
+      "penetration": 0,
+      "diameter": 0.7,
+      "length": 1.3,
+      "breakPoint": 0,
+      "angle": 100,
+      "isStraight": true
+     },
+     "mid": {
+      "type": "cylinder"
+     },
+     "extra": {
+      "tipDiameter2": 1.3,
+      "baseDiameter2": 9,
+      "baseTipDiameter2": 1.3,
+      "baseJoinDiameter2": 1.2,
+      "baseTipPointDiameter2": 0.5,
+      "tipPointDiameter2": 0.6
+     },
+     "pro": false,
+     "isStraight": false
+    },
+    "smallNormalLineError": false,
+    "inlineSupportsParameters": {
+     "unit": "mm",
+     "value": 1.3
+    },
+    "maxTotalGrowth": 30,
+    "supportLight": {
+     "adaptiveBase": false,
+     "tip": {
+      "type": "cone",
+      "pointDiameter": 0.18,
+      "penetration": 0,
+      "diameter": 0.6,
+      "length": 1.3,
+      "breakPoint": 0,
+      "angle": 100
+     },
+     "base": {
+      "type": "cylinder",
+      "diameter": 3,
+      "length": 0.15,
+      "angle": 0,
+      "joinDiameter": 0.6,
+      "joinLength": 0.8609198893369094,
+      "joinCone": 0.89
+     },
+     "baseTip": {
+      "type": "cone",
+      "pointDiameter": 0.18,
+      "penetration": 0,
+      "diameter": 0.6,
+      "breakPoint": 0,
+      "length": 1.3,
+      "angle": 100,
+      "isStraight": true
+     },
+     "mid": {
+      "type": "cylinder"
+     },
+     "extra": {
+      "tipDiameter2": 1.3,
+      "baseDiameter2": 9,
+      "baseTipDiameter2": 1.3,
+      "baseJoinDiameter2": 1.2,
+      "baseTipPointDiameter2": 0.5,
+      "tipPointDiameter2": 0.6
+     },
+     "pro": false,
+     "isStraight": false
+    },
+    "clippingPixelPerfect": false,
+    "paintingInterval": {
+     "unit": "mm",
+     "value": 1
+    },
+    "isSupportGrid": false,
+    "showBottomBar": true,
+    "paintingPressureMode": "diameter",
+    "baseOffsetForAdaptiveBase": 1,
+    "modeExpert": false,
+    "gridDividerAutoFDM": 2,
+    "minAreaAutoSupportFDM": 5,
+    "defaultSupport": {
+     "adaptiveBase": false,
+     "tip": {
+      "type": "cone",
+      "pointDiameter": 0.22,
+      "penetration": 0,
+      "diameter": 1.2,
+      "length": 1.4,
+      "breakPoint": 0,
+      "angle": 100
+     },
+     "base": {
+      "type": "cylinder",
+      "diameter": 2.5,
+      "length": 0.3,
+      "angle": 0,
+      "joinDiameter": 1.2,
+      "joinLength": 0.5,
+      "joinCone": 0.89
+     },
+     "baseTip": {
+      "type": "cone",
+      "pointDiameter": 0.22,
+      "penetration": 0,
+      "diameter": 1.2,
+      "length": 1.4,
+      "breakPoint": 0,
+      "angle": 100,
+      "isStraight": true
+     },
+     "mid": {
+      "type": "cylinder"
+     },
+     "extra": {
+      "tipDiameter2": 1.3,
+      "baseDiameter2": 9,
+      "baseTipDiameter2": 1.3,
+      "baseJoinDiameter2": 1.2,
+      "baseTipPointDiameter2": 0.5,
+      "tipPointDiameter2": 0.6
+     },
+     "pro": false,
+     "isStraight": false
+    },
+    "zLimitForAdaptiveBase": 2,
+    "autoSupportFDM": {
+     "adaptiveBase": false,
+     "tip": {
+      "type": "cube",
+      "pointDiameter": 5,
+      "penetration": 0,
+      "diameter": 5,
+      "length": 3,
+      "breakPoint": 0,
+      "angle": 100
+     },
+     "base": {
+      "type": "cube",
+      "diameter": 5,
+      "length": 0.5,
+      "angle": 0,
+      "joinDiameter": 5,
+      "joinLength": 0.5,
+      "joinCone": 0
+     },
+     "baseTip": {
+      "type": "cube",
+      "pointDiameter": 5,
+      "penetration": 0,
+      "diameter": 5,
+      "length": 2,
+      "breakPoint": 0,
+      "angle": 100,
+      "isStraight": true
+     },
+     "mid": {
+      "type": "cube"
+     },
+     "extra": {
+      "tipDiameter2": 5,
+      "baseDiameter2": 5,
+      "baseTipDiameter2": 5,
+      "baseJoinDiameter2": 5,
+      "baseTipPointDiameter2": 5,
+      "tipPointDiameter2": 5
+     }
+    },
+    "bracingPreset": {
+     "settings": {
+      "bp5": {
+       "firstCathedralHeight": 113,
+       "zStartPoint": 1,
+       "bottom": {
+        "pattern": "double",
+        "gap": 1,
+        "size": 1
+       },
+       "name": "Small Object Bracing",
+       "pattern": "double",
+       "maxDiameter": 0.8,
+       "top": {
+        "pattern": "double",
+        "gap": 1,
+        "size": 2
+       },
+       "middle": {
+        "gap": 1,
+        "pattern": "simple"
+       },
+       "gap": 1,
+       "diagonalSettings": 2,
+       "fakeGridGap": 5,
+       "secondCathedralHeight": 113
+      },
+      "bp6": {
+       "firstCathedralHeight": 20,
+       "zStartPoint": 1,
+       "bottom": {
+        "pattern": "double",
+        "gap": 0,
+        "size": 1
+       },
+       "name": "Tall Object Bracing",
+       "pattern": "mix",
+       "maxDiameter": 2,
+       "top": {
+        "pattern": "double",
+        "gap": 0,
+        "size": 2
+       },
+       "middle": {
+        "gap": 0,
+        "pattern": "simple"
+       },
+       "gap": 0,
+       "diagonalSettings": 1,
+       "fakeGridGap": 5,
+       "secondCathedralHeight": 50
+      },
+      "bp7": {
+       "firstCathedralHeight": 30,
+       "zStartPoint": 0,
+       "bottom": {
+        "pattern": "simple",
+        "gap": 0,
+        "size": 1
+       },
+       "name": "Strong Bracing",
+       "pattern": "double",
+       "maxDiameter": 1,
+       "top": {
+        "pattern": "double",
+        "gap": 0,
+        "size": 1
+       },
+       "middle": {
+        "gap": 0,
+        "pattern": "simple"
+       },
+       "gap": 0,
+       "diagonalSettings": 2,
+       "fakeGridGap": 5,
+       "secondCathedralHeight": 50
+      },
+      "bp8": {
+       "firstCathedralHeight": 30,
+       "zStartPoint": 1,
+       "bottom": {
+        "pattern": "simple",
+        "gap": 0,
+        "size": 1
+       },
+       "name": "Default Bracing",
+       "pattern": "mix",
+       "maxDiameter": 0.9,
+       "top": {
+        "pattern": "double",
+        "gap": 0,
+        "size": 1
+       },
+       "middle": {
+        "gap": 0,
+        "pattern": "simple"
+       },
+       "gap": 0,
+       "diagonalSettings": 0,
+       "fakeGridGap": 5,
+       "secondCathedralHeight": 60
+      }
+     },
+     "selected": "bp5"
+    },
+    "selectSupportOnAdd": true,
+    "supportsPresets": {
+     "favorites": {
+      "fav1": "spl0",
+      "fav2": "spl1",
+      "fav3": "spl2"
+     },
+     "presets": {}
+    },
+    "supportMode": "minimaAndHoverhang",
+    "clipping3D": false,
+    "orientationMode": "normalAverage",
+    "paintingAvoidAllSupports": true,
+    "showBaseLength": false,
+    "growthPerChildren": 10,
+    "paintingAngleMax": 180,
+    "dragClipping": false,
+    "loadSettingsFromMok": false,
+    "supportHeavy": {
+     "adaptiveBase": false,
+     "tip": {
+      "type": "cone",
+      "pointDiameter": 0.25,
+      "penetration": 0,
+      "diameter": 0.9,
+      "length": 1.4,
+      "breakPoint": 0,
+      "angle": 100
+     },
+     "base": {
+      "type": "cylinder",
+      "diameter": 4.5,
+      "length": 0.225,
+      "angle": 0,
+      "joinDiameter": 0.9,
+      "joinLength": 11.93581573464294,
+      "joinCone": 0.89
+     },
+     "baseTip": {
+      "type": "cone",
+      "pointDiameter": 0.25,
+      "penetration": 0,
+      "diameter": 0.9,
+      "length": 1.4,
+      "breakPoint": 0,
+      "angle": 100,
+      "isStraight": true
+     },
+     "mid": {
+      "type": "cylinder"
+     },
+     "extra": {
+      "tipDiameter2": 1.3,
+      "baseDiameter2": 9,
+      "baseTipDiameter2": 1.3,
+      "baseJoinDiameter2": 1.2,
+      "baseTipPointDiameter2": 0.5,
+      "tipPointDiameter2": 0.6
+     },
+     "pro": false,
+     "isStraight": false
+    },
+    "autoLayout": true,
+    "safeDistToRaycast": 0.5,
+    "showHiddenLine": false,
+    "paintingThresholdMedium": 33,
+    "inlineSupports": true,
+    "supportCreator": {
+     "onlyIsland": false,
+     "autoBracing": true,
+     "presetAutoSupport": "supported",
+     "interval": {
+      "value": 3,
+      "unit": "mm"
+     },
+     "minBounds": {
+      "value": 0.22,
+      "unit": "mm"
+     },
+     "autoParenting": true,
+     "maxMidLength": 25,
+     "presetMinima": "normal",
+     "presetAutoSupportCustom": {
+      "resolutionXY": 0.2,
+      "resolutionZ": 0.2
+     },
+     "autoLiftValue": 5,
+     "autoLift": true
+    },
+    "paintingEnabled": true,
+    "supportModeFDM": "minimaAndHoverhangGrid"
+   },
+   "islandsDetector": {
+    "fast": {
+     "z": 0.1,
+     "xy": 0.4
+    },
+    "normal": {
+     "z": 0.05,
+     "xy": 0.2
+    },
+    "detailed": {
+     "z": 0.04,
+     "xy": 0.05
+    },
+    "real": {
+     "z": 0.03,
+     "xy": 0.05
+    },
+    "filterAreaMin": 0
+   },
+   "loaded": true,
+   "import": {
+    "library": true,
+    "liftOnImport": false
+   },
+   "objectInfill": {
+    "preset": {
+     "enabled": false,
+     "pocketDetectionMinPocketVoxels": 0.01,
+     "infillInterval": 5,
+     "updatedAt": 0,
+     "pocketDetection": false,
+     "pocketDetectionMinPocketSide": 0.01,
+     "wallPrecision": 1,
+     "useVoxels": false,
+     "pocketDetectionRemoveBelowHoles": true,
+     "wallSmooth": 0.1,
+     "infillEnabled": false,
+     "pocketDetectionWithoutHoles": false,
+     "outer": 2.5
+    }
+   },
+   "realTimeCollision": true,
+   "infill": {
+    "modeExpert": false,
+    "preset": {
+     "infill": 100,
+     "checkerDimming": 50,
+     "wall": 1,
+     "moving": false,
+     "wallPrecision": 1,
+     "checker": false,
+     "wallSmooth": 0.1,
+     "type": "lattice",
+     "outer": 2.5,
+     "dimming": 100
+    }
+   },
+   "hollowBlockers": {
+    "defaultHollowBlocker": {
+     "id": null,
+     "objectId": null,
+     "stlMatrix": [
+      1,
+      0,
+      0,
+      0,
+      0,
+      1,
+      0,
+      0,
+      0,
+      0,
+      1,
+      0,
+      0,
+      0,
+      0,
+      1
+     ],
+     "type": "cylinder"
+    },
+    "showWireFrame": true
+   },
+   "preview": {
+    "physicalSizes": {}
+   },
+   "layout": {
+    "autoLayout": false,
+    "arrangeMode": "svgnest",
+    "toolsShowModal": true,
+    "groupHollowingMode": "firstObject",
+    "planarCutHollowingMode": "bake",
+    "splitHollowingMode": "apply"
+   },
+   "wizard": {
+    "enabled": true,
+    "id": null
+   },
+   "desktopNotifications": true,
+   "autoSave": false,
+   "shortcuts": {
+    "new": [
+     "command+n",
+     "ctrl+n"
+    ],
+    "supportToFav1": [
+     "command+4",
+     "ctrl+4"
+    ],
+    "exportSelectAsOriginalMesh": [
+     "command+alt+e",
+     "ctrl+alt+e"
+    ],
+    "autoSupport": [
+     "alt+shift+s",
+     "alt+shift+s"
+    ],
+    "rotateRight": [
+     "shift+right",
+     "shift+right"
+    ],
+    "supportToFav2": [
+     "command+5",
+     "ctrl+5"
+    ],
+    "importFile": [
+     "command+i",
+     "ctrl+i"
+    ],
+    "updateLanguage": [
+     "",
+     ""
+    ],
+    "rotateLeft": [
+     "shift+left",
+     "shift+left"
+    ],
+    "supportToFav3": [
+     "command+6",
+     "ctrl+6"
+    ],
+    "duplicateSelectedOnPlace": [
+     "alt+shift+d",
+     "alt+shift+d"
+    ],
+    "switchPremium": [
+     "",
+     ""
+    ],
+    "support2supportMini": [
+     "ctrl+alt",
+     "ctrl+alt"
+    ],
+    "remove": [
+     [
+      "backspace",
+      "del"
+     ],
+     [
+      "del",
+      "backspace"
+     ]
+    ],
+    "undo": [
+     "command+z",
+     "ctrl+z"
+    ],
+    "viewHome": [
+     "alt+h",
+     "alt+h"
+    ],
+    "showAll": [
+     "",
+     ""
+    ],
+    "supportVisibilityMode": [
+     "shift+v",
+     "shift+v"
+    ],
+    "cameraFront": [
+     "3",
+     "3"
+    ],
+    "makeVertical": [
+     "alt+v",
+     "alt+v"
+    ],
+    "deselectAll": [
+     "command+d",
+     "ctrl+d"
+    ],
+    "toggleInterface": [
+     "shift+tab",
+     "shift+tab"
+    ],
+    "selectAll": [
+     "command+a",
+     "ctrl+a"
+    ],
+    "duplicateSelected": [
+     "alt+d",
+     "alt+d"
+    ],
+    "makeStraight": [
+     "alt+s",
+     "alt+s"
+    ],
+    "scaleObject": [
+     "s",
+     "s"
+    ],
+    "printFile": [
+     "command+p",
+     "ctrl+p"
+    ],
+    "open": [
+     "command+o",
+     "ctrl+o"
+    ],
+    "setView1": [
+     "command+alt+1",
+     "ctrl+shift+1"
+    ],
+    "disableClipping": [
+     "home",
+     "home"
+    ],
+    "moveRight": [
+     "right",
+     "right"
+    ],
+    "arrangeObject": [
+     "a",
+     "a"
+    ],
+    "setView2": [
+     "command+alt+2",
+     "ctrl+shift+2"
+    ],
+    "support2support": [
+     "alt",
+     "alt"
+    ],
+    "supportToLight": [
+     "command+1",
+     "ctrl+1"
+    ],
+    "makePillard": [
+     "alt+p",
+     "alt+p"
+    ],
+    "cameraLeft": [
+     "5",
+     "5"
+    ],
+    "cameraBack": [
+     "4",
+     "4"
+    ],
+    "setView3": [
+     "command+alt+3",
+     "ctrl+shift+3"
+    ],
+    "personalView1": [
+     "alt+1",
+     "alt+1"
+    ],
+    "exportAll": [
+     "command+e",
+     "ctrl+e"
+    ],
+    "clippingBottom": [
+     "pagedown",
+     "pagedown"
+    ],
+    "setView4": [
+     "command+alt+4",
+     "ctrl+shift+4"
+    ],
+    "personalView2": [
+     "alt+2",
+     "alt+2"
+    ],
+    "goToLayer": [
+     "command+l",
+     "ctrl+l"
+    ],
+    "personalView3": [
+     "alt+3",
+     "alt+3"
+    ],
+    "exportSelected": [
+     "command+shift+e",
+     "ctrl+shift+e"
+    ],
+    "saveAs": [
+     "command+shift+s",
+     "ctrl+shift+s"
+    ],
+    "next5Layer": [
+     "shift+up",
+     "shift+up"
+    ],
+    "personalView4": [
+     "alt+4",
+     "alt+4"
+    ],
+    "cameraBottom": [
+     "2",
+     "2"
+    ],
+    "moveObject": [
+     "t",
+     "t"
+    ],
+    "skeletonMode": [
+     "space",
+     "space"
+    ],
+    "cameraTop": [
+     "1",
+     "1"
+    ],
+    "selectAllOnPlate": [
+     "command+shift+a",
+     "ctrl+shift+a"
+    ],
+    "clippingTop": [
+     "pageup",
+     "pageup"
+    ],
+    "recalculate": [
+     "alt+r",
+     "alt+r"
+    ],
+    "cameraOrtho": [
+     "0",
+     "0"
+    ],
+    "previous5Layer": [
+     "shift+down",
+     "shift+down"
+    ],
+    "zoom": [
+     "command+=",
+     "ctrl+="
+    ],
+    "bracingSupports": [
+     "alt+b",
+     "alt+b"
+    ],
+    "autoOrient": [
+     "alt+shift+o",
+     "alt+shift+o"
+    ],
+    "dezoom": [
+     "command+-",
+     "ctrl+-"
+    ],
+    "goToNextMenu": [
+     "",
+     ""
+    ],
+    "copyHandler": [
+     "command+c",
+     "ctrl+c"
+    ],
+    "rotateUp": [
+     "alt+up",
+     "alt+up"
+    ],
+    "createNewTag": [
+     "command+t",
+     "ctrl+t"
+    ],
+    "fitView": [
+     "f",
+     "f"
+    ],
+    "hideUnselected": [
+     "",
+     ""
+    ],
+    "showHidePlate": [
+     "shift+v",
+     "shift+v"
+    ],
+    "pasteHandler": [
+     "command+v",
+     "ctrl+v"
+    ],
+    "console": [
+     "command+alt+i",
+     "ctrl+alt+i"
+    ],
+    "cameraRight": [
+     "6",
+     "6"
+    ],
+    "switchStreamMode": [
+     "",
+     ""
+    ],
+    "preferences": [
+     "command+,",
+     "ctrl+,"
+    ],
+    "moveLeft": [
+     "left",
+     "left"
+    ],
+    "reload": [
+     "command+shift+r",
+     "ctrl+shift+r"
+    ],
+    "goToPreviousMenu": [
+     "",
+     ""
+    ],
+    "switchPro": [
+     "",
+     ""
+    ],
+    "rotateObject": [
+     "r",
+     "r"
+    ],
+    "previousLayer": [
+     "down",
+     "down"
+    ],
+    "parentingSupports": [
+     "alt+shift+p",
+     "alt+shift+p"
+    ],
+    "showTester": [
+     "command+t",
+     "ctrl+t"
+    ],
+    "resetMesure": [
+     "escape",
+     "escape"
+    ],
+    "supportToHeavy": [
+     "command+3",
+     "ctrl+3"
+    ],
+    "rotateDown": [
+     "alt+down",
+     "alt+down"
+    ],
+    "save": [
+     "command+s",
+     "ctrl+s"
+    ],
+    "saveAsLite": [
+     "command+alt+s",
+     "ctrl+alt+s"
+    ],
+    "redo": [
+     "command+shift+z",
+     "ctrl+shift+z"
+    ],
+    "nextLayer": [
+     "up",
+     "up"
+    ],
+    "switchAdminInterface": [
+     "",
+     ""
+    ],
+    "mirrorObject": [
+     "m",
+     "m"
+    ],
+    "hideApp": [
+     "command+h",
+     "ctrl+h"
+    ],
+    "showHide": [
+     "v",
+     "v"
+    ],
+    "support2supportDuplicate": [
+     "alt+shift",
+     "alt+shift"
+    ],
+    "supportToMedium": [
+     "command+2",
+     "ctrl+2"
+    ]
+   },
+   "saveOnLocalLimitBackup": 100,
+   "suctionCupDetector": {
+    "normal": {
+     "z": 0.5,
+     "xy": 0.3
+    }
+   },
+   "saveOnLocal": true,
+   "alertAlgo": {
+    "auto": true,
+    "bracing": true,
+    "parenting": true,
+    "global": true,
+    "repair": true
+   },
+   "defaultFolder": {
+    "useDefaultFolder": true,
+    "openScene": "",
+    "saveScene": "",
+    "export3d": "",
+    "import3d": "",
+    "exportSlice": ""
+   },
+   "externalTools": {
+    "uvtools": {
+     "path": ""
+    },
+    "netfabb": {
+     "path": ""
+    },
+    "builder3d": {
+     "path": ""
+    },
+    "bash": {
+     "path": ""
+    }
+   },
+   "copiedPresets": {
+    "supportSettings": {},
+    "holeSettings": {},
+    "hollowBlockers": {}
+   },
+   "resinEstimation": {
+    "fast": {
+     "z": 0.35,
+     "xy": 0.1
+    },
+    "normal": {
+     "z": 0.25,
+     "xy": 0.1
+    }
+   },
+   "autoSaveInterval": {
+    "value": 5,
+    "unit": "min"
+   },
+   "saveAutoBackupLocalLocation": "",
+   "showAds": true,
+   "foundation": {
+    "modeExpert": false,
+    "autoFoundation": false,
+    "preset": {
+     "size": 1,
+     "enabled": false,
+     "zLimit": 0,
+     "scale": 100,
+     "wall": 1,
+     "round": 1,
+     "updatedAt": 0,
+     "visible": true,
+     "angle": 200,
+     "concavity": 10,
+     "extraWall": 1,
+     "type": "vectorielWall",
+     "precision": 0.5,
+     "baseSupport": true
+    }
+   },
+   "projectionSupports": {
+    "preset": {
+     "infillType": "grid",
+     "infillZInfluence": 1,
+     "addBracings": false,
+     "borderDoubleEnabled": false,
+     "borderZInfluencePreset": "medium",
+     "borderZInfluence": 1,
+     "infillPreset": "light",
+     "borderPreset": "light",
+     "borderParenting": true,
+     "infillInterval": {
+      "value": 2,
+      "unit": "mm"
+     },
+     "updatedAt": 1791790013471,
+     "borderTag": "$$$$$_DYNAMIC_TAG_$$$$$",
+     "borderDoubleOffset": {
+      "value": 1,
+      "unit": "mm"
+     },
+     "borderInterval": {
+      "value": 2,
+      "unit": "mm"
+     },
+     "infillTag": "$$$$$_DYNAMIC_TAG_$$$$$",
+     "borderZInfluenceTag": "$$$$$_DYNAMIC_TAG_$$$$$",
+     "borderIslandInfluence": {
+      "value": 10,
+      "unit": "%"
+     },
+     "borderEnabled": true,
+     "infillEnabled": true,
+     "infillOffset": {
+      "value": 1,
+      "unit": "mm"
+     },
+     "borderOffset": {
+      "value": 1,
+      "unit": "mm"
+     }
+    }
+   },
+   "defaultImportPlateMode": "ADD",
+   "holes": {
+    "modeExpert": false,
+    "defaultHole": {
+     "type": "cylinder",
+     "diameter": 1.5,
+     "depth": 4,
+     "hole": {
+      "type": "cylinder"
+     }
+    }
+   },
+   "autosupportPresets": {
+    "byId": {
+     "asp0": {
+      "autosupportPresetId": "asp0",
+      "name": "Default",
+      "isLychee": true,
+      "island": {
+       "smallIslandSettings": {
+        "minArea": {
+         "unit": "mm2",
+         "value": 0
+        },
+        "densityValue": {
+         "unit": "mm",
+         "value": 1.3
+        },
+        "preset": "spl0",
+        "enabled": true
+       },
+       "mediumIslandSettings": {
+        "minArea": {
+         "unit": "mm2",
+         "value": 2.4
+        },
+        "densityValue": {
+         "unit": "mm",
+         "value": 1.5
+        },
+        "preset": "spl1",
+        "enabled": true
+       },
+       "largeIslandSettings": {
+        "minArea": {
+         "unit": "mm2",
+         "value": 3.2
+        },
+        "densityValue": {
+         "unit": "mm",
+         "value": 1.8
+        },
+        "preset": "spl2",
+        "enabled": true
+       },
+       "microIslandSettings": {
+        "enabled": true,
+        "volumeThreshold": {
+         "value": 0.01,
+         "unit": "mm3"
+        },
+        "heightThreshold": {
+         "value": 0.08,
+         "unit": "mm"
+        }
+       }
+      },
+      "secondary": {
+       "smallSecondarySettings": {
+        "enabled": true,
+        "densityValue": {
+         "unit": "mm",
+         "value": 1.8
+        },
+        "height": {
+         "unit": "mm",
+         "value": 1.5
+        },
+        "minVolume": {
+         "unit": "mm3",
+         "value": 0.1
+        },
+        "preset": "spl0"
+       },
+       "mediumSecondarySettings": {
+        "enabled": true,
+        "densityValue": {
+         "unit": "mm",
+         "value": 1.8
+        },
+        "height": {
+         "unit": "mm",
+         "value": 2.4
+        },
+        "minVolume": {
+         "unit": "mm3",
+         "value": 7
+        },
+        "preset": "spl1"
+       },
+       "largeSecondarySettings": {
+        "enabled": true,
+        "densityValue": {
+         "unit": "mm",
+         "value": 1.8
+        },
+        "height": {
+         "unit": "mm",
+         "value": 3.2
+        },
+        "minVolume": {
+         "unit": "mm3",
+         "value": 12
+        },
+        "preset": "spl2"
+       },
+       "angleThreshold": 20
+      },
+      "overhang": {
+       "largeOverhangPreset": {
+        "preset": "spl2",
+        "minSupportedVolume": {
+         "unit": "mm3",
+         "value": 2000
+        },
+        "minSpacing": {
+         "unit": "mm",
+         "value": 1.8
+        },
+        "maxSpacing": {
+         "unit": "mm",
+         "value": 3.3
+        }
+       },
+       "enabled": true,
+       "densityValue": {
+        "unit": "mm",
+        "value": 3.3
+       },
+       "ignoreOverhangUnderDegree": 40,
+       "smallOverhangPreset": {
+        "preset": "spl0",
+        "minSupportedVolume": {
+         "unit": "mm3",
+         "value": 0
+        },
+        "minSpacing": {
+         "unit": "mm",
+         "value": 1.8
+        },
+        "maxSpacing": {
+         "unit": "mm",
+         "value": 3.3
+        }
+       },
+       "minSpacing": {
+        "unit": "mm",
+        "value": 1.8
+       },
+       "mediumOverhangPreset": {
+        "preset": "spl1",
+        "minSupportedVolume": {
+         "unit": "mm3",
+         "value": 1000
+        },
+        "minSpacing": {
+         "unit": "mm",
+         "value": 1.8
+        },
+        "maxSpacing": {
+         "unit": "mm",
+         "value": 3.3
+        }
+       },
+       "minArea": {
+        "unit": "mm2",
+        "value": 1.7
+       },
+       "maxSpacing": {
+        "unit": "mm",
+        "value": 3.3
+       },
+       "preset": "spl1"
+      },
+      "stabilization": {
+       "enabled": true,
+       "densityValue": {
+        "unit": "mm",
+        "value": 7.9
+       },
+       "preset": "spl3",
+       "minArea": {
+        "unit": "mm2",
+        "value": 3.4
+       },
+       "angleThreshold": 10
+      },
+      "misc": {
+       "autobracing": true,
+       "checkMiniEnable": true,
+       "checkMiniSupportsSize": {
+        "value": 0.8,
+        "unit": "mm"
+       },
+       "gridSize": {
+        "value": 5,
+        "unit": "mm"
+       },
+       "checkMiniSupportsRatio": 0.8,
+       "searchForGround": {
+        "value": 20,
+        "unit": "mm"
+       },
+       "checkMiniSupportsHeight": {
+        "value": 1,
+        "unit": "mm"
+       },
+       "bracingPresetId": "bp0",
+       "snapToGrid": true,
+       "foundationType": "triangle",
+       "foundationEnabled": true,
+       "checkMiniSupportsResolution": 4,
+       "supportDistributionSpacing": {
+        "value": 0,
+        "unit": "mm"
+       },
+       "autoliftDistanceToGround": {
+        "value": 5,
+        "unit": "mm"
+       },
+       "useMiniSupport": false,
+       "onlyOnGround": false,
+       "autoparent": false,
+       "autolift": true,
+       "miniSupportMode": "FULL"
+      }
+     }
+    },
+    "allIds": [
+     "asp0"
+    ],
+    "selectedId": "asp0"
+   },
+   "exportableHoleInPlace": true,
+   "mustSavePrinter": true,
+   "keyboardManagerPaused": false,
+   "export": {
+    "rotateObject": true
+   },
+   "themeEditor": {
+    "minimas": {
+     "color": "#FF0000",
+     "selectedColor": "#FFFFFF"
+    },
+    "preview": {
+     "rangeIslandColor": "#ff2525",
+     "rangeSelectedIslandColor": "#FFBBBB"
+    },
+    "objects": {
+     "overhangColor1": "#ffe600",
+     "overhangColor2": "#fab505",
+     "overhangAsColor1": "#FF0000"
+    }
+   },
+   "configuration": {
+    "infill": false
+   },
+   "themeUpdatedAt3d": 1792055829114,
+   "wilson": {
+    "categories": [
+     {
+      "name": "Library",
+      "enable": true
+     },
+     {
+      "name": "FileTools",
+      "enable": true
+     },
+     {
+      "name": "GoogleAnalytics",
+      "enable": true
+     },
+     {
+      "name": "LycheeFileManager",
+      "enable": true
+     },
+     {
+      "name": "LicenseManager",
+      "enable": true
+     },
+     {
+      "name": "Authenticator",
+      "enable": true
+     },
+     {
+      "name": "Supports",
+      "enable": true
+     },
+     {
+      "name": "Autosupport",
+      "enable": true
+     },
+     {
+      "name": "URLProtocol",
+      "enable": true
+     }
+    ],
+    "actions": false,
+    "actionsStack": false,
+    "writeInFiles": false,
+    "timerLibrary": false
+   },
+   "offerSave": true,
+   "realTimeExportableHole": true,
+   "saveOnCloud": true,
+   "exportApplyHoles": true,
+   "themeUpdatedAtUi": 1792055829114,
+   "batch": {
+    "msla": {
+     "autoSupport": {
+      "enabled": false,
+      "algorithm": "minimaAndHoverhang",
+      "density": "supported",
+      "presets": "supportMedium",
+      "gridEnabled": false,
+      "gridStep": 5
+     },
+     "output": {
+      "path": null,
+      "ext": ".lys"
+     },
+     "generateReport": true,
+     "scale": {
+      "enabled": false,
+      "recalculateSupports": true,
+      "value": 100
+     },
+     "input": {
+      "path": []
+     },
+     "lift": {
+      "enabled": false,
+      "value": 5
+     },
+     "inputMode": "files",
+     "repair": {
+      "enabled": false
+     },
+     "slicing": {
+      "enabled": false
+     },
+     "suffix": {
+      "enabled": false,
+      "value": ""
+     },
+     "objectNote": {
+      "enabled": false,
+      "text": "",
+      "owner": "",
+      "pseudo": "",
+      "passkey": "",
+      "locked": false
+     },
+     "optimizeSupport": {
+      "enabled": false
+     },
+     "prefix": {
+      "enabled": false,
+      "value": ""
+     },
+     "hollowing": {
+      "enabled": false,
+      "quality": 1,
+      "thickness": 2
+     },
+     "autoOrient": {
+      "enabled": false
+     },
+     "island": {
+      "enabled": false,
+      "accuracy": "normal"
+     },
+     "rotate": {
+      "enabled": false,
+      "x": 0,
+      "y": 0,
+      "z": 0
+     },
+     "raft": {
+      "enabled": false
+     },
+     "bracingSupport": {
+      "enabled": false
+     }
+    },
+    "fdm": {
+     "autoSupport": {
+      "enabled": false,
+      "algorithm": "minimaAndHoverhang",
+      "density": "supported",
+      "presets": "supportMedium"
+     },
+     "output": {
+      "path": null,
+      "ext": ".lys"
+     },
+     "generateReport": true,
+     "scale": {
+      "enabled": false,
+      "recalculateSupports": true,
+      "value": 100
+     },
+     "input": {
+      "path": []
+     },
+     "lift": {
+      "enabled": false,
+      "value": 5
+     },
+     "inputMode": "files",
+     "repair": {
+      "enabled": false
+     },
+     "slicing": {
+      "enabled": false
+     },
+     "suffix": {
+      "enabled": false,
+      "value": ""
+     },
+     "objectNote": {
+      "enabled": false,
+      "text": "",
+      "owner": "",
+      "pseudo": "",
+      "passkey": "",
+      "locked": false
+     },
+     "optimizeSupport": {
+      "enabled": false
+     },
+     "prefix": {
+      "enabled": false,
+      "value": ""
+     },
+     "hollowing": {
+      "enabled": false,
+      "quality": 1,
+      "thickness": 2
+     },
+     "autoOrient": {
+      "enabled": false
+     },
+     "island": {
+      "enabled": false,
+      "accuracy": "normal"
+     },
+     "rotate": {
+      "enabled": false,
+      "x": 0,
+      "y": 0,
+      "z": 0
+     },
+     "raft": {
+      "enabled": false
+     },
+     "bracingSupport": {
+      "enabled": false
+     }
+    }
+   },
+   "library": {
+    "cacheLocation": "",
+    "cacheSize": 2000
+   },
+   "defaultObjectOutsideNewPlate": "ASK",
+   "spector": false,
+   "paint": {
+    "mode": 1,
+    "radius": 2,
+    "angle": 30,
+    "mouseMovePreview": true,
+    "mirror": {
+     "enabled": false,
+     "local": false
+    }
+   },
+   "offerSaveInterval": {
+    "value": 5,
+    "unit": "min"
+   },
+   "mustSaveResin": true
+  },
+  "supports": {
+   "present": {
+    "byId": {},
+    "allIds": [],
+    "changedIds": [],
+    "tags": {
+     "allIds": [],
+     "byId": {}
+    }
+   }
+  },
+  "minimas": {
+   "present": {
+    "byId": {},
+    "allIds": []
+   }
+  },
+  "hollowBlockers": {
+   "present": {
+    "byId": {},
+    "allIds": []
+   }
+  },
+  "suctionCups": {
+   "present": {
+    "byId": {},
+    "allIds": []
+   }
+  },
+  "isBackup": false,
+  "override": {
+   "fdm": {
+    "printer": {
+     "type": "",
+     "settings": {}
+    },
+    "profile": {},
+    "scene": {}
+   },
+   "msla": {
+    "printer": {
+     "type": "",
+     "settings": {}
+    },
+    "profile": {},
+    "scene": {}
+   },
+   "selected": [
+    "sliceHeight",
+    "firstSliceHeight",
+    "sliceFillType",
+    "sliceFillSparse",
+    "sliceTopLayers",
+    "sliceBottomLayers",
+    "sliceShells",
+    "outputAdhesionType",
+    "outputRaftSpacing",
+    "outputRaftOffset",
+    "outputSkirtCount",
+    "outputBrimOffset",
+    "outputBrimCount"
+   ]
+  },
+  "resins": {
+   "selectedId": "r2",
+   "byId": {
+    "r1": {
+     "normalLayerLightOffDelay": {
+      "unit": "s",
+      "value": 0
+     },
+     "tiltAreaThreshold": {
+      "unit": "%",
+      "value": 35
+     },
+     "burnLayerTimeValue": {
+      "value": 10,
+      "unit": "s"
+     },
+     "tiltUpInitSpeedA": {
+      "unit": "µ-steps/s",
+      "value": 400
+     },
+     "towerSpeedA": {
+      "unit": "mm/s",
+      "value": 22
+     },
+     "tiltUpInitSpeedB": {
+      "value": 400,
+      "unit": "µ-steps/s"
+     },
+     "color": "Default",
+     "delayAfterExposeA": {
+      "unit": "s",
+      "value": 0
+     },
+     "towerSpeedB": {
+      "value": 22,
+      "unit": "mm/s"
+     },
+     "slowSection": true,
+     "normalLayerCompensation": {
+      "value": 0,
+      "unit": "mm"
+     },
+     "burnLayerPwm": 100,
+     "delayAfterExposeB": {
+      "value": 0,
+      "unit": "s"
+     },
+     "normalLayerZLiftDistanceTSMC": {
+      "unit": "mm",
+      "value": 0
+     },
+     "compensationUseGreyValue": false,
+     "tiltUpFinishSpeedA": {
+      "unit": "µ-steps/s",
+      "value": 400
+     },
+     "tiltUpOffsetStepsA": {
+      "value": 0,
+      "unit": "µ-steps"
+     },
+     "tiltUpFinishSpeedB": {
+      "unit": "µ-steps/s",
+      "value": 400
+     },
+     "burnLayerDecreasingNumber": 6,
+     "minVersion": "6.0.0",
+     "tiltUpOffsetStepsB": {
+      "value": 0,
+      "unit": "µ-steps"
+     },
+     "normalLayerZRetractDistance": {
+      "unit": "mm",
+      "value": 0
+     },
+     "nanoDLPPrinter": null,
+     "normalLayerBottomSpeedTSMC": {
+      "unit": "mm/m",
+      "value": 0
+     },
+     "normalLayerLiftSpeedTSMC": {
+      "unit": "mm/m",
+      "value": 0
+     },
+     "brand": "Default",
+     "normalLayerWaitAfterLift": {
+      "value": 0,
+      "unit": "s"
+     },
+     "burnLayerWaitAfterPrint": {
+      "unit": "s",
+      "value": 0
+     },
+     "burnLayerLightOffDelay": {
+      "value": 0,
+      "unit": "s"
+     },
+     "tiltDownInitSpeedA": {
+      "unit": "µ-steps/s",
+      "value": 400
+     },
+     "burnLayerHeight": {
+      "value": 50,
+      "unit": "um"
+     },
+     "price": {
+      "unit": "USD",
+      "value": 0
+     },
+     "supportCompensation": false,
+     "tiltUpOffsetDelayA": {
+      "unit": "s",
+      "value": 0
+     },
+     "tiltDownInitSpeedB": {
+      "unit": "µ-steps/s",
+      "value": 400
+     },
+     "tiltUpOffsetDelayB": {
+      "value": 0,
+      "unit": "s"
+     },
+     "liftRetractEnabled": false,
+     "name": "Default",
+     "burnLayerNumber": 4,
+     "official": true,
+     "burnSupportsExposurePercent": 20,
+     "dbCode": "r|esat4u16k|default|default|default|50",
+     "slowSectionHeight": {
+      "unit": "um",
+      "value": 250
+     },
+     "tiltDownFinishSpeedA": {
+      "value": 400,
+      "unit": "µ-steps/s"
+     },
+     "tiltDownOffsetStepsA": {
+      "unit": "µ-steps",
+      "value": 0
+     },
+     "burnLayerZLiftDistanceTSMC": {
+      "value": 0,
+      "unit": "mm"
+     },
+     "useTiltBelow": false,
+     "tiltDownFinishSpeedB": {
+      "value": 400,
+      "unit": "µ-steps/s"
+     },
+     "priceUnit": {
+      "value": 1,
+      "unit": "l"
+     },
+     "tiltDownOffsetStepsB": {
+      "value": 0,
+      "unit": "µ-steps"
+     },
+     "normalLayerCompensationGreyValue": {
+      "unit": "%",
+      "value": 0
+     },
+     "updatedAt": 1792048265018,
+     "burnSupportsEnabled": false,
+     "burnLayerLiftSpeedTSMC": {
+      "unit": "mm/m",
+      "value": 0
+     },
+     "nanoDLPId": null,
+     "burnLayerBottomSpeedTSMC": {
+      "unit": "mm/m",
+      "value": 0
+     },
+     "normalLayerWaitBeforePrint": {
+      "unit": "s",
+      "value": 1
+     },
+     "tiltDownOffsetDelayA": {
+      "value": 0,
+      "unit": "s"
+     },
+     "normalLayerWaitAfterPrint": {
+      "unit": "s",
+      "value": 0
+     },
+     "normalLayerZLiftDistance": {
+      "unit": "mm",
+      "value": 0
+     },
+     "burnLayerWaitAfterLift": {
+      "unit": "s",
+      "value": 0
+     },
+     "dbUpdatedAt": null,
+     "waitingModeIsLightOffDelay": false,
+     "tiltDownOffsetDelayB": {
+      "value": 0,
+      "unit": "s"
+     },
+     "normalLayerHeight": {
+      "value": 50,
+      "unit": "um"
+     },
+     "normalLayerBottomSpeed": {
+      "unit": "mm/m",
+      "value": 0
+     },
+     "normalLayerLiftSpeed": {
+      "value": 0,
+      "unit": "mm/m"
+     },
+     "burnLayerZRetractDistanceTSMC": {
+      "unit": "mm",
+      "value": 0
+     },
+     "kind": "MSLA",
+     "tiltDownCyclesA": 1,
+     "burnLayerExposureTime": {
+      "unit": "s",
+      "value": 25,
+      "percent": 100
+     },
+     "slowSectionZLiftDistance": {
+      "value": 5,
+      "unit": "mm"
+     },
+     "burnLayerCompensationGreyValue": {
+      "unit": "%",
+      "value": 0
+     },
+     "tiltUpDelayA": {
+      "value": 0,
+      "unit": "s"
+     },
+     "tiltDownCyclesB": 1,
+     "burnLayerWaitBeforePrint": {
+      "unit": "s",
+      "value": 15
+     },
+     "normalLayerTime": false,
+     "tiltUpDelayB": {
+      "unit": "s",
+      "value": 0
+     },
+     "shrinkScaleX": {
+      "unit": "%",
+      "value": 100
+     },
+     "burnLayerZLiftDistance": {
+      "value": 0,
+      "unit": "mm"
+     },
+     "slowSectionBottomSpeed": {
+      "unit": "mm/m",
+      "value": 40
+     },
+     "slowSectionLiftSpeed": {
+      "value": 90,
+      "unit": "mm/m"
+     },
+     "shrinkScaleY": {
+      "value": 100,
+      "unit": "%"
+     },
+     "useTiltAbove": false,
+     "shrinkScaleZ": {
+      "unit": "%",
+      "value": 100
+     },
+     "normalLayerTimeValue": {
+      "unit": "s",
+      "value": 10
+     },
+     "burnLayerLiftSpeed": {
+      "value": 0,
+      "unit": "mm/m"
+     },
+     "burnLayerBottomSpeed": {
+      "unit": "mm/m",
+      "value": 0
+     },
+     "type": "esat4u16k",
+     "towerHopHeightA": {
+      "value": 0,
+      "unit": "mm"
+     },
+     "normalLayerZRetractDistanceTSMC": {
+      "unit": "mm",
+      "value": 0
+     },
+     "id": "r1",
+     "createdAt": 1737383912465,
+     "towerHopHeightB": {
+      "unit": "mm",
+      "value": 0
+     },
+     "delayBeforeExposeA": {
+      "unit": "s",
+      "value": 3
+     },
+     "tiltUpCyclesA": 1,
+     "burnLayerCompensation": {
+      "unit": "mm",
+      "value": 0
+     },
+     "normalLayerPwm": 100,
+     "slowSectionBurnLayerZLiftDistance": {
+      "value": 0,
+      "unit": "mm"
+     },
+     "delayBeforeExposeB": {
+      "value": 3,
+      "unit": "s"
+     },
+     "tiltUpCyclesB": 1,
+     "burnLayerDecreasing": false,
+     "tiltDownDelayA": {
+      "value": 0,
+      "unit": "s"
+     },
+     "tiltDownDelayB": {
+      "value": 0,
+      "unit": "s"
+     },
+     "normalLayerExposureTime": {
+      "value": 2,
+      "unit": "s",
+      "percent": 100
+     },
+     "isTSMCOn": true,
+     "burnLayerZRetractDistance": {
+      "unit": "mm",
+      "value": 0
+     },
+     "createdBy": "ab2212c2-45db-4798-a248-62f78073cad5",
+     "comment": "official"
+    },
+    "r2": {
+     "normalLayerLightOffDelay": {
+      "unit": "s",
+      "value": 0
+     },
+     "tiltAreaThreshold": {
+      "unit": "%",
+      "value": 35
+     },
+     "burnLayerTimeValue": {
+      "value": 10,
+      "unit": "s"
+     },
+     "tiltUpInitSpeedA": {
+      "unit": "µ-steps/s",
+      "value": 400
+     },
+     "towerSpeedA": {
+      "unit": "mm/s",
+      "value": 22
+     },
+     "tiltUpInitSpeedB": {
+      "value": 400,
+      "unit": "µ-steps/s"
+     },
+     "color": "Light Purple",
+     "delayAfterExposeA": {
+      "unit": "s",
+      "value": 0
+     },
+     "towerSpeedB": {
+      "value": 22,
+      "unit": "mm/s"
+     },
+     "slowSection": true,
+     "normalLayerCompensation": {
+      "value": -0.03,
+      "unit": "mm"
+     },
+     "burnLayerPwm": 100,
+     "delayAfterExposeB": {
+      "value": 0,
+      "unit": "s"
+     },
+     "normalLayerZLiftDistanceTSMC": {
+      "unit": "mm",
+      "value": 0
+     },
+     "compensationUseGreyValue": false,
+     "tiltUpFinishSpeedA": {
+      "unit": "µ-steps/s",
+      "value": 400
+     },
+     "tiltUpOffsetStepsA": {
+      "value": 0,
+      "unit": "µ-steps"
+     },
+     "tiltUpFinishSpeedB": {
+      "unit": "µ-steps/s",
+      "value": 400
+     },
+     "burnLayerDecreasingNumber": 5,
+     "minVersion": "7.0.0",
+     "tiltUpOffsetStepsB": {
+      "value": 0,
+      "unit": "µ-steps"
+     },
+     "normalLayerZRetractDistance": {
+      "unit": "mm",
+      "value": 0
+     },
+     "nanoDLPPrinter": null,
+     "normalLayerBottomSpeedTSMC": {
+      "unit": "mm/m",
+      "value": 0
+     },
+     "normalLayerLiftSpeedTSMC": {
+      "unit": "mm/m",
+      "value": 0
+     },
+     "brand": "Formlabs",
+     "normalLayerWaitAfterLift": {
+      "value": 0,
+      "unit": "s"
+     },
+     "burnLayerWaitAfterPrint": {
+      "unit": "s",
+      "value": 0.2
+     },
+     "burnLayerLightOffDelay": {
+      "value": 0,
+      "unit": "s"
+     },
+     "tiltDownInitSpeedA": {
+      "unit": "µ-steps/s",
+      "value": 400
+     },
+     "burnLayerHeight": {
+      "value": 30,
+      "unit": "um"
+     },
+     "price": {
+      "unit": "USD",
+      "value": 0
+     },
+     "supportCompensation": false,
+     "tiltUpOffsetDelayA": {
+      "unit": "s",
+      "value": 0
+     },
+     "tiltDownInitSpeedB": {
+      "unit": "µ-steps/s",
+      "value": 400
+     },
+     "tiltUpOffsetDelayB": {
+      "value": 0,
+      "unit": "s"
+     },
+     "liftRetractEnabled": false,
+     "name": "True Cast",
+     "burnLayerNumber": 10,
+     "official": true,
+     "burnSupportsExposurePercent": 20,
+     "dbCode": "r|esat4u16k|formlabs|true_cast|light_purple|30",
+     "slowSectionHeight": {
+      "unit": "um",
+      "value": 250
+     },
+     "tiltDownFinishSpeedA": {
+      "value": 400,
+      "unit": "µ-steps/s"
+     },
+     "tiltDownOffsetStepsA": {
+      "unit": "µ-steps",
+      "value": 0
+     },
+     "burnLayerZLiftDistanceTSMC": {
+      "value": 0,
+      "unit": "mm"
+     },
+     "useTiltBelow": false,
+     "tiltDownFinishSpeedB": {
+      "value": 400,
+      "unit": "µ-steps/s"
+     },
+     "priceUnit": {
+      "value": 0.5,
+      "unit": "l"
+     },
+     "tiltDownOffsetStepsB": {
+      "value": 0,
+      "unit": "µ-steps"
+     },
+     "normalLayerCompensationGreyValue": {
+      "unit": "%",
+      "value": 0
+     },
+     "updatedAt": 1792048265018,
+     "burnSupportsEnabled": false,
+     "burnLayerLiftSpeedTSMC": {
+      "unit": "mm/m",
+      "value": 0
+     },
+     "nanoDLPId": null,
+     "burnLayerBottomSpeedTSMC": {
+      "unit": "mm/m",
+      "value": 0
+     },
+     "normalLayerWaitBeforePrint": {
+      "unit": "s",
+      "value": 0.5
+     },
+     "tiltDownOffsetDelayA": {
+      "value": 0,
+      "unit": "s"
+     },
+     "normalLayerWaitAfterPrint": {
+      "unit": "s",
+      "value": 0.2
+     },
+     "normalLayerZLiftDistance": {
+      "unit": "mm",
+      "value": 0
+     },
+     "burnLayerWaitAfterLift": {
+      "unit": "s",
+      "value": 0
+     },
+     "dbUpdatedAt": null,
+     "waitingModeIsLightOffDelay": false,
+     "tiltDownOffsetDelayB": {
+      "value": 0,
+      "unit": "s"
+     },
+     "normalLayerHeight": {
+      "value": 30,
+      "unit": "um"
+     },
+     "normalLayerBottomSpeed": {
+      "unit": "mm/m",
+      "value": 0
+     },
+     "normalLayerLiftSpeed": {
+      "value": 0,
+      "unit": "mm/m"
+     },
+     "burnLayerZRetractDistanceTSMC": {
+      "unit": "mm",
+      "value": 0
+     },
+     "kind": "MSLA",
+     "tiltDownCyclesA": 1,
+     "burnLayerExposureTime": {
+      "unit": "s",
+      "value": 33,
+      "percent": 100
+     },
+     "slowSectionZLiftDistance": {
+      "value": 5,
+      "unit": "mm"
+     },
+     "burnLayerCompensationGreyValue": {
+      "unit": "%",
+      "value": 0
+     },
+     "tiltUpDelayA": {
+      "value": 0,
+      "unit": "s"
+     },
+     "tiltDownCyclesB": 1,
+     "burnLayerWaitBeforePrint": {
+      "unit": "s",
+      "value": 2
+     },
+     "normalLayerTime": false,
+     "tiltUpDelayB": {
+      "unit": "s",
+      "value": 0
+     },
+     "shrinkScaleX": {
+      "unit": "%",
+      "value": 100
+     },
+     "burnLayerZLiftDistance": {
+      "value": 0,
+      "unit": "mm"
+     },
+     "slowSectionBottomSpeed": {
+      "unit": "mm/m",
+      "value": 40
+     },
+     "slowSectionLiftSpeed": {
+      "value": 90,
+      "unit": "mm/m"
+     },
+     "shrinkScaleY": {
+      "value": 100,
+      "unit": "%"
+     },
+     "useTiltAbove": false,
+     "shrinkScaleZ": {
+      "unit": "%",
+      "value": 100
+     },
+     "normalLayerTimeValue": {
+      "unit": "s",
+      "value": 10
+     },
+     "burnLayerLiftSpeed": {
+      "value": 0,
+      "unit": "mm/m"
+     },
+     "burnLayerBottomSpeed": {
+      "unit": "mm/m",
+      "value": 0
+     },
+     "type": "esat4u16k",
+     "towerHopHeightA": {
+      "value": 0,
+      "unit": "mm"
+     },
+     "normalLayerZRetractDistanceTSMC": {
+      "unit": "mm",
+      "value": 0
+     },
+     "id": "r2",
+     "createdAt": 1750342595065,
+     "towerHopHeightB": {
+      "unit": "mm",
+      "value": 0
+     },
+     "delayBeforeExposeA": {
+      "unit": "s",
+      "value": 3
+     },
+     "tiltUpCyclesA": 1,
+     "burnLayerCompensation": {
+      "unit": "mm",
+      "value": 0
+     },
+     "normalLayerPwm": 100,
+     "slowSectionBurnLayerZLiftDistance": {
+      "value": 0,
+      "unit": "mm"
+     },
+     "delayBeforeExposeB": {
+      "value": 3,
+      "unit": "s"
+     },
+     "tiltUpCyclesB": 1,
+     "burnLayerDecreasing": false,
+     "tiltDownDelayA": {
+      "value": 0,
+      "unit": "s"
+     },
+     "tiltDownDelayB": {
+      "value": 0,
+      "unit": "s"
+     },
+     "normalLayerExposureTime": {
+      "value": 7.5,
+      "unit": "s",
+      "percent": 100
+     },
+     "isTSMCOn": true,
+     "burnLayerZRetractDistance": {
+      "unit": "mm",
+      "value": 0
+     },
+     "createdBy": "ab2212c2-45db-4798-a248-62f78073cad5",
+     "comment": "official"
+    }
+   },
+   "allIds": [
+    "r1",
+    "r2"
+   ]
+  },
+  "autosupportPoint": {
+   "present": {
+    "byId": {},
+    "allIds": []
+   }
+  },
+  "holes": {
+   "present": {
+    "byId": {},
+    "allIds": []
+   }
+  },
+  "objects": {
+   "present": {
+    "byId": {},
+    "allIds": []
+   }
+  },
+  "kind": {
+   "current": "MSLA",
+   "lastMSLAPrinter": "p1",
+   "lastFDMPrinter": null
+  },
+  "appVersion": "7.6.6",
+  "version": 4,
+  "printers": {
+   "selectedId": "p1",
+   "byId": {
+    "p1": {
+     "cameraRotate": 0,
+     "wifiName": null,
+     "printTimeLeft": -1,
+     "gCodeHeader": ";",
+     "printDuration": -1,
+     "webTab": false,
+     "printingTotalLayer": -1,
+     "mod": "",
+     "printingProgress": -1,
+     "usbSpeed": 115200,
+     "defaultResin": null,
+     "connexionAuthorized": true,
+     "usbPort": null,
+     "gCodeAfterPrint": "",
+     "freeInTrial": false,
+     "maskState": {
+      "numWidth": 12,
+      "numHeight": 7,
+      "blur": 10,
+      "defaultValue": 100
+     },
+     "gCodeSubLayer": ";",
+     "resWidth": 15120,
+     "minVersion": "7.2.0",
+     "overhang": 45,
+     "gCodeEnd": ";",
+     "padLayerNumber": 1,
+     "resHeight": 6230,
+     "printingStatus": 0,
+     "maskUpdateAt": 0,
+     "lastExtension": "",
+     "firstLayerNumber": 0,
+     "defaultWifiExt": "GOO_V3",
+     "name": "Elegoo Saturn 4 Ultra 16K",
+     "dbCode": "p|esat4u16k",
+     "modName": null,
+     "printingCurrentLayer": -1,
+     "gCodeStart": ";",
+     "updatedAt": 1792048265018,
+     "printingType": "chituV3",
+     "wifiType": "chituV3",
+     "wifiUUID": null,
+     "dbUpdatedAt": null,
+     "maskPath": "",
+     "tiltCompatible": false,
+     "printableX": {
+      "value": 211.68,
+      "unit": "mm"
+     },
+     "gCodeKill": ";",
+     "lastPeripheral": "computer",
+     "hiddenTransitionLayer": 0,
+     "printableY": {
+      "value": 118.37,
+      "unit": "mm"
+     },
+     "lastSelectedResin": "r2",
+     "printOnDualScreen": false,
+     "maxVersion": "",
+     "wifiConnected": false,
+     "kind": "MSLA",
+     "export": {
+      "format": null,
+      "dddFormat": null
+     },
+     "printing": false,
+     "maskEnabled": false,
+     "plateformFile": "",
+     "fileChecking": false,
+     "x": {
+      "value": 211.68,
+      "unit": "mm"
+     },
+     "multiLayerCompatibility": false,
+     "resX": {
+      "value": 14,
+      "unit": "um"
+     },
+     "y": {
+      "value": 118.37,
+      "unit": "mm"
+     },
+     "mirrorX": false,
+     "resY": {
+      "value": 19,
+      "unit": "um"
+     },
+     "z": {
+      "value": 220,
+      "unit": "mm"
+     },
+     "mirrorY": true,
+     "gCodeBeforePrint": "",
+     "type": "esat4u16k",
+     "id": "p1",
+     "createdAt": 1737382062295,
+     "rotate": 0,
+     "wifiIp": null,
+     "printingFilename": "",
+     "gCodeLayer": ";",
+     "usbDisplay": null,
+     "defaultUSBExt": "GOO_V3",
+     "extension": "",
+     "rtspStream": null,
+     "gcodeGenerator": false
+    }
+   },
+   "allIds": [
+    "p1"
+   ]
+  },
+  "library": {
+   "common": {
+    "defaultURL": "https://libview.mango3d.net",
+    "ready": true,
+    "message": "",
+    "lastUrlVisited": null
+   }
+  },
+  "plates": {
+   "present": {
+    "byId": {
+     "pl0": {
+      "id": "pl0",
+      "visible": true,
+      "name": "",
+      "size": {
+       "x": 211.68,
+       "y": 118.37,
+       "z": 220
+      },
+      "isVirtual": false,
+      "index": 0,
+      "position": {
+       "x": 0,
+       "y": 0,
+       "z": 0
+      }
+     }
+    },
+    "allIds": [
+     "pl0"
+    ]
+   }
+  },
+  "originalMokName": null,
+  "menus": {
+   "common": {
+    "personalView": {
+     "1": null,
+     "2": null,
+     "3": null,
+     "4": null
+    }
+   }
+  },
+  "lysFeatureFlags": {
+   "supportSettingsHash": {
+    "trad": null,
+    "minVersion": "6.0.0.00.0"
+   }
+  }
+ },
+ "object": {
+  "isOnScene": true,
+  "hasSuctionCup": false,
+  "autoHoles": {
+   "numberOfHolesByPockets": 3,
+   "holesDiameter": 2,
+   "holesSpacing": 5
+  },
+  "supportMirrorWorld": false,
+  "loaded": true,
+  "hasMinima": false,
+  "formerCenter": {
+   "x": 0,
+   "y": 0,
+   "z": 0,
+   "updatedAt": 0
+  },
+  "isDuplicateFromId": null,
+  "dimension": {
+   "x": 5.6609954833984375,
+   "y": 17.963851928710938,
+   "z": 17.96417236328125
+  },
+  "formerDifferentFromCenter": true,
+  "restrictions": {
+   "proSlicingOnly": false,
+   "no3dExportable": false
+  },
+  "needUpdateSuctionCup": true,
+  "hollowBlockers": [],
+  "position": {
+   "x": 0,
+   "y": 0,
+   "z": 4
+  },
+  "updatedHollowVoxelsAt": 0,
+  "isHole": false,
+  "scale": {
+   "x": 1,
+   "y": 1,
+   "z": 1
+  },
+  "isSupportGrid": false,
+  "booleanMode": "none",
+  "name": "",
+  "hasHollowing2D": true,
+  "supportsGridGap": 5,
+  "isCopiedObject": false,
+  "repair": {
+   "revertNormal": false,
+   "computeNormal": false,
+   "fillHoles": false,
+   "needModal": false,
+   "fillHoleParameters": {
+    "deleteIsolatedSurfaces": false,
+    "isolatedSurfaceThreshold": 1.5,
+    "reverseMisorientedSurfaces": true,
+    "deleteInvisibleSurfaces": true,
+    "fillHoles": true,
+    "nmaxPass": 16,
+    "maxGroupsCount": 512,
+    "updatedAt": 0
+   },
+   "repairStats": {
+    "invalidFacesCount": 0,
+    "duplicatedFacesCount": 0,
+    "invisibleFacesCount": 0,
+    "deletedFacesCount": 0,
+    "reorientedFacesCount": 0,
+    "closedHolesCount": 0,
+    "borderEdgesSolvedCount": 0,
+    "nonManifoldEdgesSolvedCount": 0,
+    "nonOrientableEdgesSolvedCount": 0
+   },
+   "updatedAt": 1777446848584
+  },
+  "supportMirror": "",
+  "plateId": "pl0",
+  "visible": true,
+  "note": {
+   "text": "",
+   "owner": "",
+   "pseudo": "",
+   "passkey": "",
+   "locked": false
+  },
+  "hollowing": {
+   "enabled": false,
+   "pocketDetectionMinPocketVoxels": 0.01,
+   "infillInterval": 5,
+   "updatedAt": 1777446844550,
+   "pocketDetection": false,
+   "pocketDetectionMinPocketSide": 0.01,
+   "wallPrecision": 1,
+   "useVoxels": false,
+   "pocketDetectionRemoveBelowHoles": true,
+   "wallSmooth": 0.1,
+   "infillEnabled": false,
+   "pocketDetectionWithoutHoles": false,
+   "outer": 2.5
+  },
+  "foundation": {
+   "size": 1,
+   "enabled": false,
+   "zLimit": 0,
+   "scale": 100,
+   "wall": 1,
+   "round": 1,
+   "visible": true,
+   "angle": 200,
+   "concavity": 10,
+   "extraWall": 1,
+   "type": "vectorielWall",
+   "precision": 0.5,
+   "baseSupport": true
+  },
+  "properties": {
+   "size": 79.857734,
+   "lyId": "o1",
+   "relative": "",
+   "hash": "",
+   "updatedAt": 1777446848533,
+   "watch": false,
+   "lyPath": "",
+   "isMngo": true,
+   "absolute": "",
+   "file": ""
+  },
+  "holes": [],
+  "initialized": true,
+  "center": {
+   "x": 0,
+   "y": 0,
+   "z": 0,
+   "updatedAt": 0
+  },
+  "supportsBase": [],
+  "updatedHollowBlockersAt": 0,
+  "supportGridGapValidate": true,
+  "supportsTip": [],
+  "type": "file",
+  "library": {
+   "libGeoUuid": "",
+   "libGeoRenderState": "dataless",
+   "libGeoDataLess": {
+    "width": 10,
+    "height": 10,
+    "depth": 10
+   },
+   "libGeoEtag": ""
+  },
+  "id": "o1",
+  "isOperationObject": false,
+  "rotation": {
+   "x": 0,
+   "y": -10,
+   "z": -90
+  },
+  "stats": {
+   "numHoles": 0,
+   "hasStructuralErrors": false,
+   "manifold": true,
+   "polyCount": 1597192,
+   "vertexCount": 799192,
+   "analyzeStats": {
+    "numHoles": 0,
+    "isManifold": true,
+    "borderCount": 0,
+    "nonManifoldsCount": 0,
+    "nonOrientablesCount": 0
+   }
+  }
+ },
+ "support": {
+  "isBaseTip": false,
+  "objectIdTip": "o1",
+  "tipNormal": {
+   "x": -0.17752400950530425,
+   "y": -0.6379166633012882,
+   "z": -0.7493647688086971
+  },
+  "newTipNormal": null,
+  "settings": {
+   "adaptiveBase": false,
+   "tip": {
+    "type": "cone",
+    "pointDiameter": 0.2,
+    "penetration": 0,
+    "diameter": 0.7,
+    "length": 1.0491520780388874,
+    "breakPoint": 0,
+    "angle": 100
+   },
+   "base": {
+    "type": "cylinder",
+    "diameter": 3.5,
+    "length": 0.175,
+    "angle": 0,
+    "joinDiameter": 0.7,
+    "joinLength": 0.5,
+    "joinCone": 0.89
+   },
+   "baseTip": {
+    "type": "cone",
+    "pointDiameter": 0.2,
+    "penetration": 0,
+    "diameter": 0.7,
+    "length": 6.938404833285688,
+    "breakPoint": 0,
+    "angle": 100,
+    "isStraight": true
+   },
+   "mid": {
+    "type": "cylinder"
+   },
+   "extra": {
+    "tipDiameter2": 1.3,
+    "baseDiameter2": 9,
+    "baseTipDiameter2": 1.3,
+    "baseJoinDiameter2": 1.2,
+    "baseTipPointDiameter2": 0.5,
+    "tipPointDiameter2": 0.6
+   },
+   "pro": false,
+   "isStraight": false
+  },
+  "collisionIsAccepted": false,
+  "parentId": [],
+  "isVisible": true,
+  "gridNodeIndex": null,
+  "objectIdBase": "o1",
+  "parentTipId": null,
+  "updatedAt": 0,
+  "base": {
+   "x": -0.9819342005388249,
+   "y": -6.4577346831682325,
+   "z": 0
+  },
+  "isInFill": false,
+  "parentBaseId": null,
+  "isCollidingWithObject": false,
+  "vertical": false,
+  "mini": false,
+  "baseNormal": {
+   "x": 0,
+   "y": 0,
+   "z": 1
+  },
+  "tags": [],
+  "straight": false,
+  "type": 1,
+  "tip": {
+   "x": -2.1077241897583,
+   "y": -5.819818019866945,
+   "z": -6.556188106536867
+  },
+  "id": "s102",
+  "group": true
+ },
+ "hole": {
+  "id": "",
+  "objectId": "",
+  "isExportable": true,
+  "tip": {},
+  "tipNormal": {},
+  "settings": {
+   "type": "cylinder",
+   "diameter": 1.8,
+   "depth": 5,
+   "hole": {
+    "type": "cylinder"
+   }
+  }
+ }
+}
