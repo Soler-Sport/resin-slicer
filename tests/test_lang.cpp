@@ -82,7 +82,8 @@ TEST(code_and_language_files_agree) {
   // the commands whose id is not written in the addCmd() call, and file names
   static const QSet<QString> notKeys = {"model.union", "model.subtract", "model.intersect", "printer.select",
                                         "view.shade.standard", "view.shade.edges", "view.shade.wire",
-                                        "view.shade.overhangs", "shortcuts.json", "printers.json", "lychee.lyx"};
+                                        "view.shade.overhangs", "shortcuts.json", "printers.json", "lychee.lyx",
+                                        "export.lys"};
   QSet<QString> sections;
   for (auto it = en.begin(); it != en.end(); ++it) sections << it.key().section('.', 0, 0);
   for (const QString& s : code.all) {
