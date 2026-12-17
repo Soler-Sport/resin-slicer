@@ -1,5 +1,6 @@
 #include "msgpack.h"
 
+#include <cmath>
 #include <cstring>
 
 namespace rs {
@@ -151,6 +152,43 @@ bool parseMsgpack(const uint8_t* data, size_t size, Json& out, std::string& err,
     return false;
   }
   return true;
+}
+
+void packMsgpack(const Json& j, std::string& out) {
+  auto number = [&out](uint8_t type, uint64_t v, int bytes) {  // big endian
+    out += static_cast<char>(type);
+    for (int i = bytes - 1; i >= 0; --i) out += static_cast<char>(v >> (8 * i));
+  };
+  switch (j.type) {
+    case Json::Null: out += static_cast<char>(0xc0); break;
+    case Json::Bool: out += static_cast<char>(j.b ? 0xc3 : 0xc2); break;
+    case Json::Num:
+      // larger ones stay floating point, as Lychee writes its times: a 64-bit integer is a BigInt to JavaScript
+      if (std::floor(j.n) == j.n && std::fabs(j.n) < 2147483648.0) {
+        number(0xd2, static_cast<uint32_t>(static_cast<int32_t>(j.n)), 4);
+      } else {
+        uint64_t bits;
+        std::memcpy(&bits, &j.n, 8);
+        number(0xcb, bits, 8);
+      }
+      break;
+    case Json::Str:
+      number(0xdb, j.s.size(), 4);
+      out += j.s;
+      break;
+    case Json::Arr:
+      number(0xdd, j.a.size(), 4);
+      for (const Json& e : j.a) packMsgpack(e, out);
+      break;
+    case Json::Obj:
+      number(0xdf, j.o.size(), 4);
+      for (const auto& [key, e] : j.o) {
+        number(0xdb, key.size(), 4);
+        out += key;
+        packMsgpack(e, out);
+      }
+      break;
+  }
 }
 
 }  // namespace rs

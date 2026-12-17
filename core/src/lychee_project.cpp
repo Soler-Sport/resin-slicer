@@ -2,14 +2,18 @@
 
 #include <algorithm>
 #include <cctype>
+#include <chrono>
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
 #include <fstream>
+#include <map>
 
 #include "fs_path.h"
 #include "json.h"
 #include "msgpack.h"
+#include "rs/crypto.h"
+#include "rs/md5.h"
 
 // Layout (little endian), as found in projects saved by Lychee Slicer 7.0 and 7.1 (an Electron "asar" archive):
 //   u32 4, u32 header size H, u32 H - 4, u32 length L of the table, then L bytes of JSON:
@@ -20,7 +24,9 @@
 //   I u32 vertex indices (three per triangle), C f32 coordinates (x, y, z per vertex), centred on the mesh's box
 // scene.bin: MessagePack with the bytes of kSceneKey added to it, byte by byte, over and over (the key shows in the
 //   statistics of the files: 36 columns, each a shifted copy of the same text). Of the scene:
-//   objects.present.byId.<id>: name, isOnScene, properties.lysHash or properties.hash (the mesh file without ".bin"), scale {x,y,z},
+//   objects.present.byId.<id>: name, isOnScene, properties.hash or, in older files, properties.lysHash (the mesh file without
+//     ".bin"; with both, hash is the mesh as it is now: a text copied from another project and changed keeps the
+//     lysHash of the old one), type ("file", "text", "cube", ...: all of them are stored as meshes), scale {x,y,z},
 //     rotation {x,y,z} (degrees, about X, then Y, then Z), position {x, y, z}: x, y on the plate, z the height of
 //     the lowest point. A mesh point p stands at R * (scale * p) + (x, y, that height - the lowest R * scale * p).
 //   supports.present.byId.<id>: objectIdTip; tip, tipNormal (mesh coordinates; the tip cone runs from tip along the
@@ -144,7 +150,7 @@ bool readSupport(const Json& j, LycheeSupport& s) {
 
 // The objects on the plate and their supports; false with `err` when the scene is not what the samples hold.
 bool readScene(const std::vector<uint8_t>& d, uint64_t off, uint64_t n, const std::vector<std::string>& meshFiles,
-               std::vector<LycheeObject>& objects, std::string& err) {
+               std::vector<LycheeObject>& objects, std::vector<std::string>& skipped, std::string& err) {
   if (!fits(d, off, n)) {
     err = "scene outside the file";
     return false;
@@ -163,11 +169,14 @@ bool readScene(const std::vector<uint8_t>& d, uint64_t off, uint64_t n, const st
   for (const auto& [id, o] : byId->o) {
     if (o.type != Json::Obj || !o.boolean("isOnScene", true)) continue;
     const Json* props = child(&o, "properties");
-    const Json* hash = child(props, "lysHash");  // older files; newer ones name the same hash "hash"
-    if (!hash || hash->type != Json::Str) hash = child(props, "hash");
-    if (!hash || hash->type != Json::Str) continue;
-    const auto file = std::find(meshFiles.begin(), meshFiles.end(), hash->s + ".bin");
-    if (file == meshFiles.end()) continue;
+    auto file = meshFiles.end();
+    for (const char* key : {"hash", "lysHash"})  // the lysHash of a changed text or cube is out of date
+      if (const Json* hash = child(props, key); file == meshFiles.end() && hash && hash->type == Json::Str)
+        file = std::find(meshFiles.begin(), meshFiles.end(), hash->s + ".bin");
+    if (file == meshFiles.end()) {
+      skipped.push_back(o.str("name", id));
+      continue;
+    }
     LycheeObject obj;
     obj.name = o.str("name", "");
     obj.mesh = static_cast<int>(file - meshFiles.begin());
@@ -285,7 +294,7 @@ bool parseLycheeProject(const std::vector<uint8_t>& d, LycheeProject& out, std::
     return false;
   }
   if (!haveScene) out.sceneError = "no scene in the project";
-  else if (!readScene(d, sceneAt, sceneSize, out.meshFiles, out.objects, out.sceneError)) out.objects.clear();
+  else if (!readScene(d, sceneAt, sceneSize, out.meshFiles, out.objects, out.skipped, out.sceneError)) out.objects.clear();
   return true;
 }
 
@@ -493,6 +502,294 @@ std::vector<Support> lycheeSupports(const LycheeObject& o, const Vec3& shift) {
     out.push_back(s);
   }
   return out;
+}
+
+namespace {
+
+Json num(double v) {
+  Json j;
+  j.type = Json::Num;
+  j.n = v;
+  return j;
+}
+Json boolean(bool v) {
+  Json j;
+  j.type = Json::Bool;
+  j.b = v;
+  return j;
+}
+Json str(const std::string& v) {
+  Json j;
+  j.type = Json::Str;
+  j.s = v;
+  return j;
+}
+Json xyz(const Vec3& v) {
+  Json j;
+  j.type = Json::Obj;
+  j.o = {{"x", num(v.x)}, {"y", num(v.y)}, {"z", num(v.z)}};
+  return j;
+}
+
+// The member of an object, made when it is not there.
+Json& at(Json& j, const std::string& key) {
+  j.type = Json::Obj;
+  for (auto& kv : j.o)
+    if (kv.first == key) return kv.second;
+  j.o.emplace_back(key, Json{});
+  return j.o.back().second;
+}
+
+void push(Json& list, const std::string& id) {
+  list.type = Json::Arr;
+  list.a.push_back(str(id));
+}
+
+// A new entry of one of the scene's tables (objects, supports, holes).
+void addEntry(Json& scene, const char* table, const std::string& id, Json entry) {
+  Json& present = at(at(scene, table), "present");
+  Json& byId = at(present, "byId");
+  byId.type = Json::Obj;
+  byId.o.emplace_back(id, std::move(entry));
+  push(at(present, "allIds"), id);
+}
+
+double segmentDistance(const Vec3& p, const Vec3& a, const Vec3& b) {
+  const Vec3 d = b - a;
+  const double l = dot(d, d);
+  return length(p - (a + d * (l > 0 ? std::clamp(dot(p - a, d) / l, 0.0, 1.0) : 0.0)));
+}
+
+// The support whose axis runs nearest to a point, not counting `self` and the braces; -1 when there is none.
+int supportAt(const std::vector<Support>& all, const Vec3& p, size_t self) {
+  int best = -1;
+  double bestD = 0;
+  for (size_t k = 0; k < all.size(); ++k) {
+    const Support& s = all[k];
+    if (k == self || s.brace) continue;
+    const double d = std::min({segmentDistance(p, s.tip, s.tipJoin), segmentDistance(p, s.tipJoin, s.knee), segmentDistance(p, s.knee, s.base)});
+    if (best < 0 || d < bestD) best = static_cast<int>(k), bestD = d;
+  }
+  return best;
+}
+
+// A mesh file, the mesh moved by -centre (see the layout above).
+std::vector<uint8_t> meshFile(const Mesh& m, const Vec3& centre) {
+  std::vector<uint8_t> d(20 + (m.t.size() * 3 + m.v.size() * 3) * 4);
+  const uint32_t head[5] = {2, 12, static_cast<uint32_t>(m.t.size() * 3), static_cast<uint32_t>(m.v.size() * 3), 0};
+  std::memcpy(d.data(), head, 20);
+  uint8_t* p = d.data() + 20;
+  for (const Tri& t : m.t) {
+    const uint32_t i[3] = {t.a, t.b, t.c};
+    std::memcpy(p, i, 12);
+    p += 12;
+  }
+  for (const Vec3& v : m.v) {
+    const float c[3] = {static_cast<float>(v.x - centre.x), static_cast<float>(v.y - centre.y), static_cast<float>(v.z - centre.z)};
+    std::memcpy(p, c, 12);
+    p += 12;
+  }
+  return d;
+}
+
+std::string sha256Hex(const uint8_t* d, size_t n) {
+  static const char digits[] = "0123456789abcdef";
+  std::string s;
+  for (uint8_t b : sha256(d, n)) {
+    s += digits[b >> 4];
+    s += digits[b & 15];
+  }
+  return s;
+}
+
+}  // namespace
+
+bool saveLycheeProject(const std::string& path, const std::string& templatePath, const std::vector<LycheeExportModel>& models,
+                       const std::vector<uint8_t>& previewPng, std::string& err) {
+  std::vector<uint8_t> text;
+  Json shipped;
+  if (!readFile(templatePath, text, err) || !parseJson(std::string(text.begin(), text.end()), shipped, err)) return false;
+  for (const char* part : {"scene", "object", "support", "hole"})
+    if (!child(&shipped, part)) {
+      err = "damaged Lychee template: " + templatePath;
+      return false;
+    }
+  Json& scene = at(shipped, "scene");
+  const Json objectT = at(shipped, "object"), supportT = at(shipped, "support"), holeT = at(shipped, "hole");
+  const double now = static_cast<double>(
+      std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch()).count());
+
+  std::map<std::string, std::vector<uint8_t>> files;   // by name
+  std::map<const Mesh*, std::string> hashes;           // of the meshes written already
+  int supportCount = 0, holeCount = 0, objectCount = 0;
+  for (const LycheeExportModel& m : models) {
+    if (!m.mesh || m.mesh->empty()) continue;
+    const Box box = m.mesh->bounds();
+    const Vec3 centre = box.center(), sc = m.pl.scale;
+    std::string& hash = hashes[m.mesh.get()];
+    if (hash.empty()) {
+      std::vector<uint8_t> file = meshFile(*m.mesh, centre);
+      Md5 md5;
+      md5.update(file.data(), file.size());
+      hash = md5.hexDigest();
+      files[hash + ".bin"] = std::move(file);
+    }
+    Placement pl = m.pl;  // of the mesh as it is in the file
+    pl.position = placePoint(m.pl, centre);
+    const Mat3 turn = Mat3::rotationXYZ(pl.rotationDeg.x, pl.rotationDeg.y, pl.rotationDeg.z);
+    double lowest = 1e300;
+    for (const Vec3& v : m.mesh->v) lowest = std::min(lowest, placePoint(m.pl, v).z);
+    auto toMesh = [&](const Vec3& world) { return unplacePoint(pl, world); };
+    // what lycheeSupports makes of a direction, backwards
+    auto dirToMesh = [&](const Vec3& d) {
+      const Vec3 q = unplacePoint({{}, pl.rotationDeg, {1, 1, 1}}, d);
+      return unit({q.x * sc.x, q.y * sc.y, q.z * sc.z}, {0, 0, 1});
+    };
+
+    const std::string id = "o" + std::to_string(++objectCount);
+    Json o = objectT;
+    at(o, "id") = str(id);
+    at(o, "name") = str(m.name);
+    at(o, "position") = xyz({pl.position.x, pl.position.y, lowest});
+    at(o, "rotation") = xyz(pl.rotationDeg);
+    at(o, "scale") = xyz(sc);
+    at(o, "dimension") = xyz(box.mx - box.mn);
+    at(at(o, "stats"), "polyCount") = num(static_cast<double>(m.mesh->t.size()));
+    at(at(o, "stats"), "vertexCount") = num(static_cast<double>(m.mesh->v.size()));
+    Json& props = at(o, "properties");  // the mesh `lyId` of the project `lyPath`, as Lychee notes it on saving
+    at(props, "hash") = str(hash);
+    at(props, "lyId") = str(id);
+    at(props, "lyPath") = str(path);
+    at(props, "isMngo") = boolean(true);
+    at(props, "size") = num(static_cast<double>(84 + 50 * m.mesh->t.size()) / 1e6);
+    at(props, "updatedAt") = num(now);
+    for (const char* key : {"file", "absolute", "relative"}) at(props, key) = str(m.name + ".stl");
+    if (m.raft) {
+      Json& f = at(o, "foundation");
+      at(f, "enabled") = boolean(true);
+      at(f, "size") = num(m.raftThickness);
+      // the kinds and their margins as they are read (README, "Проекты Lychee")
+      const bool discs = m.raftShape == RaftShape::Discs, plain = discs && std::fabs(m.raftMargin - 0.85) < 1e-6;
+      at(f, "type") = str(plain ? "vectoriel" : discs ? "pixelateRound" : m.raftShape == RaftShape::Rect ? "rectangle" : "triangle");
+      at(f, "scale") = num(discs && !plain ? std::clamp(100 + (m.raftMargin - 1.25) / 0.0075, 10.0, 1000.0) : 100);
+    }
+
+    const int firstSupport = supportCount + 1;
+    auto supportId = [&](int k) { return k < 0 ? Json{} : str("s" + std::to_string(firstSupport + k)); };
+    for (size_t k = 0; k < m.supports.size(); ++k) {
+      const Support& s = m.supports[k];
+      const SupportSize& z = s.size;
+      Json j = supportT;
+      const std::string sid = "s" + std::to_string(++supportCount);
+      const double tipLength = length(s.tipJoin - s.tip);
+      double footLength = z.baseTipLength;
+      at(j, "id") = str(sid);
+      for (const char* key : {"objectIdTip", "objectIdBase"}) at(j, key) = str(id);
+      at(j, "isBaseTip") = boolean(s.onModel || s.joined || s.brace);
+      at(j, "tip") = xyz(toMesh(s.tip));
+      Vec3 tipDir = s.tipJoin - s.tip, baseDir = s.footDir;
+      if (s.brace) {
+        tipDir = s.base - s.tip;
+        baseDir = s.tip - s.base;
+        at(j, "parentTipId") = supportId(supportAt(m.supports, s.tip, k));
+        at(j, "parentBaseId") = supportId(supportAt(m.supports, s.base, k));
+      } else if (s.joined) {  // a lower "tip" as thick as the column, on the axis of the other support
+        baseDir = s.tipJoin - s.base;
+        footLength = std::min(footLength, length(baseDir) / 2);
+        at(j, "parentBaseId") = supportId(supportAt(m.supports, s.base, k));
+      } else if (s.onModel) {
+        at(j, "mini") = boolean(length((s.tip + s.base) * 0.5 - s.tipJoin) < 1e-6);  // two cones meeting half way
+      }
+      at(j, "tipNormal") = xyz(dirToMesh(tipDir));
+      if (s.onModel || s.joined || s.brace) {
+        at(j, "base") = xyz(toMesh(s.base));
+        at(j, "baseNormal") = xyz(dirToMesh(baseDir));
+      } else {  // from the model's place, in a frame turned with it about the vertical
+        at(j, "base") = xyz(unplacePoint({{pl.position.x, pl.position.y, 0}, {0, 0, pl.rotationDeg.z}, {1, 1, 1}}, {s.knee.x, s.knee.y, 0}));
+        at(j, "baseNormal") = xyz({0, 0, 1});
+      }
+      Json& set = at(j, "settings");
+      for (const char* part : {"tip", "base", "baseTip"}) at(set, part);  // all there before references to them are taken
+      Json &tip = at(set, "tip"), &base = at(set, "base"), &foot = at(set, "baseTip");
+      at(tip, "pointDiameter") = num(z.contactD);
+      at(tip, "diameter") = num(z.columnD);  // the wide end of a tip is the column's
+      at(base, "joinDiameter") = num(z.columnD);
+      at(tip, "length") = num(s.brace ? z.tipLength : tipLength);
+      at(tip, "breakPoint") = num(z.breakD);
+      at(tip, "penetration") = num(z.penetration);
+      at(base, "diameter") = num(z.baseD);
+      at(base, "length") = num(z.baseH);
+      at(base, "joinCone") = num(z.coneH);
+      const bool leans = std::hypot(s.tipJoin.x - s.knee.x, s.tipJoin.y - s.knee.y) > 1e-3;
+      at(base, "joinLength") = num(leans ? s.knee.z : 0.5);
+      at(foot, "pointDiameter") = num(s.joined ? z.columnD : z.baseTipContactD);
+      at(foot, "diameter") = num(s.joined ? z.columnD : z.baseTipD);
+      at(foot, "length") = num(footLength);
+      push(at(o, "supportsTip"), sid);
+      push(at(o, "supportsBase"), sid);
+      addEntry(scene, "supports", sid, std::move(j));
+    }
+    for (const DrainHole& h : m.holes) {
+      const std::string hid = "h" + std::to_string(++holeCount);
+      Json j = holeT;
+      // the axis runs into the model, `stretch` turns a length along it into mm of the plate (see Scene::addHole)
+      const Vec3 axis = turn.apply({h.axis.x * sc.x, h.axis.y * sc.y, h.axis.z * sc.z});
+      const double stretch = length(axis);
+      const Vec3 n = dirToMesh(axis * -1.0);
+      at(j, "id") = str(hid);
+      at(j, "objectId") = str(id);
+      at(j, "tip") = xyz(h.center - centre);
+      at(j, "tipNormal") = xyz(n);
+      // the turn about X, then Z, that takes the Y axis to -n
+      const double flat = std::hypot(n.x, n.y), deg = 180 / 3.14159265358979323846;
+      at(j, "tipRotation") = xyz({std::atan2(-n.z, -flat) * deg, 0, flat > 1e-9 ? std::atan2(-n.x, n.y) * deg : 0});
+      at(at(j, "settings"), "diameter") = num(2 * h.radius * (std::fabs(sc.x) + std::fabs(sc.y) + std::fabs(sc.z)) / 3);
+      at(at(j, "settings"), "depth") = num(h.depth * stretch);
+      push(at(o, "holes"), hid);
+      addEntry(scene, "holes", hid, std::move(j));
+    }
+    addEntry(scene, "objects", id, std::move(o));
+  }
+  if (objectCount == 0) {
+    err = "no models to export";
+    return false;
+  }
+
+  std::string plain;
+  packMsgpack(scene, plain);
+  std::vector<uint8_t>& keyed = files["scene.bin"];
+  keyed.resize(plain.size());
+  for (size_t i = 0; i < plain.size(); ++i)
+    keyed[i] = static_cast<uint8_t>(static_cast<uint8_t>(plain[i]) + static_cast<uint8_t>(kSceneKey[i % kSceneKeyLength]));
+  files["preview.png"] = previewPng;
+
+  constexpr size_t kBlock = 4194304;
+  std::string table;
+  uint64_t offset = 0;
+  for (const auto& [name, data] : files) {  // the names are ours: nothing to escape
+    std::string blocks;
+    for (size_t b = 0; b == 0 || b < data.size(); b += kBlock)
+      blocks += (b ? ",\"" : "\"") + sha256Hex(data.data() + b, std::min(kBlock, data.size() - b)) + "\"";
+    table += (table.empty() ? "\"" : ",\"") + name + "\":{\"size\":" + std::to_string(data.size()) + ",\"offset\":\"" +
+             std::to_string(offset) + "\",\"integrity\":{\"algorithm\":\"SHA256\",\"hash\":\"" + sha256Hex(data.data(), data.size()) +
+             "\",\"blockSize\":" + std::to_string(kBlock) + ",\"blocks\":[" + blocks + "]}}";
+    offset += data.size();
+  }
+  table = "{\"version\":\"3.1.0\",\"mangoFiles\":{" + table + "}}";
+  const uint32_t tableLength = static_cast<uint32_t>(table.size());
+  table.resize((table.size() + 3) / 4 * 4, '\0');
+  const uint32_t header = static_cast<uint32_t>(8 + table.size());
+  const uint32_t head[4] = {4, header, header - 4, tableLength};
+  std::ofstream f(fsPath(path + ".part"), std::ios::binary);
+  if (!f) {
+    err = "cannot create file: " + path;
+    return false;
+  }
+  f.write(reinterpret_cast<const char*>(head), 16);
+  f.write(table.data(), static_cast<std::streamsize>(table.size()));
+  for (const auto& kv : files) f.write(reinterpret_cast<const char*>(kv.second.data()), static_cast<std::streamsize>(kv.second.size()));
+  f.close();
+  return commitPart(path, f.good(), err);
 }
 
 }  // namespace rs
