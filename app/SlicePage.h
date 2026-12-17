@@ -43,7 +43,8 @@ class SlicePage : public QWidget {
   // Slices every plate with models into "<path without extension>_N<ext>", one after another.
   void sliceAllPlatesTo(const QString& path);
   bool slicingAll() const { return allActive_; }
-  void sendNow() { sendToScaleX(); }
+  void sendNow() { sendToManager(); }
+  void showManager();  // the send button for the print manager chosen in the settings
   // The scene or the profile changed outside this page: the saved file (if any) is out of date.
   void markStale() {
     stale_ = true;
@@ -85,8 +86,9 @@ class SlicePage : public QWidget {
   bool chooseOutput();  // the save dialog; false when cancelled
   bool canSend() const;
   // The send button: the last sliced file when it is up to date, otherwise a new slice into the temporary folder
-  // (never next to the models or into the last save folder), then the "Отправка в ScaleX" window for it.
-  void sendToScaleX();
+  // (never next to the models or into the last save folder), then the window of the print manager for it.
+  void sendToManager();
+  void sendToChitu();
   void sliceWithoutSaving();
   void openSendWindow();
   // Runs a slicing job to `out`; `forSending` jobs go to the temporary folder and leave the save settings alone.
@@ -152,6 +154,8 @@ class SlicePage : public QWidget {
   QString lastMachine_;       // the printer it was sliced for
   QString tempFolder_;        // the temporary folder of the last slice made for sending
   QHash<QString, int> tempUsers_;  // temporary folder -> open send windows using it
+  class ChituLink* chitu_ = nullptr;
+  QString chituFolder_;  // the temporary folder of the file ChituManager may still ask for
 
   bool running_ = false;
   std::thread worker_;

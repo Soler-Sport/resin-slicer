@@ -5,9 +5,12 @@
 #include <QByteArray>
 #include <QColor>
 #include <QIcon>
+#include <QIconEngine>
 #include <QPainter>
 #include <QPixmap>
 #include <QSvgRenderer>
+
+#include "ThemeColors.h"
 
 enum class Ico {
   Select, Move, Rotate, Scale, Mirror, Bolt, Menu, Undo, Redo, Open, Folder, Export, Copy, Cube, Layout, Drop,
@@ -127,11 +130,11 @@ inline const char* body(Ico k) {
       return R"(<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="4" stroke-dasharray="2 2"/>)";
     // Two overlapping bodies, A (left, the main one) and B; the result is filled with the accent colour.
     case Ico::Union:  // one outline, the old seam faint: the two became one body
-      return R"(<path d="M12 5.94A7 7 0 1 0 12 18.06A7 7 0 1 0 12 5.94z" fill="#1a8cff" fill-opacity="0.8"/><path d="M12 5.94A7 7 0 0 0 12 18.06A7 7 0 0 0 12 5.94z" stroke-dasharray="1.5 2" stroke-opacity="0.45"/>)";
+      return R"(<path d="M12 5.94A7 7 0 1 0 12 18.06A7 7 0 1 0 12 5.94z" fill="@accent" fill-opacity="0.8"/><path d="M12 5.94A7 7 0 0 0 12 18.06A7 7 0 0 0 12 5.94z" stroke-dasharray="1.5 2" stroke-opacity="0.45"/>)";
     case Ico::Subtract:  // B is dashed: it is taken away
-      return R"(<path d="M12 5.94A7 7 0 1 0 12 18.06A7 7 0 0 1 12 5.94z" fill="#1a8cff" fill-opacity="0.8" stroke="none"/><circle cx="8.5" cy="12" r="7"/><circle cx="15.5" cy="12" r="7" stroke-dasharray="2 2"/>)";
+      return R"(<path d="M12 5.94A7 7 0 1 0 12 18.06A7 7 0 0 1 12 5.94z" fill="@accent" fill-opacity="0.8" stroke="none"/><circle cx="8.5" cy="12" r="7"/><circle cx="15.5" cy="12" r="7" stroke-dasharray="2 2"/>)";
     case Ico::Intersect:
-      return R"(<path d="M12 5.94A7 7 0 0 0 12 18.06A7 7 0 0 0 12 5.94z" fill="#1a8cff" fill-opacity="0.8" stroke="none"/><circle cx="8.5" cy="12" r="7"/><circle cx="15.5" cy="12" r="7"/>)";
+      return R"(<path d="M12 5.94A7 7 0 0 0 12 18.06A7 7 0 0 0 12 5.94z" fill="@accent" fill-opacity="0.8" stroke="none"/><circle cx="8.5" cy="12" r="7"/><circle cx="15.5" cy="12" r="7"/>)";
     case Ico::SupAll:
       return R"(<path d="M12 4 10.6 9.5h2.8z"/><rect x="10.6" y="9.5" width="2.8" height="7.5"/><path d="M10.6 17 7 19.5h10L13.4 17"/><line x1="3" y1="21.5" x2="21" y2="21.5"/>)";
     case Ico::SupNoRaft:
@@ -147,11 +150,11 @@ inline const char* body(Ico k) {
     case Ico::SupLine:
       return R"(<polyline points="12 4 12 20" stroke-dasharray="2.5 2"/><line x1="9" y1="20" x2="15" y2="20"/>)";
     case Ico::Cut:  // a body crossed by the cutting plane
-      return R"(<rect x="6" y="3" width="12" height="18" rx="1.5"/><line x1="2" y1="12" x2="22" y2="12" stroke="#1a8cff"/>)";
+      return R"(<rect x="6" y="3" width="12" height="18" rx="1.5"/><line x1="2" y1="12" x2="22" y2="12" stroke="@accent"/>)";
     case Ico::Split:  // one model falls apart into separate bodies
-      return R"(<circle cx="7" cy="8" r="4"/><rect x="13" y="13" width="8" height="8" rx="1"/><line x1="19" y1="3" x2="5" y2="21" stroke="#1a8cff" stroke-dasharray="2 2.5"/>)";
+      return R"(<circle cx="7" cy="8" r="4"/><rect x="13" y="13" width="8" height="8" rx="1"/><line x1="19" y1="3" x2="5" y2="21" stroke="@accent" stroke-dasharray="2 2.5"/>)";
     case Ico::Replace:  // a new model on the same supports
-      return R"(<rect x="5" y="3" width="14" height="9" rx="1.5"/><polyline points="13 5.5 15.5 7.5 13 9.5" stroke="#1a8cff"/><line x1="8.5" y1="7.5" x2="15" y2="7.5" stroke="#1a8cff"/><line x1="8" y1="12" x2="8" y2="20"/><line x1="12" y1="12" x2="12" y2="20"/><line x1="16" y1="12" x2="16" y2="20"/><line x1="4" y1="21" x2="20" y2="21"/>)";
+      return R"(<rect x="5" y="3" width="14" height="9" rx="1.5"/><polyline points="13 5.5 15.5 7.5 13 9.5" stroke="@accent"/><line x1="8.5" y1="7.5" x2="15" y2="7.5" stroke="@accent"/><line x1="8" y1="12" x2="8" y2="20"/><line x1="12" y1="12" x2="12" y2="20"/><line x1="16" y1="12" x2="16" y2="20"/><line x1="4" y1="21" x2="20" y2="21"/>)";
     case Ico::Plate:  // a build plate with a plus
       return R"(<path d="M5 8h14l3 10H2z"/><line x1="12" y1="10.5" x2="12" y2="15.5"/><line x1="9.5" y1="13" x2="14.5" y2="13"/>)";
   }
@@ -161,7 +164,7 @@ inline const char* body(Ico k) {
 inline QPixmap render(Ico k, int px, const QColor& c) {
   const QByteArray svg = QByteArray("<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 24\" fill=\"none\" color=\"") +
                          c.name().toLatin1() + "\" stroke=\"" + c.name().toLatin1() +
-                         "\" stroke-width=\"1.8\" stroke-linecap=\"round\" stroke-linejoin=\"round\">" + body(k) + "</svg>";
+                         "\" stroke-width=\"1.8\" stroke-linecap=\"round\" stroke-linejoin=\"round\">" + theme::fill(body(k)).toLatin1() + "</svg>";
   QSvgRenderer renderer(svg);
   const qreal dpr = 2.0;
   QPixmap pm(static_cast<int>(px * dpr), static_cast<int>(px * dpr));
@@ -173,16 +176,54 @@ inline QPixmap render(Ico k, int px, const QColor& c) {
   return pm;
 }
 
+// The colour of an icon at rest: as the text beside it, brighter, or as what is written on the accent colour.
+enum class Tone { Plain, Strong, OnAccent, Bolt };
+
+inline QColor toneColor(Tone t) {
+  switch (t) {
+    case Tone::Strong: return theme::neutral(QColor("#ffffff"));
+    case Tone::OnAccent: return theme::onAccent();
+    case Tone::Bolt: return theme::accentShade("boltIcon");
+    default: return theme::neutral(QColor("#c9cdd2"));
+  }
+}
+
+// Draws through the pixmaps of an ordinary icon, made anew when the theme changes: every icon on screen follows it.
+class Engine : public QIconEngine {
+ public:
+  Engine(Ico k, int px, Tone tone) : k_(k), px_(px), tone_(tone) {}
+  void paint(QPainter* p, const QRect& r, QIcon::Mode m, QIcon::State s) override { icon().paint(p, r, Qt::AlignCenter, m, s); }
+  QPixmap pixmap(const QSize& size, QIcon::Mode m, QIcon::State s) override { return icon().pixmap(size, 1.0, m, s); }
+  QPixmap scaledPixmap(const QSize& size, QIcon::Mode m, QIcon::State s, qreal scale) override {
+    return icon().pixmap(size / scale, scale, m, s);
+  }
+  QSize actualSize(const QSize& size, QIcon::Mode m, QIcon::State s) override { return icon().actualSize(size, m, s); }
+  QList<QSize> availableSizes(QIcon::Mode m, QIcon::State s) override { return icon().availableSizes(m, s); }
+  QIconEngine* clone() const override { return new Engine(*this); }
+
+ private:
+  const QIcon& icon() {
+    if (made_ == theme::state().revision) return icon_;
+    made_ = theme::state().revision;
+    icon_ = QIcon();
+    const bool lit = tone_ == Tone::OnAccent || tone_ == Tone::Bolt;
+    const QPixmap on = render(k_, px_, theme::onAccent());  // a checked button lies on the accent colour
+    icon_.addPixmap(render(k_, px_, toneColor(tone_)), QIcon::Normal, QIcon::Off);
+    icon_.addPixmap(on, QIcon::Normal, QIcon::On);
+    icon_.addPixmap(on, QIcon::Active, QIcon::On);
+    icon_.addPixmap(lit ? on : render(k_, px_, toneColor(Tone::Strong)), QIcon::Active, QIcon::Off);
+    icon_.addPixmap(render(k_, px_, theme::neutral(QColor("#5b5f66"))), QIcon::Disabled, QIcon::Off);
+    return icon_;
+  }
+  Ico k_;
+  int px_;
+  Tone tone_;
+  QIcon icon_;
+  int made_ = -1;
+};
+
 }  // namespace icons_detail
 
-// `on` is the colour used when the button is checked (tools on the rail turn white on the accent colour).
-inline QIcon makeIcon(Ico k, int px = 22, const QColor& normal = QColor("#c9cdd2"), const QColor& on = QColor("#ffffff"),
-                      const QColor& disabled = QColor("#5b5f66")) {
-  QIcon ic;
-  ic.addPixmap(icons_detail::render(k, px, normal), QIcon::Normal, QIcon::Off);
-  ic.addPixmap(icons_detail::render(k, px, on), QIcon::Normal, QIcon::On);
-  ic.addPixmap(icons_detail::render(k, px, on), QIcon::Active, QIcon::On);
-  ic.addPixmap(icons_detail::render(k, px, QColor("#ffffff")), QIcon::Active, QIcon::Off);
-  ic.addPixmap(icons_detail::render(k, px, disabled), QIcon::Disabled, QIcon::Off);
-  return ic;
-}
+using IconTone = icons_detail::Tone;
+
+inline QIcon makeIcon(Ico k, int px = 22, IconTone tone = IconTone::Plain) { return QIcon(new icons_detail::Engine(k, px, tone)); }

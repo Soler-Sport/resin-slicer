@@ -1,11 +1,17 @@
 // Tests of the ScaleX sending rules that need no network: what a printer entry says, upload names, the warehouse
 // composition matching and the temporary send folder. The JSON shapes are those of ScaleX LAN Manager's API.
+// And the talk with ChituManager, against a server that answers as it did in a recorded exchange.
 #include <QCoreApplication>
 #include <QDir>
+#include <QElapsedTimer>
 #include <QJsonDocument>
+#include <QSharedMemory>
+#include <QTcpServer>
+#include <QTcpSocket>
 #include <QTemporaryDir>
 #include <cstdio>
 
+#include "ChituLink.h"
 #include "ScaleXCore.h"
 #include "test_main.h"
 
@@ -129,6 +135,93 @@ TEST(unmatched_summary_and_hints) {
   CHECK(sx::similarComponents("Totally different.stl", {component("a", "WM-35042:LA", "WM-35042_L_A")}).isEmpty());
 }
 
+TEST(manager_choice) {
+  QTemporaryDir dir;
+  qputenv("RS_SETTINGS_FILE", (dir.path() + "/settings.ini").toLocal8Bit());
+  CHECK(sx::manager() == sx::Manager::Own);  // as before there was a choice
+  for (const sx::Manager m : {sx::Manager::None, sx::Manager::Chitu, sx::Manager::Own}) {
+    sx::setManager(m);
+    CHECK(sx::manager() == m);
+  }
+}
+
+TEST(chitu_installer_address) {
+  const auto answer = [](const char* url) {
+    return QByteArray(R"({"code":"000000","data":{"versionUpdateResult":[{"version":"0.0.2","packageUrl":")") + url + R"("}]}})";
+  };
+  CHECK(ChituLink::installerUrl(answer("https://download.chitubox.com/a/b.exe")).fileName() == "b.exe");
+  for (const char* other : {"http://download.chitubox.com/b.exe", "https://chitubox.com.evil.net/b.exe",
+                            "https://evilchitubox.com/b.exe", "file:///C:/b.exe", ""})
+    CHECK(ChituLink::installerUrl(answer(other)).isEmpty());
+  CHECK(ChituLink::installerUrl(R"({"code":"111111","data":null})").isEmpty() && ChituLink::installerUrl("<html>").isEmpty());
+}
+
+TEST(chitu_manager_takes_the_file) {
+  const auto waitFor = [](const std::function<bool()>& done) {
+    QElapsedTimer t;
+    for (t.start(); !done() && t.elapsed() < 10000;) QCoreApplication::processEvents(QEventLoop::AllEvents, 50);
+    return done();
+  };
+#ifdef Q_OS_WIN  // the name ChituManager 1.3.3 (Qt 5) gives the memory
+  CHECK(QSharedMemory::legacyNativeKey("ServerPort").nativeKey() ==
+        "qipc_sharedmemory_ServerPort07a1a6dcfadd97d64f9f7f13063e6345d8b33ce8");
+#endif
+  QTemporaryDir dir;
+  QFile slice(dir.path() + "/plate.ctb");
+  CHECK(slice.open(QIODevice::WriteOnly) && slice.write("layers") == 6);
+  slice.close();
+
+  QTcpServer server;
+  CHECK(server.listen(QHostAddress::LocalHost));
+  const QString key = QString("RsTestPort%1").arg(QCoreApplication::applicationPid());  // never the real manager's
+  QSharedMemory mem(QSharedMemory::legacyNativeKey(key));
+  CHECK(mem.create(32));
+  qstrncpy(static_cast<char*>(mem.data()), QByteArray::number(server.serverPort()).constData(), 32);
+
+  ChituLink link(nullptr, key);
+  QString failure;
+  link.failed = [&](const QString& reason) { failure = reason; };
+  link.send({slice.fileName(), QString::fromUtf8("Деталь {1}"), "ELEGOO Saturn 4 Ultra 16K", 15120, 6230});
+  CHECK(waitFor([&] { return server.hasPendingConnections(); }));
+  QTcpSocket* peer = server.nextPendingConnection();
+  if (!peer) return;
+  QByteArray got;
+  const auto heard = [&](const char* text) {
+    return waitFor([&] {
+      got += peer->readAll();
+      return got.contains(text);
+    });
+  };
+  CHECK(heard("\"LoadWindow\"") && heard("\"WinType\": 1\n}"));
+  CHECK(got.contains("\"Init\"") && got.contains("/network-device-manager/send-files"));
+  CHECK(got.contains("CHITUBOX slicer(*.ctb)") && got.contains("Деталь {1}") && got.contains("15120"));
+
+  // its answer and its request in pieces that match no message, the folder not there yet
+  const QString target = dir.path() + "/SlicerFile/2026/1.ctb";
+  const QByteArray ask = "{\"MsgType\": \"LoadWindow\", \"Result\": true}\n{\"FilePath\": \"" + target.toUtf8() +
+                         "\", \"MsgType\": \"SaveFile\"}\n";
+  got.clear();
+  peer->write(ask.left(60));
+  peer->flush();
+  waitFor([&] { return peer->bytesToWrite() == 0; });
+  peer->write(ask.mid(60));
+  CHECK(heard("\"VerifyFlag\": true") && got.contains(target.toUtf8()));
+  QFile copy(target);
+  CHECK(copy.open(QIODevice::ReadOnly) && copy.readAll() == "layers" && failure.isEmpty());
+  copy.close();
+
+  // never over a file that is there
+  got.clear();
+  peer->write("{\"FilePath\": \"" + slice.fileName().toUtf8() + "\", \"MsgType\": \"SaveFile\"}");
+  CHECK(heard("\"VerifyFlag\": false") && !failure.isEmpty() && QFileInfo(slice.fileName()).size() == 6);
+
+  // the second file goes through the same connection
+  got.clear();
+  link.send({slice.fileName(), "second", "ELEGOO Saturn 4 Ultra 16K", 15120, 6230});
+  CHECK(heard("\"SlicerInfo\"") && heard("\"network_send\"") && got.contains("second") && !server.hasPendingConnections());
+}
+
+// last: it points the temporary folder of the process at one that is gone afterwards
 TEST(address_and_temp_folder) {
   QTemporaryDir dir;
   qputenv("RS_SETTINGS_FILE", (dir.path() + "/settings.ini").toLocal8Bit());  // never the user's registry

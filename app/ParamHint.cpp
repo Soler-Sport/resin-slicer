@@ -14,6 +14,7 @@
 
 #include "Lang.h"
 #include "SupportDiagram.h"
+#include "ThemeColors.h"
 
 namespace paramhint {
 namespace {
@@ -25,9 +26,15 @@ constexpr int kShowDelayMs = 350;  // the cursor passing over a field does not o
 constexpr int kHideDelayMs = 120;  // from a field to its label without a blink
 constexpr double kPi = 3.14159265358979;
 
-const QColor kAccent(0x1a, 0x8c, 0xff), kPart(0x8a, 0x8f, 0x98), kDim(0x4a, 0x4f, 0x56), kText(0xaa, 0xb0, 0xb8);
+// the shades of the drawings, in the current theme
+QColor accentC() { return theme::color(theme::Accent); }
+QColor partC() { return theme::neutral(QColor(0x8a, 0x8f, 0x98)); }
+QColor dimC() { return theme::neutral(QColor(0x4a, 0x4f, 0x56)); }
+QColor textC() { return theme::neutral(QColor(0xaa, 0xb0, 0xb8)); }
+QColor plateC() { return theme::neutral(QColor(0x9a, 0xa0, 0xa8)); }
+QColor modelC() { return theme::neutral(QColor(0x6c, 0x72, 0x7a)); }
+QColor bgC() { return theme::neutral(QColor(0x1c, 0x1c, 0x1c)); }
 const QColor kResin(216, 166, 87, 60), kLight(0x9b, 0x7c, 0xff), kBottom(0xd8, 0x9a, 0x3c);
-const QColor kPlate(0x9a, 0xa0, 0xa8), kModel(0x6c, 0x72, 0x7a), kBg(0x1c, 0x1c, 0x1c);
 
 enum class Scene { None, Cycle, Layers, Gray, Support, Spacing, Angle, Braces, Raft };
 // one layer of the print: the platform's moves and pauses, in their order
@@ -205,13 +212,13 @@ void paintCycle(QPainter& p, const Hint& h, double t) {
   p.setPen(Qt::NoPen);
   p.setBrush(kResin);
   p.drawRect(QRectF(30, filmY - 36, kW - 60, 36));
-  p.setPen(QPen(kDim, 1.5));
+  p.setPen(QPen(dimC(), 1.5));
   p.drawLine(QPointF(30, filmY - 40), QPointF(30, filmY));
   p.drawLine(QPointF(kW - 30, filmY - 40), QPointF(kW - 30, filmY));
-  p.setPen(QPen(kPart, 1));
+  p.setPen(QPen(partC(), 1));
   p.drawLine(QPointF(30, filmY), QPointF(kW - 30, filmY));  // the film
   p.setPen(Qt::NoPen);
-  p.setBrush(QColor(0x2a, 0x2d, 0x33));
+  p.setBrush(theme::neutral(QColor(0x2a, 0x2d, 0x33)));
   p.drawRect(QRectF(30, filmY + 2, kW - 60, 6));  // the screen
   if (phase == Cure) {
     double glow = std::sin(kPi * local);
@@ -227,15 +234,15 @@ void paintCycle(QPainter& p, const Hint& h, double t) {
   // the platform and the model hanging from it
   const double modelBottom = filmY - z * travel;
   const double plateY = modelBottom - modelH - 6;
-  p.setBrush(kPlate);
+  p.setBrush(plateC());
   p.drawRect(QRectF(x0, plateY, plateW, 6));
   p.drawRect(QRectF(kW / 2.0 - 4, 0, 8, plateY));
-  p.setBrush(kModel);
+  p.setBrush(modelC());
   p.drawRect(QRectF(x0 + 25, plateY + 6, plateW - 50, modelH));
-  p.setPen(QPen(QColor(0x58, 0x5e, 0x66), 1));
+  p.setPen(QPen(theme::neutral(QColor(0x58, 0x5e, 0x66)), 1));
   for (double y = plateY + 11; y < modelBottom; y += 5) p.drawLine(QPointF(x0 + 25, y), QPointF(x0 + plateW - 25, y));
   // what the parameter changes: the travel of its stage, the way the platform goes, a clock while it waits
-  p.setPen(QPen(kAccent, 1.5));
+  p.setPen(QPen(accentC(), 1.5));
   if (h.extra == Height) {
     const bool first = h.focus & bit(Lift1);
     const double from = first ? 0 : a, to = first ? a : a + b, xd = x0 + plateW + 18;
@@ -245,14 +252,14 @@ void paintCycle(QPainter& p, const Hint& h, double t) {
   if (h.extra == Speed && focusNow) {
     const bool up = phase == Lift1 || phase == Lift2;
     const double xa = x0 - 16, ym = plateY + modelH / 2, tip = up ? ym - 12 : ym + 12, back = up ? 5 : -5;
-    p.setPen(QPen(kAccent, 2));
+    p.setPen(QPen(accentC(), 2));
     p.drawLine(QPointF(xa, ym + (up ? 12 : -12)), QPointF(xa, tip));
     p.drawLine(QPointF(xa, tip), QPointF(xa - 4, tip + back));
     p.drawLine(QPointF(xa, tip), QPointF(xa + 4, tip + back));
   }
   if ((phase == WaitCure || phase == WaitLift || phase == WaitBefore) && focusNow) {
     const QPointF c(kW - 22, 20);
-    p.setPen(QPen(kAccent, 1.5));
+    p.setPen(QPen(accentC(), 1.5));
     p.setBrush(Qt::NoBrush);
     p.drawEllipse(c, 9, 9);
     const double ang = 2 * kPi * local - kPi / 2;
@@ -264,11 +271,11 @@ void paintCycle(QPainter& p, const Hint& h, double t) {
   p.setPen(Qt::NoPen);
   for (int i = 0; i < kPhases; ++i) {
     const double d = dur[i] / total;
-    p.setBrush((h.focus & (1 << i)) ? kAccent : kDim);
+    p.setBrush((h.focus & (1 << i)) ? accentC() : dimC());
     p.drawRect(QRectF(bx + acc * bw + 1, by, d * bw - 2, 6));
     acc += d;
   }
-  p.setBrush(Qt::white);
+  p.setBrush(theme::neutral(Qt::white));
   p.drawRect(QRectF(bx + t * bw - 1, by - 3, 2, 12));
 }
 
@@ -278,14 +285,14 @@ void paintLayers(QPainter& p, const Hint& h, double t) {
   constexpr double lh = 6;
   const double filmY = kH - 20;
   const int n = std::min(kLayers, 1 + static_cast<int>(t * (kLayers + 3)));
-  p.setPen(QPen(kPart, 1));
+  p.setPen(QPen(partC(), 1));
   p.drawLine(QPointF(30, filmY), QPointF(kW - 30, filmY));
   const double plateY = filmY - n * lh - 6;
   p.setPen(Qt::NoPen);
-  p.setBrush(kPlate);
+  p.setBrush(plateC());
   p.drawRect(QRectF(70, plateY, kW - 140, 6));
   p.drawRect(QRectF(kW / 2.0 - 4, 0, 8, plateY));
-  const QColor normal(0xb0, 0xb6, 0xbe);
+  const QColor normal = theme::neutral(QColor(0xb0, 0xb6, 0xbe));
   for (int i = 0; i < n; ++i) {  // i = 0 is the first layer, on the platform
     QColor c = normal;
     double grow = 0;
@@ -303,12 +310,12 @@ void paintLayers(QPainter& p, const Hint& h, double t) {
                      (h.focus == 0 && i == n - 1);
     if (!lit && h.focus != 0) c = c.darker(170);
     p.setBrush(c);
-    p.setPen(lit ? QPen(kAccent, 1.5) : QPen(kBg, 1));
+    p.setPen(lit ? QPen(accentC(), 1.5) : QPen(bgC(), 1));
     p.drawRect(QRectF(95 - grow, plateY + 6 + i * lh, kW - 190 + 2 * grow, lh));
   }
   if (h.focus == 0) {  // the thickness of a layer, measured
     const double y = plateY + 6 + (n - 1) * lh, x = kW - 78;
-    p.setPen(QPen(kAccent, 1.5));
+    p.setPen(QPen(accentC(), 1.5));
     p.drawLine(QPointF(x, y), QPointF(x + 14, y));
     p.drawLine(QPointF(x, y + lh), QPointF(x + 14, y + lh));
     p.drawLine(QPointF(x + 10, y - 8), QPointF(x + 10, y + lh + 8));
@@ -331,9 +338,9 @@ void paintGray(QPainter& p, double t) {
       const int g = static_cast<int>(0x22 + cover * (0xe8 - 0x22));
       p.fillRect(QRectF(ox + c * cell, oy + r * cell, cell - 1, cell - 1), QColor(g, g, g));
     }
-  p.setPen(QPen(kAccent, 1.5));
+  p.setPen(QPen(accentC(), 1.5));
   p.drawLine(QPointF(ox, oy + y0 * cell), QPointF(ox + cols * cell, oy + (y0 - slope * cols) * cell));
-  p.setPen(kText);
+  p.setPen(textC());
   p.drawText(QRectF(0, kH - 24, kW, 20), Qt::AlignCenter,
              smooth ? lang::tr("со сглаживанием") : lang::tr("без сглаживания"));
 }
@@ -342,13 +349,13 @@ void paintGray(QPainter& p, double t) {
 void paintSpacing(QPainter& p, double t) {
   const double s = 16 + 22 * wave(t), top = 34, bottom = kH - 16;
   p.setPen(Qt::NoPen);
-  p.setBrush(kModel);
+  p.setBrush(modelC());
   p.drawRect(QRectF(20, 14, kW - 40, top - 14));
-  p.setBrush(kPlate);
+  p.setBrush(plateC());
   p.drawRect(QRectF(10, bottom, kW - 20, 4));
   std::vector<double> xs;
   for (double x = 30; x <= kW - 30; x += s) xs.push_back(x);
-  p.setBrush(kPart);
+  p.setBrush(partC());
   for (double x : xs) {
     QPainterPath path;
     path.moveTo(x - 0.8, top);
@@ -363,7 +370,7 @@ void paintSpacing(QPainter& p, double t) {
     p.drawPath(path);
   }
   if (xs.size() >= 2) {
-    p.setPen(QPen(kAccent, 1.5));
+    p.setPen(QPen(accentC(), 1.5));
     const double y = (top + bottom) / 2;
     bar(p, QPointF(xs[0] + 3, y), QPointF(xs[1] - 3, y));
   }
@@ -377,7 +384,7 @@ void paintAngle(QPainter& p, double t) {
   const double len = 104, rad = deg * kPi / 180, lr = kLimit * kPi / 180;
   const QPointF end = pivot + QPointF(len * std::sin(rad), len * std::cos(rad));
   const bool needs = deg > kLimit;
-  p.setPen(QPen(kDim, 1, Qt::DashLine));
+  p.setPen(QPen(dimC(), 1, Qt::DashLine));
   p.drawLine(pivot, pivot + QPointF(len * std::sin(lr), len * std::cos(lr)));
   p.drawLine(pivot, pivot + QPointF(0, len));
   QPainterPath part;  // the model above the surface
@@ -387,18 +394,18 @@ void paintAngle(QPainter& p, double t) {
   part.lineTo(QPointF(pivot.x(), pivot.y() - 12));
   part.closeSubpath();
   p.setPen(Qt::NoPen);
-  p.setBrush(kModel);
+  p.setBrush(modelC());
   p.drawPath(part);
   p.setPen(QPen(needs ? QColor(0xff, 0x6b, 0x5b) : QColor(0x4c, 0xc3, 0x7a), 3));
   p.drawLine(pivot, end);
   if (needs) {  // supports under it, down to the platform
-    p.setPen(QPen(kAccent, 1.5));
+    p.setPen(QPen(accentC(), 1.5));
     for (double k = 0.3; k <= 1.0; k += 0.35) {
       const QPointF a = pivot + (end - pivot) * k;
       p.drawLine(a, QPointF(a.x(), kH - 22));
     }
   }
-  p.setPen(kText);
+  p.setPen(textC());
   p.drawText(QRectF(0, kH - 20, kW, 18), Qt::AlignCenter, needs ? lang::tr("нужны поддержки") : lang::tr("держится сама"));
 }
 
@@ -408,10 +415,10 @@ void paintBraces(QPainter& p, const Hint& h, double t) {
   const double step = h.focus == 0 ? 16 + 18 * wave(t) : 26;
   const bool cross = h.focus == 1 && t >= 0.5;
   p.setPen(Qt::NoPen);
-  p.setBrush(kPart);
+  p.setBrush(partC());
   p.drawRect(QRectF(xl - 3, top, 6, bottom - top));
   p.drawRect(QRectF(xr - 3, top, 6, bottom - top));
-  p.setPen(QPen(kAccent, 2));
+  p.setPen(QPen(accentC(), 2));
   double prev = -1;
   for (double y = bottom - 10; y > top + 6; y -= step) {
     if (!cross) p.drawLine(QPointF(xl, y), QPointF(xr, y));
@@ -422,7 +429,7 @@ void paintBraces(QPainter& p, const Hint& h, double t) {
     prev = y;
   }
   if (h.focus == 0) {
-    p.setPen(QPen(kText, 1.5));
+    p.setPen(QPen(textC(), 1.5));
     bar(p, QPointF(xr + 16, bottom - 10), QPointF(xr + 16, bottom - 10 - step));
   }
 }
@@ -432,19 +439,19 @@ void paintRaft(QPainter& p, const Hint& h, double t) {
   const double th = h.focus == 0 ? 4 + 10 * wave(t) : 6, margin = h.focus == 1 ? 4 + 26 * wave(t) : 14;
   const double bottom = kH - 16, top = 20, xs[] = {80, kW / 2.0, kW - 80};
   p.setPen(Qt::NoPen);
-  p.setBrush(kPlate);
+  p.setBrush(plateC());
   p.drawRect(QRectF(10, bottom, kW - 20, 4));  // the platform
-  p.setBrush(kModel);
+  p.setBrush(modelC());
   p.drawRect(QRectF(60, top - 8, kW - 120, 8));  // the model
   const double raftTop = bottom - th;
-  p.setBrush(kAccent.darker(140));
+  p.setBrush(accentC().darker(140));
   p.drawRect(QRectF(xs[0] - 9 - margin, raftTop, xs[2] - xs[0] + 18 + 2 * margin, th));
-  p.setBrush(kPart);
+  p.setBrush(partC());
   for (double x : xs) {
     p.drawRect(QRectF(x - 2, top, 4, raftTop - top - 4));
     p.drawRect(QRectF(x - 9, raftTop - 4, 18, 4));
   }
-  p.setPen(QPen(kAccent, 1.5));
+  p.setPen(QPen(accentC(), 1.5));
   if (h.focus == 0) bar(p, QPointF(kW - 16, raftTop), QPointF(kW - 16, bottom));
   else bar(p, QPointF(xs[2] + 9, raftTop - 10), QPointF(xs[2] + 9 + margin, raftTop - 10));
 }
@@ -459,7 +466,7 @@ class Canvas : public QWidget {
   void paintEvent(QPaintEvent*) override {
     QPainter p(this);
     p.setRenderHint(QPainter::Antialiasing);
-    p.fillRect(rect(), kBg);
+    p.fillRect(rect(), bgC());
     if (!hint) return;
     switch (hint->scene) {
       case Scene::Cycle: paintCycle(p, *hint, t); break;

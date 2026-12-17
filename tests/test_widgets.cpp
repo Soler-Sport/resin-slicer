@@ -3,6 +3,7 @@
 #include <QDoubleSpinBox>
 #include <QKeyEvent>
 #include <QLocale>
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 
@@ -99,6 +100,74 @@ int main(int argc, char** argv) {
   return testFailures() ? 1 : 0;
 }
 
+// A theme file: what is left out comes from the base; anything wrong leaves the colours as they were and says what it is.
+TEST(theme_file_is_read_or_refused_whole) {
+  theme::Colors c = theme::dark();
+  QString error;
+  CHECK(theme::parse(R"({"base": "oled", "colors": {"accent": "#E0457b"}})", c, error));
+  CHECK(error.isEmpty());
+  CHECK(c[theme::Accent] == QColor("#e0457b"));
+  CHECK(c[theme::Window] == QColor("#000000"));
+  CHECK(theme::parse(R"({"colors": {}})", c, error));  // no base: the dark theme
+  CHECK(c == theme::dark());
+
+  const theme::Colors before = *theme::builtin("light");
+  const struct {
+    const char* json;
+    const char* says;
+  } bad[] = {
+      {R"({"colors": {"window": )", "JSON"},                          // cut short
+      {"", "JSON"},
+      {"[1, 2]", "JSON"},
+      {R"({"base": "pink", "colors": {}})", "base"},
+      {R"({"base": 5, "colors": {}})", "base"},
+      {R"({"base": "dark"})", "colors"},
+      {R"({"colors": ["#ffffff"]})", "colors"},
+      {R"({"colors": {"windw": "#ffffff"}})", "windw"},               // a misspelt name is not passed over
+      {R"({"colors": {"text": "#ffffff", "window": "white"}})", "window"},
+      {R"({"colors": {"window": "#fff"}})", "window"},
+      {R"({"colors": {"window": "#80ffffff"}})", "window"},
+      {R"({"colors": {"window": 255}})", "window"}};
+  for (const auto& b : bad) {
+    theme::Colors got = before;
+    error.clear();
+    CHECK(!theme::parse(b.json, got, error));
+    CHECK(got == before);
+    CHECK(error.contains(b.says));
+  }
+  theme::Colors got = before;
+  error.clear();
+  CHECK(!theme::loadFile("no/such/theme.json", got, error));
+  CHECK(got == before && error.contains("theme.json"));
+}
+
+TEST(theme_sample_file_gives_the_same_theme_back) {
+  for (const theme::Builtin& b : theme::builtins()) {
+    theme::Colors c;
+    QString error;
+    CHECK(theme::parse(theme::toJson(b.colors), c, error) && c == b.colors);
+  }
+}
+
+// The dark theme shows every shade exactly as it is written in the code; what lies on the accent can be read.
+TEST(theme_shades) {
+  for (int v = 0; v < 256; ++v)
+    for (const QColor& c : {QColor(v, v, v), QColor(v, std::min(255, v + 5), std::min(255, v + 12), 190)}) CHECK(theme::neutral(c) == c);
+  theme::Colors& now = theme::state().colors;
+  CHECK(!theme::fill(kStyleSheet).contains('~') && !theme::fill(kStyleSheet).contains('@'));
+  for (const theme::Builtin& b : theme::builtins()) {
+    now = b.colors;
+    for (int i = theme::Bar; i <= theme::Strong; ++i) CHECK(theme::neutral(theme::dark()[i]) == b.colors[i]);
+    CHECK(theme::contrast(theme::color(theme::Text), theme::color(theme::Panel)) > 7);
+    CHECK(theme::contrast(theme::signal(QColor("#4cc38a")), theme::color(theme::Window)) > 4.4);
+    for (const char* accent : {"#1a8cff", "#ffe14d", "#ffffff", "#102040", "#e0457b"}) {
+      now[theme::Accent] = QColor(accent);
+      CHECK(theme::contrast(theme::onAccent(), now[theme::Accent]) >= 3);
+    }
+  }
+  now = theme::dark();
+}
+
 // The hints of the parameters: every key the program attaches has a description and draws a window.
 // RS_HINT_SHOTS=<folder> saves them as pictures, to look at.
 TEST(every_parameter_hint_draws) {
@@ -113,7 +182,7 @@ TEST(every_parameter_hint_draws) {
                         "islands", "overhangs", "stabilization", "onlyOnGround", "lift", "rowStep", "braceStep",
                         "braceCross", "raftThickness", "raftMargin"};
   const QString dir = qEnvironmentVariable("RS_HINT_SHOTS");
-  if (!dir.isEmpty()) qApp->setStyleSheet(kStyleSheet);  // the pictures as the program draws them
+  if (!dir.isEmpty()) qApp->setStyleSheet(theme::styleSheet());  // the pictures as the program draws them
   const paramhint::Values size = {{"contactD", 0.3}, {"tipLength", 2}, {"columnD", 1.2}, {"breakD", 0.6}, {"baseD", 5}};
   for (const char* key : keys) {
     CHECK(paramhint::known(key));

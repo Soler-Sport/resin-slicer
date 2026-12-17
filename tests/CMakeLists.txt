@@ -46,9 +46,11 @@ if(RS_BUILD_APP)
     target_compile_definitions(rs_state_tests PRIVATE RS_DATA_DIR="${CMAKE_SOURCE_DIR}/data")
     add_test(NAME rs_state_tests COMMAND rs_state_tests)
 
-    # the rules of sending to ScaleX LAN Manager (printer states, names, warehouse composition, temp folder)
-    add_executable(rs_scalex_tests test_scalex.cpp ${CMAKE_SOURCE_DIR}/app/ScaleXCore.cpp)
-    target_link_libraries(rs_scalex_tests PRIVATE Qt6::Core)
+    # the rules of sending to ScaleX LAN Manager (printer states, names, warehouse composition, temp folder) and the
+    # talk with ChituManager
+    find_package(Qt6 COMPONENTS Network QUIET)
+    add_executable(rs_scalex_tests test_scalex.cpp ${CMAKE_SOURCE_DIR}/app/ScaleXCore.cpp ${CMAKE_SOURCE_DIR}/app/ChituLink.cpp)
+    target_link_libraries(rs_scalex_tests PRIVATE Qt6::Core Qt6::Network)
     target_include_directories(rs_scalex_tests PRIVATE ${CMAKE_SOURCE_DIR}/app)
     add_test(NAME rs_scalex_tests COMMAND rs_scalex_tests)
 

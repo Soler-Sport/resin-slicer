@@ -12,6 +12,7 @@
 #include <QLocalSocket>
 #include <QStandardPaths>
 #include <QMenu>
+#include <QMessageBox>
 #include <QMouseEvent>
 #include <QPainter>
 #include <QSettings>
@@ -67,19 +68,9 @@ int main(int argc, char** argv) {
     if (!lang::load(language, QDir(QCoreApplication::applicationDirPath()).filePath("lang")))
       qWarning("no translation for language %s", qPrintable(language));
   }
-  {
-    // A style sheet can only show an image from a file: the tick of the checked boxes is written to the cache folder.
-    const QString dir = QStandardPaths::writableLocation(QStandardPaths::CacheLocation);
-    QDir().mkpath(dir);
-    const QString tick = dir + "/check.svg";
-    QFile f(tick);
-    if (f.open(QIODevice::WriteOnly | QIODevice::Truncate))
-      f.write("<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='white' stroke-width='3.4' "
-              "stroke-linecap='round' stroke-linejoin='round'><polyline points='5 12.5 10 17.5 19 7'/></svg>");
-    f.close();
-    const QString url = QString("url(\"%1\")").arg(QDir::fromNativeSeparators(tick));
-    app.setStyleSheet(QString(kStyleSheet) + "QCheckBox::indicator:checked, QListView::indicator:checked { image: " + url + "; }");
-  }
+  QString themeError;
+  theme::set(theme::saved(&themeError));
+  if (!themeError.isEmpty()) qWarning("%s", qPrintable(themeError));
 
   QCommandLineParser parser;
   parser.addPositionalArgument("models", "Models to open", "[model...]");
@@ -103,7 +94,7 @@ int main(int argc, char** argv) {
   QCommandLineOption scalexUpload("scalex-upload", "Upload (never start) the --scalex file to the printers with these IPs "
                                                    "(comma separated), save the --screenshot when done", "ips");
   parser.addOption(scalexUpload);
-  QCommandLineOption sendScalex("send-scalex", "Press \"Отправить в ScaleX\" on the slice page (with --screenshot: picture of the window)");
+  QCommandLineOption sendScalex("send-scalex", "Press \"Сетевая отправка\" on the slice page (with --screenshot: picture of the window)");
   parser.addOption(sendScalex);
   // Scripted input for smoke tests: select a model, pick a gizmo tool, drag with the left mouse button
   // between two points given in window coordinates, then take the --screenshot.
@@ -197,7 +188,7 @@ int main(int argc, char** argv) {
       d = std::move(add);
     }
     else if (name == "general") d = std::make_unique<GeneralSettingsDialog>(st);
-    else if (name == "setup") {  // "setup:<step>" (0 printer, 1 ScaleX address, 2 access: the default)
+    else if (name == "setup") {  // "setup:<step>" (0 printer, 1 print manager, 2 access: the default)
       auto wiz = std::make_unique<SetupWizard>(st);
       wiz->setStartId(parser.value(dialogOpt).section(':', 1, 1).isEmpty() ? SetupWizard::AccessPage : tab);
       d = std::move(wiz);
@@ -328,6 +319,10 @@ int main(int argc, char** argv) {
     w.setScripted();
   }
   w.show();
+  if (!themeError.isEmpty() && !scripted)
+    QTimer::singleShot(0, &w, [&w, themeError] {
+      QMessageBox::warning(&w, lang::tr("Тема оформления"), themeError + '\n' + lang::tr("Показана прежняя встроенная тема."));
+    });
   if (firstRun && !scripted) QTimer::singleShot(0, &w, [&w] { w.runSetupWizard(); });
   else if (!scripted && upd::checkOnStart())  // after the window is up; says nothing unless there is an update
     QTimer::singleShot(kUpdateCheckDelayMs, &w, [&w] { upd::check(&w, upd::savedChannel(), true); });

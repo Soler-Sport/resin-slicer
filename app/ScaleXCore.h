@@ -12,6 +12,13 @@
 
 namespace sx {
 
+// ---------------------------------------------------------------------------------------------------- manager
+// What the send button hands a slice to (Общие настройки, "send/manager"): nothing, CHITUBOX's ChituManager, or the
+// farm's own server, ScaleX LAN Manager (the default).
+enum class Manager { None, Chitu, Own };
+Manager manager();
+void setManager(Manager m);
+
 // ---------------------------------------------------------------------------------------------------- address
 struct Address {
   QString host = QStringLiteral("192.168.0.114");

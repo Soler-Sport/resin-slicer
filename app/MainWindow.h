@@ -89,7 +89,7 @@ class MainWindow : public QMainWindow {
   bool addTextSized(const QString& text, const QString& family, double size, double thickness, bool bold, bool italic);
   void showSlicePage();
   void selectPrinter(const std::string& id);
-  void runSetupWizard();  // the first-run setup (printer, ScaleX address, device access), also from the menu
+  void runSetupWizard();  // the first-run setup (printer, print manager, device access), also from the menu
  private:
   QPointer<QWidget> setupDim_;  // the setup card and the dimmed 3D view behind it, while it is open
 
@@ -366,6 +366,7 @@ class MainWindow : public QMainWindow {
     std::function<void()> run;
   };
   QWidget* hoverRow(const QString& name, const std::vector<RowOp>& ops);
+  static void followPickedRow(QListWidget* list);  // for a list of such rows
   QCheckBox *supIslands_ = nullptr, *supOverhangs_ = nullptr, *supStab_ = nullptr, *supLift_ = nullptr,
             *supGround_ = nullptr;
   QDoubleSpinBox* supLiftH_ = nullptr;

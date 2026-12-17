@@ -18,29 +18,6 @@ QString u8(const char* s) { return lang::tr(s); }
 constexpr int kRefreshMs = 5000;       // the farm list stays live while the window is open
 constexpr int kRetryCooldownMs = 800;  // a near-instant failure must not make the retry button flicker
 
-const char* kWindowStyle = R"(
-QFrame#sxCard { background: #262626; border: 1px solid #343434; border-radius: 6px; }
-QFrame#sxCard:hover { border-color: #4a4a4a; }
-QFrame#sxCard[selected="true"] { background: #1d2733; border-color: #1a8cff; }
-QLabel#sxName { font-size: 13px; font-weight: 600; color: #f3f5f8; }
-QLabel#sxMeta { color: #8a8f98; }
-QLabel#sxFit { font-size: 11px; color: #6fbf8e; }
-QLabel#sxFit[fit="no"] { color: #e08a8a; }
-QLabel#sxState { font-size: 11px; font-weight: 600; padding: 2px 8px; border-radius: 9px; background: #2e2e2e; color: #8a8f98; }
-QLabel#sxState[state="ready"] { background: #1d3328; color: #4cc38a; }
-QLabel#sxState[state="busy"] { background: #3a2f1a; color: #f7c277; }
-QLabel#sxRec { color: #8a8f98; }
-QLabel#sxNotice { background: #22262c; border: 1px solid #333a44; border-radius: 6px; padding: 8px 10px; color: #c9cdd2; }
-QLabel#sxEyebrow { color: #6b8fb8; font-size: 10px; font-weight: 600; letter-spacing: 1px; }
-QLabel#sxProgressText { color: #9aa0a8; font-size: 11px; }
-QProgressBar#sxBar { background: #2c2c2c; border: 0; border-radius: 3px; min-height: 6px; max-height: 6px; }
-QProgressBar#sxBar::chunk { background: #1a8cff; border-radius: 3px; }
-QProgressBar#sxBar[phase="done"]::chunk, QProgressBar#sxBar[phase="queued_prepared"]::chunk { background: #4cc38a; }
-QProgressBar#sxBar[phase="error"]::chunk { background: #d9534f; }
-QPushButton#sxRetry { padding: 2px 10px; }
-QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical { background: transparent; }
-)";
-
 QLabel* label(const QString& text, const char* object) {
   auto* l = new QLabel(text);
   l->setObjectName(object);
@@ -227,8 +204,7 @@ void ScaleXPrinterCard::setProgress(const QString& phase, double percent, const 
 ScaleXSendWindow::ScaleXSendWindow(const Input& in, QWidget* parent)
     : QWidget(parent, Qt::Window), in_(in), draft_(std::make_shared<ScaleXUpload::Draft>()) {
   setAttribute(Qt::WA_DeleteOnClose);
-  setWindowTitle(u8("Отправка в ScaleX — ") + in_.name);
-  setStyleSheet(kWindowStyle);
+  setWindowTitle(u8("Сетевая отправка — ") + in_.name);
   resize(760, 820);
   const QFileInfo fi(in_.file);
   if (fi.isFile()) fileSize_ = fi.size();
@@ -367,8 +343,8 @@ void ScaleXSendWindow::onPrinters(const QVector<QJsonObject>& printers, const QS
   if (!error.isEmpty()) {
     if (!loaded_) {  // a failed background refresh keeps the last list
       loading_->setText(u8("Не удалось получить список принтеров с ScaleX (%1:%2): %3\n"
-                           "Проверьте, что ScaleX LAN Manager запущен. Адрес меняется в «Все параметры принтера и печати» → "
-                           "«Отправка (ScaleX)». Повторяю каждые 5 с…")
+                           "Проверьте, что ScaleX LAN Manager запущен. Адрес меняется в «Общие настройки» → "
+                           "«Менеджер печати». Повторяю каждые 5 с…")
                             .arg(client_->address().host)
                             .arg(client_->address().port)
                             .arg(error));

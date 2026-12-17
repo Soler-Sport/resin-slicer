@@ -43,7 +43,7 @@ struct QuickProfile {
   bool saveSlice = true;
   bool saveAsk = false;
   QString saveDir;
-  // open the "Отправка в ScaleX" window after the slice is saved
+  // send through the print manager (its window opens) after the slice is saved
   bool openManager = false;
   // repair: the basic one (holes, faces, repeated triangles, extra shells)
   bool repair = false;

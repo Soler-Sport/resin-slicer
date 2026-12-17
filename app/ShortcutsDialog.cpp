@@ -1,5 +1,6 @@
 #include "ShortcutsDialog.h"
 #include "Lang.h"
+#include "ThemeColors.h"
 
 #include <QFile>
 #include <QSaveFile>
@@ -109,7 +110,7 @@ void ShortcutsDialog::recheck() {
   for (size_t i = 0; i < rows_.size(); ++i) {
     const QString key = rows_[i].cur.toString(QKeySequence::PortableText);
     const bool clash = !rows_[i].cur.isEmpty() && byKey.value(key).size() > 1;
-    edits_[i]->setStyleSheet(clash ? "QLineEdit { border: 1px solid #e26a6a; }" : "");
+    edits_[i]->setStyleSheet(clash ? theme::fill("QLineEdit { border: 1px solid ~#e26a6a; }") : QString());
     if (clash && byKey.contains(key)) {
       problems << QString::fromUtf8("%1 — %2").arg(rows_[i].cur.toString(QKeySequence::NativeText), byKey.value(key).join(" / "));
       byKey.remove(key);
@@ -117,7 +118,9 @@ void ShortcutsDialog::recheck() {
   }
   ok_->setEnabled(problems.isEmpty());
   status_->setText(problems.isEmpty() ? QString()
-                                      : lang::tr("<span style='color:#e26a6a'>Конфликт: %1</span>").arg(problems.join("; ")));
+                                      : lang::tr("<span style='color:#e26a6a'>Конфликт: %1</span>")
+                                            .replace("#e26a6a", theme::signal(QColor("#e26a6a")).name())
+                                            .arg(problems.join("; ")));
 }
 
 void ShortcutsDialog::resetAll() {

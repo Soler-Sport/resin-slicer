@@ -416,6 +416,7 @@ QWidget* MainWindow::buildRail() {
 
   auto* bolt = railButton(Ico::Bolt, "quick.run");
   bolt->setObjectName("railBolt");
+  bolt->setIcon(makeIcon(Ico::Bolt, 22, IconTone::Bolt));
   v->addWidget(bolt);
   v->addSpacing(4);
   v->addWidget(separator(false));
@@ -571,6 +572,18 @@ QWidget* MainWindow::buildRepairToolbar() {
   return tb;
 }
 
+namespace {
+// Unlike a label, which keeps a pixmap, paints the icon anew: it follows the theme.
+struct IconLabel : QWidget {
+  explicit IconLabel(const QIcon& i) : icon(i) { setFixedSize(16, 16); }
+  void paintEvent(QPaintEvent*) override {
+    QPainter p(this);
+    icon.paint(&p, rect());
+  }
+  QIcon icon;
+};
+}  // namespace
+
 QWidget* MainWindow::buildRightPanel() {
   auto* panel = new QWidget;
   panel->setObjectName("rightPanel");
@@ -585,8 +598,7 @@ QWidget* MainWindow::buildRightPanel() {
     auto* h = new QHBoxLayout(w);
     h->setContentsMargins(14, 12, 10, 6);
     h->setSpacing(6);
-    auto* icon = new QLabel;
-    icon->setPixmap(makeIcon(ic, 16).pixmap(16, 16));
+    auto* icon = new IconLabel(makeIcon(ic, 16));
     auto* t = new QLabel(text);
     t->setObjectName("section");
     h->addWidget(icon);
@@ -649,6 +661,7 @@ QWidget* MainWindow::buildRightPanel() {
   cv->setSpacing(0);
   cv->addWidget(cfgHead);
   profileList_ = new QListWidget;
+  followPickedRow(profileList_);
   profileList_->setContextMenuPolicy(Qt::CustomContextMenu);
   cv->addWidget(profileList_, 1);
   rightStack_->addWidget(cfgPage);
@@ -929,8 +942,7 @@ void MainWindow::buildOverlays() {
   layerNum_->setAlignment(Qt::AlignHCenter);
   layerNum_->setKeyboardTracking(false);  // go to the layer on Enter, not on every digit
   layerNum_->setToolTip(u8("Номер слоя: введите и нажмите Enter"));
-  layerNum_->setStyleSheet("QSpinBox { background: transparent; border: none; color: #9aa0a8; font-size: 11px; padding: 0; }"
-                           "QSpinBox:focus { background: #2c2c2c; color: #f3f5f8; border-radius: 3px; }");
+  layerNum_->setObjectName("layerNum");
   layerMm_ = new QLabel;
   layerMm_->setObjectName("hud");
   layerMm_->setAlignment(Qt::AlignHCenter);
@@ -1085,11 +1097,11 @@ void MainWindow::buildOverlays() {
 void MainWindow::showToast(const QStringList& lines, bool ok) {
   QStringList html;
   for (const QString& l : lines) {
-    QString color = ok ? "#d0d3d8" : "#f0b4b4";
-    if (l.startsWith(QString::fromUtf8("✔"))) color = "#4cc38a";
-    else if (l.startsWith(QString::fromUtf8("✖"))) color = "#e26a6a";
-    else if (l.startsWith(QString::fromUtf8("—"))) color = "#8a8f98";
-    html << QString("<span style='color:%1'>%2</span>").arg(color, l.toHtmlEscaped());
+    QColor color = ok ? theme::color(theme::Text) : theme::signal(QColor("#f0b4b4"));
+    if (l.startsWith(QString::fromUtf8("✔"))) color = theme::signal(QColor("#4cc38a"));
+    else if (l.startsWith(QString::fromUtf8("✖"))) color = theme::signal(QColor("#e26a6a"));
+    else if (l.startsWith(QString::fromUtf8("—"))) color = theme::color(theme::Muted);
+    html << QString("<span style='color:%1'>%2</span>").arg(color.name(), l.toHtmlEscaped());
   }
   toast_->setMaximumWidth(std::max(300, view_->width() - 40));
   toast_->setText(html.join("<br>"));
@@ -1990,7 +2002,12 @@ void MainWindow::buildCommands() {
   addCmd(mView, gView, "view.fit", u8("Показать все модели"), "Ctrl+Space", [this] { view_->fitAll(); });
 
   // Help
-  addCmd(mSettings, gSettings, "settings.general", u8("Общие настройки…"), "", [this] { GeneralSettingsDialog(state_, this).exec(); }, false);
+  addCmd(mSettings, gSettings, "settings.general", u8("Общие настройки…"), "", [this] {
+    GeneralSettingsDialog(state_, this).exec();
+    slicePage_->showManager();
+    refreshStatus();  // the texts with colours of their own, if the theme is another one now
+    refreshRepairPanel();
+  }, false);
   addCmd(mSettings, gSettings, "help.shortcuts", u8("Горячие клавиши…"), "F1", [this] { editShortcuts(); }, false);
   addCmd(mSettings, gSettings, "setup.wizard", u8("Мастер настройки…"), "", [this] { runSetupWizard(); }, false);
   // the language takes effect on the next start (every window builds its texts once); both names stay readable
@@ -2069,6 +2086,7 @@ void MainWindow::showAbout() {
          "<p>Версия пакета: <b>%1</b> (сборка %2, %3)</p>"
          "<p>Qt %4 · формат вывода: %5<br>Принтеров в каталоге: %6</p>"
          "<p style='color:#8a8f98'>Иконки: Feather и Lucide (MIT / ISC)</p>")
+          .replace("#8a8f98", theme::color(theme::Muted).name())
           .arg(QString(RS_VERSION), QString(RS_GIT_REV), QString::fromLatin1(__DATE__), QString::fromLatin1(qVersion()),
                QString::fromLatin1(state_.printer.format == rs::FileFormat::Ctb5 ? "CTB v5" : "Goo v5.1"))
           .arg(state_.catalog.entries().size());
@@ -2257,8 +2275,8 @@ QWidget* MainWindow::buildCopyPage() {
   ag->addWidget(new QLabel(u8("Интервал")), 0, 2, Qt::AlignHCenter);
   auto* xl = new QLabel("X");
   auto* yl = new QLabel("Y");
-  xl->setStyleSheet("color: #e26a6a; font-weight: 600;");
-  yl->setStyleSheet("color: #4cc38a; font-weight: 600;");
+  xl->setObjectName("axisX");
+  yl->setObjectName("axisY");
   ag->addWidget(xl, 1, 0);
   ag->addWidget(copyNx_, 1, 1);
   ag->addWidget(copyDx_, 1, 2);
@@ -3003,12 +3021,14 @@ void MainWindow::runQuickActions() {
               ctx->journal << (ok ? okMark : badMark) + title + ": " + line +
                                   (ok ? " → " + QDir::toNativeSeparators(path) : QString());
               ok ? ++ctx->done : ++ctx->failed;
-              if (ok && ctx->p.openManager) {
+              if (ctx->p.openManager && sx::manager() == sx::Manager::None) {
+                ctx->journal << u8("— Отправка: пропущена, менеджер печати не выбран");
+              } else if (ok && ctx->p.openManager) {
                 slicePage_->sendNow();
-                ctx->journal << okMark + u8("Выбор принтеров (ScaleX): окно открыто");
+                ctx->journal << okMark + u8("Отправка: передана менеджеру печати");
                 ++ctx->done;
               } else if (ctx->p.openManager) {
-                ctx->journal << u8("— Выбор принтеров: пропущен, нарезка не удалась");
+                ctx->journal << u8("— Отправка: пропущена, нарезка не удалась");
               }
               if (*next) (*next)();  // continue with the steps that follow the slice
               else finish();
@@ -3031,6 +3051,24 @@ void MainWindow::runQuickActions() {
 
 // --------------------------------------------------------------------------- print profiles
 
+// The picked row lies on the accent colour: its name and buttons take the colour that reads there.
+void MainWindow::followPickedRow(QListWidget* list) {
+  connect(list->selectionModel(), &QItemSelectionModel::selectionChanged, list, [list] {
+    for (int i = 0; i < list->count(); ++i) {
+      QWidget* row = list->itemWidget(list->item(i));
+      const bool on = list->item(i)->isSelected();
+      if (!row || row->property("picked").toBool() == on) continue;
+      row->setProperty("picked", on);
+      for (QToolButton* b : row->findChildren<QToolButton*>())
+        b->setIcon(makeIcon(static_cast<Ico>(b->property("ico").toInt()), 16, on ? IconTone::OnAccent : IconTone::Strong));
+      for (QLabel* l : row->findChildren<QLabel*>()) {  // the sheet looks at the property only when it polishes
+        l->style()->unpolish(l);
+        l->style()->polish(l);
+      }
+    }
+  });
+}
+
 // Every row shows the profile name; with the cursor over it the operations appear: its settings, copy, rename,
 // delete. The operations run on the next turn of the event loop because they rebuild this very list.
 QWidget* MainWindow::hoverRow(const QString& text, const std::vector<RowOp>& ops) {
@@ -3048,7 +3086,8 @@ QWidget* MainWindow::hoverRow(const QString& text, const std::vector<RowOp>& ops
   for (const RowOp& op : ops) {
     auto* b = new QToolButton;
     b->setObjectName("rowBtn");
-    b->setIcon(makeIcon(op.icon, 16, QColor("#ffffff")));
+    b->setIcon(makeIcon(op.icon, 16, IconTone::Strong));
+    b->setProperty("ico", static_cast<int>(op.icon));
     b->setIconSize(QSize(16, 16));
     b->setFixedSize(24, 24);
     b->setToolTip(op.tip);
@@ -3449,6 +3488,7 @@ void MainWindow::refreshStatus() {
   if (b.valid())
     outside = !pr.fitsArea(b.mn.x, b.mn.y, b.mx.x, b.mx.y) || b.mx.z > pr.sizeZ;
   sbFit_->setText(outside ? u8("   <span style='color:#e26a6a'>Модель выходит за пределы платформы</span>")
+                              .replace("#e26a6a", theme::signal(QColor("#e26a6a")).name())
                           : u8("   Платформа %1 × %2 мм").arg(pr.sizeX, 0, 'f', 1).arg(pr.sizeY, 0, 'f', 2));
   sliceBtn_->setEnabled(scene_.count() > 0);
 }
@@ -3810,6 +3850,7 @@ void MainWindow::runSetupWizard() {
   connect(wiz, &QWizard::finished, this, [this] {
     state_.save();
     printerChanged();
+    slicePage_->showManager();
     setupDim_->deleteLater();
   });
   layoutOverlays();
@@ -4046,6 +4087,7 @@ void MainWindow::refreshRepairPanel() {
     repairInfo_->setText(u8("Нет моделей"));
     return;
   }
+  const QString plain = theme::neutral(QColor("#d8dade")).name(), bad = theme::signal(QColor("#e26a6a")).name();
   QString html;
   std::map<const rs::Mesh*, bool> shown;
   int listed = 0, hidden = 0;
@@ -4058,7 +4100,7 @@ void MainWindow::refreshRepairPanel() {
       continue;
     }
     ++listed;
-    html += "<p style='margin:8px 0 2px 0; color:#d8dade'>" + m.name.toHtmlEscaped() + "</p>";
+    html += "<p style='margin:8px 0 2px 0; color:" + plain + "'>" + m.name.toHtmlEscaped() + "</p>";
     const auto found = checks_.find(m.base.get());
     if (found == checks_.end()) {
       html += "<p style='margin:0'>" + u8("Не проверена: нажмите «Найти»") + "</p>";
@@ -4066,9 +4108,9 @@ void MainWindow::refreshRepairPanel() {
     }
     const rs::MeshCheck& c = found->second.second;
     html += "<table width='100%' cellspacing='0' cellpadding='1'>";
-    auto row = [&html](const QString& name, int n) {
+    auto row = [&](const QString& name, int n) {
       html += QString("<tr><td>%1</td><td align='right' style='color:%2'>%3</td></tr>")
-                  .arg(name, n ? QStringLiteral("#e26a6a") : QStringLiteral("#d8dade"))
+                  .arg(name, n ? bad : plain)
                   .arg(n);
     };
     row(u8("Лишние оболочки"), c.excessShells);

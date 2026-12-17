@@ -70,6 +70,17 @@ double similarity(const QString& a, const QString& b) {
 
 }  // namespace
 
+// ---------------------------------------------------------------------------------------------------- manager
+
+Manager manager() {
+  const QString id = appSettings().value("send/manager").toString();
+  return id == "none" ? Manager::None : id == "chitu" ? Manager::Chitu : Manager::Own;
+}
+
+void setManager(Manager m) {
+  appSettings().setValue("send/manager", m == Manager::None ? "none" : m == Manager::Chitu ? "chitu" : "own");
+}
+
 // ---------------------------------------------------------------------------------------------------- address
 
 Address loadAddress() {

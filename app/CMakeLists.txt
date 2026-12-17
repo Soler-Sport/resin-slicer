@@ -24,6 +24,7 @@ qt_add_executable(resin_slicer WIN32
   ScaleXCore.cpp
   ScaleXClient.cpp
   ScaleXSendWindow.cpp
+  ChituLink.cpp
   SetupWizard.cpp
   UpdateCore.cpp
   Updater.cpp

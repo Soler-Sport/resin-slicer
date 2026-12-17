@@ -287,7 +287,7 @@ QWidget* QuickActionsDialog::page(const QString& id) {
     saveAsk_ = new QCheckBox(u8("Спрашивать путь (откроется окно сохранения)"));
     form->addRow(saveAsk_);
     saveDir_ = dirRow(form, u8("Папка"));
-    managerOn_ = new QCheckBox(u8("После сохранения открыть выбор принтеров (ScaleX)"));
+    managerOn_ = new QCheckBox(u8("После сохранения открыть отправку на печать"));
     form->addRow(managerOn_);
   }
   v->insertLayout(0, form);

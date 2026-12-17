@@ -195,6 +195,7 @@ QWidget* MainWindow::buildSupportPage(QWidget* header) {
   for (const rs::AutoSupportPreset& p : supportCat_.presets)
     supPreset_->addItem(QString::fromStdString(p.name), QString::fromStdString(p.id));
   presetList_ = new QListWidget;
+  followPickedRow(presetList_);
   presetList_->setObjectName("presetList");
   presetDlg_ = new QDialog(this);
   presetDlg_->resize(640, 420);
@@ -304,6 +305,7 @@ QWidget* MainWindow::buildSupportPage(QWidget* header) {
     return b;
   };
   sizeList_ = new QListWidget;
+  followPickedRow(sizeList_);
   f->addWidget(manual);
   f->addLayout(sr);
   f->addWidget(sizeList_, 100);  // takes the free height of the page before the empty end of it does
