@@ -79,7 +79,7 @@ void apply(QWidget* parent, Package p, const QString& file) {
     QFile::setPermissions(file, QFile::permissions(file) | QFile::ExeOwner | QFile::ExeGroup | QFile::ExeOther);
     // rename() over a running file is allowed on Linux and atomic (the new file is in the same folder)
     if (std::rename(QFile::encodeName(file).constData(), QFile::encodeName(image).constData()) != 0) {
-      QMessageBox::warning(parent, u8("Обновление"), u8("Не удалось заменить %1").arg(image));
+      QMessageBox::warning(parent, u8("update.title"), u8("update.replaceFailed").arg(image));
       return;
     }
     if (closeProgram()) {
@@ -91,7 +91,7 @@ void apply(QWidget* parent, Package p, const QString& file) {
   const QString script = QDir::temp().filePath("resin-slicer-update.ps1");
   QFile f(script);
   if (!f.open(QIODevice::WriteOnly) || f.write("\xEF\xBB\xBF") < 0 || f.write(kWindowsScript) < 0) {
-    QMessageBox::warning(parent, u8("Обновление"), u8("Не удалось записать %1").arg(script));
+    QMessageBox::warning(parent, u8("update.title"), u8("error.file.write").arg(script));
     return;
   }
   f.close();
@@ -102,7 +102,7 @@ void apply(QWidget* parent, Package p, const QString& file) {
                                          QDir::toNativeSeparators(file), "-Dest",
                                          QDir::toNativeSeparators(QCoreApplication::applicationDirPath()), "-Exe",
                                          QFileInfo(QCoreApplication::applicationFilePath()).fileName(), "-Failed",
-                                         u8("Resin Slicer не обновлён, запущена прежняя версия.")},
+                                         u8("update.notUpdated")},
                           QDir::tempPath());  // not the program folder: a process started in it keeps it busy
   QCoreApplication::quit();
 }
@@ -122,14 +122,14 @@ void download(QWidget* parent, const Update& u) {
   const QString target = p == Package::AppImage ? qEnvironmentVariable("APPIMAGE") + ".new" : QDir::temp().filePath(name);
   auto* file = new QFile(target);
   if (!file->open(QIODevice::WriteOnly)) {
-    QMessageBox::warning(parent, u8("Обновление"), u8("Не удалось записать %1").arg(target));
+    QMessageBox::warning(parent, u8("update.title"), u8("error.file.write").arg(target));
     delete file;
     return;
   }
   auto* nam = new QNetworkAccessManager(parent);
   QNetworkReply* reply = nam->get(QNetworkRequest(QUrl(u.url)));
-  auto* progress = new QProgressDialog(u8("Загрузка %1…").arg(name), u8("Отмена"), 0, 0, parent);
-  progress->setWindowTitle(u8("Обновление"));
+  auto* progress = new QProgressDialog(u8("update.downloading").arg(name), u8("common.cancel"), 0, 0, parent);
+  progress->setWindowTitle(u8("update.title"));
   progress->setWindowModality(Qt::WindowModal);
   progress->setMinimumDuration(0);
   QObject::connect(reply, &QNetworkReply::readyRead, file, [file, reply] { file->write(reply->readAll()); });
@@ -150,7 +150,7 @@ void download(QWidget* parent, const Update& u) {
       file->remove();
       delete file;
       if (error != QNetworkReply::OperationCanceledError)
-        QMessageBox::warning(parent, u8("Обновление"), u8("Не удалось скачать обновление: %1").arg(why));
+        QMessageBox::warning(parent, u8("update.title"), u8("update.downloadFailed").arg(why));
       return;
     }
     delete file;
@@ -164,20 +164,19 @@ void offer(QWidget* parent, const Update& u) {
   const Package p = thisPackage();
   const bool byHand = p == Package::System || u.url.isEmpty();
   QDialog d(parent);
-  d.setWindowTitle(u8("Доступно обновление"));
+  d.setWindowTitle(u8("update.available"));
   auto* v = new QVBoxLayout(&d);
-  v->addWidget(new QLabel(u8("Доступна версия %1 (установлена %2).").arg(u.version, QCoreApplication::applicationVersion())));
+  v->addWidget(new QLabel(u8("update.versionAvailable").arg(u.version, QCoreApplication::applicationVersion())));
   auto* notes = new QTextBrowser;
   notes->setOpenExternalLinks(true);
   notes->setMarkdown(notesFor(u.notes, lang::code()));
   notes->setMinimumSize(kNotesWidth, kNotesHeight);
   v->addWidget(notes);
   if (byHand)
-    v->addWidget(new QLabel(u8("Программа установлена пакетом системы: обновите её пакетным менеджером или скачайте "
-                               "файл со страницы загрузки.")));
+    v->addWidget(new QLabel(u8("update.systemPackage")));
   auto* buttons = new QDialogButtonBox;
-  buttons->addButton(byHand ? u8("Открыть страницу загрузки") : u8("Установить обновление"), QDialogButtonBox::AcceptRole);
-  buttons->addButton(u8("Позже"), QDialogButtonBox::RejectRole);
+  buttons->addButton(byHand ? u8("update.openPage") : u8("update.install"), QDialogButtonBox::AcceptRole);
+  buttons->addButton(u8("update.later"), QDialogButtonBox::RejectRole);
   QObject::connect(buttons, &QDialogButtonBox::accepted, &d, &QDialog::accept);
   QObject::connect(buttons, &QDialogButtonBox::rejected, &d, &QDialog::reject);
   v->addWidget(buttons);
@@ -185,8 +184,8 @@ void offer(QWidget* parent, const Update& u) {
   if (byHand) {
     QDesktopServices::openUrl(QUrl(u.page));
   } else if (!canReplace(p)) {
-    QMessageBox::warning(parent, u8("Обновление"),
-                         u8("Нет прав на запись в папку программы. Скачайте обновление вручную: %1").arg(u.page));
+    QMessageBox::warning(parent, u8("update.title"),
+                         u8("update.noRights").arg(u.page));
     QDesktopServices::openUrl(QUrl(u.page));
   } else {
     download(parent, u);
@@ -233,11 +232,11 @@ void check(QWidget* parent, Channel ch, bool quiet) {
         [parent, quiet](std::optional<Update> u, const QString& error) {
           if (!error.isEmpty()) {
             if (!quiet)
-              QMessageBox::warning(parent, u8("Обновление"), u8("Не удалось проверить обновления: %1").arg(error));
+              QMessageBox::warning(parent, u8("update.title"), u8("update.checkFailed").arg(error));
           } else if (!u) {
             if (!quiet)
-              QMessageBox::information(parent, u8("Обновление"),
-                                       u8("Установлена последняя версия (%1).").arg(QCoreApplication::applicationVersion()));
+              QMessageBox::information(parent, u8("update.title"),
+                                       u8("update.latest").arg(QCoreApplication::applicationVersion()));
           } else {
             offer(parent, *u);
           }

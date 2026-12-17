@@ -7,6 +7,7 @@
 
 #include "Scene.h"
 #include "rs/supports.h"
+#include "Lang.h"
 #include "test_main.h"
 
 namespace {
@@ -1069,6 +1070,7 @@ TEST(undo_history_keeps_to_a_mesh_budget) {
 }
 
 int main() {
+  lang::load("ru", RS_DATA_DIR "/lang");  // the checks compare with the Russian texts
   std::setvbuf(stdout, nullptr, _IONBF, 0);  // a crash must not take the name of the test it happened in with it
   int ran = 0;
   for (const TestCase& t : testRegistry()) {

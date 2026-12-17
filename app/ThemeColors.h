@@ -34,37 +34,37 @@ struct Builtin {
 };
 inline const std::array<Builtin, 11>& builtins() {
   static const std::array<Builtin, 11> b = {{
-      {"light", "Светлая",
+      {"light", "theme.name.light",
        {"#ffffff", "#f3f4f6", "#eaecef", "#f0f1f4", "#e2e5e9", "#cbd0d6", "#b0b6be", "#9aa0a9", "#5f656e",
         "#25282c", "#000000", "#d5d9de", "#1a8cff"}},
-      {"sky", "Небо",
+      {"sky", "theme.name.sky",
        {"#ffffff", "#eaf2fa", "#dfebf6", "#edf4fb", "#d3e2f0", "#b8cde0", "#98b3cb", "#8a9fb3", "#4f6377",
         "#1d2a36", "#000000", "#cddce9", "#2a8fdc"}},
-      {"sand", "Песок",
+      {"sand", "theme.name.sand",
        {"#fffdf8", "#f7f2e8", "#f0e9db", "#f6f0e4", "#e8dfcd", "#d3c7b0", "#b9ab90", "#a39880", "#685e4a",
         "#2c271d", "#000000", "#ddd5c5", "#c0702a"}},
-      {"rose", "Роза",
+      {"rose", "theme.name.rose",
        {"#fffafb", "#faeef2", "#f5e4ea", "#f9edf1", "#efd8e0", "#dfbfca", "#c99fae", "#b08f9b", "#72545f",
         "#33232a", "#000000", "#e5d2d9", "#d6457a"}},
-      {"dark", "Тёмная",
+      {"dark", "theme.name.dark",
        {"#181818", "#1e1e1e", "#242424", "#262626", "#2b2b2b", "#383838", "#4a4a4a", "#5d6168", "#8a8f98",
         "#d0d3d8", "#ffffff", "#242526", "#1a8cff"}},
-      {"darker", "Темнее",
+      {"darker", "theme.name.darker",
        {"#0d0d0d", "#121212", "#161616", "#191919", "#1f1f1f", "#2c2c2c", "#3e3e3e", "#565a61", "#858a93",
         "#c8cbd0", "#ffffff", "#161718", "#1a8cff"}},
-      {"oled", "OLED (чёрная)",
+      {"oled", "theme.name.oled",
        {"#000000", "#000000", "#000000", "#000000", "#121212", "#262626", "#3a3a3a", "#5a5e65", "#8a8f98",
         "#d0d3d8", "#ffffff", "#000000", "#1a8cff"}},
-      {"night", "Синяя ночь",
+      {"night", "theme.name.night",
        {"#0e1621", "#17212b", "#1c2733", "#1f2b38", "#243341", "#2f4052", "#42566b", "#566778", "#8395a7",
         "#d3dde6", "#ffffff", "#1b2733", "#4a90d9"}},
-      {"violet", "Сирень",
+      {"violet", "theme.name.violet",
        {"#17121f", "#1e1829", "#251e32", "#281f36", "#2f2640", "#3e3353", "#54466e", "#675b7c", "#9689ab",
         "#dcd5e6", "#ffffff", "#241d31", "#9b6dff"}},
-      {"forest", "Лес",
+      {"forest", "theme.name.forest",
        {"#101814", "#16201b", "#1b2721", "#1d2a24", "#23332b", "#31463b", "#456152", "#5a7065", "#8a9e93",
         "#d3ded8", "#ffffff", "#1b2621", "#2e9e6b"}},
-      {"cherry", "Вишня",
+      {"cherry", "theme.name.cherry",
        {"#1a1014", "#22161b", "#2a1b21", "#2d1d24", "#36232b", "#49303a", "#644350", "#77606a", "#a58c96",
         "#e6d7dc", "#ffffff", "#291b21", "#e0457b"}},
   }};
@@ -201,7 +201,7 @@ inline bool parse(const QByteArray& json, Colors& out, QString& error) {
   QJsonParseError pe;
   const QJsonDocument doc = QJsonDocument::fromJson(json, &pe);
   if (!doc.isObject()) {
-    error = lang::tr("Это не файл темы (JSON): %1").arg(pe.error ? pe.errorString() : lang::tr("ожидался объект { … }"));
+    error = lang::tr("theme.error.notJson").arg(pe.error ? pe.errorString() : lang::tr("theme.error.noObject"));
     return false;
   }
   const QJsonObject o = doc.object();
@@ -209,11 +209,11 @@ inline bool parse(const QByteArray& json, Colors& out, QString& error) {
   if (!base) {
     QStringList ids;
     for (const Builtin& b : builtins()) ids << b.id;
-    error = lang::tr("Неизвестная основа темы \"base\". Есть такие: %1").arg(ids.join(", "));
+    error = lang::tr("theme.error.base").arg(ids.join(", "));
     return false;
   }
   if (!o.value("colors").isObject()) {
-    error = lang::tr("В файле темы нет раздела \"colors\"");
+    error = lang::tr("theme.error.noColors");
     return false;
   }
   Colors c = *base;
@@ -221,11 +221,11 @@ inline bool parse(const QByteArray& json, Colors& out, QString& error) {
   for (auto it = colors.begin(); it != colors.end(); ++it) {
     const auto n = std::find(std::begin(kNames), std::end(kNames), it.key());
     if (n == std::end(kNames)) {
-      error = lang::tr("Неизвестное имя цвета: %1").arg(it.key());
+      error = lang::tr("theme.error.name").arg(it.key());
       return false;
     }
     if (!isHex(it.value().toString())) {
-      error = lang::tr("Неверный цвет \"%1\": нужен вид #rrggbb").arg(it.key());
+      error = lang::tr("theme.error.color").arg(it.key());
       return false;
     }
     c[static_cast<size_t>(n - std::begin(kNames))] = QColor(it.value().toString());
@@ -240,7 +240,7 @@ inline bool loadFile(const QString& path, Colors& out, QString& error) {
   QString why;
   if (!f.open(QIODevice::ReadOnly)) why = f.errorString();
   else if (parse(f.read(kMaxBytes), out, why)) return true;
-  error = lang::tr("Тема не загружена: %1\n%2").arg(QDir::toNativeSeparators(path), why);
+  error = lang::tr("theme.error.notLoaded").arg(QDir::toNativeSeparators(path), why);
   return false;
 }
 

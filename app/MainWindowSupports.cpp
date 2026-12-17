@@ -120,21 +120,21 @@ std::vector<std::pair<QString, QString>> sizeItems(const rs::SupportCatalog& cat
 
 // What an auto-support preset does, for the tooltip of its row.
 static QString presetSummary(const rs::AutoSupportPreset& p) {
-  auto yes = [](bool b) { return b ? u8("да") : u8("нет"); };
+  auto yes = [](bool b) { return b ? u8("common.yes") : u8("common.no"); };
   auto steps = [](const std::array<rs::SupportClass, 3>& c) {
     return QString("%1 / %2 / %3").arg(c[0].spacing).arg(c[1].spacing).arg(c[2].spacing);
   };
-  QString t = u8("<b>%1</b><br>Острова: %2, шаг %3 мм").arg(QString::fromStdString(p.name).toHtmlEscaped(), yes(p.islands),
+  QString t = u8("support.preset.islands").arg(QString::fromStdString(p.name).toHtmlEscaped(), yes(p.islands),
                                                           steps(p.islandClasses));
   if (p.learned.empty())
-    t += u8("<br>Нависания: %1, круче %2° от вертикали, шаг %3 мм").arg(yes(p.overhangs)).arg(p.ignoreOverhangUnder).arg(steps(p.overhangClasses));
+    t += u8("support.preset.overhangs").arg(yes(p.overhangs)).arg(p.ignoreOverhangUnder).arg(steps(p.overhangClasses));
   else
-    t += u8("<br>Точки: обученная расстановка (%1), порог %2").arg(QString::fromStdString(p.learned)).arg(p.learnedThreshold);
-  t += u8("<br>Стабилизация: %1, плотность %2, угол %3°").arg(yes(p.stabilization)).arg(p.stabilizationDensity).arg(p.stabilizationAngle);
-  t += u8("<br>Наклон колонны до %1 мм · только от платформы: %2").arg(p.searchGround).arg(yes(p.onlyOnGround));
-  t += p.autolift ? u8("<br>Поднять модель на %1 мм").arg(p.liftHeight) : u8("<br>Модель не поднимается");
-  if (p.joinTips > 0) t += u8("<br>Сводит близкие поддержки (до %1 мм)").arg(p.joinTips);
-  if (p.braces) t += u8("<br>Распорки: шаг %1 мм, до %2 мм между колоннами").arg(p.brace.stepZ).arg(p.brace.maxDistance);
+    t += u8("support.preset.learned").arg(QString::fromStdString(p.learned)).arg(p.learnedThreshold);
+  t += u8("support.preset.stabilization").arg(yes(p.stabilization)).arg(p.stabilizationDensity).arg(p.stabilizationAngle);
+  t += u8("support.preset.lean").arg(p.searchGround).arg(yes(p.onlyOnGround));
+  t += p.autolift ? u8("support.preset.lift").arg(p.liftHeight) : u8("support.preset.noLift");
+  if (p.joinTips > 0) t += u8("support.preset.join").arg(p.joinTips);
+  if (p.braces) t += u8("support.preset.braces").arg(p.brace.stepZ).arg(p.brace.maxDistance);
   return t;
 }
 
@@ -200,15 +200,15 @@ QWidget* MainWindow::buildSupportPage(QWidget* header) {
   presetDlg_ = new QDialog(this);
   presetDlg_->resize(640, 420);
 
-  supIslands_ = new QCheckBox(u8("Острова"));
-  supOverhangs_ = new QCheckBox(u8("Нависания"));
-  supStab_ = new QCheckBox(u8("Стабилизация"));
-  supGround_ = new QCheckBox(u8("Только от платформы"));
+  supIslands_ = new QCheckBox(u8("param.islands.title"));
+  supOverhangs_ = new QCheckBox(u8("param.overhangs.title"));
+  supStab_ = new QCheckBox(u8("param.stabilization.title"));
+  supGround_ = new QCheckBox(u8("param.onlyOnGround.title"));
   auto* liftRow = new QWidget;
   auto* lr = new QHBoxLayout(liftRow);
   lr->setContentsMargins(0, 0, 0, 0);
-  supLift_ = new QCheckBox(u8("Поднять на"));
-  supLiftH_ = dspin(0, 50, 0.5, 1, u8(" мм"));
+  supLift_ = new QCheckBox(u8("param.lift.title"));
+  supLiftH_ = dspin(0, 50, 0.5, 1, u8("unit.mm"));
   for (const auto& [key, w] : {std::pair<const char*, QWidget*>{"islands", supIslands_}, {"overhangs", supOverhangs_},
                                {"stabilization", supStab_}, {"onlyOnGround", supGround_}, {"lift", supLift_}, {"lift", supLiftH_}})
     paramhint::attach(key, {w});
@@ -236,13 +236,13 @@ QWidget* MainWindow::buildSupportPage(QWidget* header) {
       g.stretch();
       sections.push_back({w, u8(title)});
     };
-    tab("Авто", {supIslands_, supOverhangs_, supStab_, liftRow}, {});
-    tab("Структура", {supGround_}, {"searchGround"});
-    tab("Острова", {}, {"island0Spacing", "island1From", "island1Spacing", "island2From", "island2Spacing"});
-    tab("Нависания", {}, {"ignoreOverhangUnder", "overhangMinArea", "overhang0Spacing", "overhang1From",
+    tab("support.tab.auto", {supIslands_, supOverhangs_, supStab_, liftRow}, {});
+    tab("support.tab.structure", {supGround_}, {"searchGround"});
+    tab("param.islands.title", {}, {"island0Spacing", "island1From", "island1Spacing", "island2From", "island2Spacing"});
+    tab("param.overhangs.title", {}, {"ignoreOverhangUnder", "overhangMinArea", "overhang0Spacing", "overhang1From",
                           "overhang1Spacing", "overhang2From", "overhang2Spacing"});
-    tab("Стабилизация", {}, {"stabilizationDensity", "stabilizationMinArea", "stabilizationAngle"});
-    auto* done = new QPushButton(u8("Готово"));
+    tab("param.stabilization.title", {}, {"stabilizationDensity", "stabilizationMinArea", "stabilizationAngle"});
+    auto* done = new QPushButton(u8("common.done"));
     done->setObjectName("primary");
     done->setDefault(true);
     connect(done, &QPushButton::clicked, presetDlg_, &QDialog::accept);
@@ -254,23 +254,13 @@ QWidget* MainWindow::buildSupportPage(QWidget* header) {
   }
 
   // supports by hand
-  auto* manual = new QLabel(u8("Клик по модели ставит поддержку, клик по поддержке выделяет её"));
-  manual->setToolTip(u8("Shift+клик добавляет поддержку к выделенным или снимает её. Перетаскивание выделенной "
-                        "переносит точку касания по модели. Delete удаляет выделенные (с их распорками и слитыми с ними), "
-                        "Ctrl+A выделяет все, Esc снимает выделение. Пробел включает продвинутое редактирование: у выбранной поддержки "
-                        "появляются точки и гизмо, чтобы двигать их по осям. Alt+перетаскивание точки двигает её сразу, "
-                        "без выделения. Рамка по пустому месту выбирает поддержки внутри неё (Shift добавляет). "
-                        "Кнопки распорок действуют только на выбранные поддержки, если они выбраны. Ctrl делает "
-                        "поддержку тонкой. Alt+клик ставит кончик на любую поверхность, второй Alt+клик — основание: по "
-                        "столу — там, по поддержке — сливает с ней (с поддержки на поддержку — распорка); ПКМ, Esc или "
-                        "отпущенный Alt отменяют. Alt+перетаскивание поддержки переносит её основание, распорки — её "
-                        "конец по колонне. Alt+B ставит распорки, "
-                        "Alt+V ставит основания выбранных ровно под кончики, Alt+N сводит выбранные на одно основание."));
+  auto* manual = new QLabel(u8("support.click.tip"));
+  manual->setToolTip(u8("support.shiftClick.tip"));
   manual->setObjectName("muted");
   manual->setWordWrap(true);
   // the support sizes, listed as the print profiles are; the numbers of one are in a window of their own
   auto* sr = new QHBoxLayout;
-  auto* sizesTitle = new QLabel(u8("Профили поддержек"));
+  auto* sizesTitle = new QLabel(u8("support.profiles"));
   sizesTitle->setObjectName("muted");
   sr->addWidget(sizesTitle, 1);
   supSize_ = new QComboBox(page);  // not shown: what the list picks, for the code that builds supports
@@ -280,7 +270,7 @@ QWidget* MainWindow::buildSupportPage(QWidget* header) {
   auto* sizeImport = new QToolButton;
   sizeImport->setObjectName("iconBtn");
   sizeImport->setIcon(makeIcon(Ico::Import, 16));
-  sizeImport->setToolTip(u8("Импорт профилей поддержек из Lychee (.lyx)"));
+  sizeImport->setToolTip(u8("support.importLychee"));
   sr->addWidget(sizeImport);
   connect(sizeImport, &QToolButton::clicked, this, [this] { runCommand("support.importLychee"); });
   // ⚙ next to a row: its numbers in a small window under the button, the row itself stays short
@@ -309,18 +299,18 @@ QWidget* MainWindow::buildSupportPage(QWidget* header) {
   f->addWidget(manual);
   f->addLayout(sr);
   f->addWidget(sizeList_, 100);  // takes the free height of the page before the empty end of it does
-  supRowStep_ = dspin(0.5, 50, 0.5, 1, u8(" мм"));
+  supRowStep_ = dspin(0.5, 50, 0.5, 1, u8("unit.mm"));
   paramhint::attach("rowStep", {supRowStep_});
   supRowStep_->setValue(appSettings().value("supports/rowStep", 3.0).toDouble());
   connect(supRowStep_, &QDoubleSpinBox::valueChanged, this, [](double v) { appSettings().setValue("supports/rowStep", v); });
-  sr->addWidget(gear(u8("Ручная расстановка"), {{u8("Шаг ряда (Alt и два клика)"), supRowStep_}}));
+  sr->addWidget(gear(u8("support.manual"), {{u8("support.rowStep.tip"), supRowStep_}}));
 
   {  // mirrored placing by hand
     auto* row = new QHBoxLayout;
-    auto* title = new QLabel(u8("Зеркально"));
+    auto* title = new QLabel(u8("support.mirror.title"));
     title->setMinimumWidth(70);
     row->addWidget(title);
-    const std::pair<const char*, const char*> sides[] = {{"Лево/право", "support.mirrorX"}, {"Перед/зад", "support.mirrorY"}};
+    const std::pair<const char*, const char*> sides[] = {{"support.mirror.leftRight", "support.mirrorX"}, {"support.mirror.frontBack", "support.mirrorY"}};
     for (int k = 0; k < 2; ++k) {
       auto* b = supMirror_[k] = new QToolButton;
       b->setText(u8(sides[k].first));
@@ -337,7 +327,7 @@ QWidget* MainWindow::buildSupportPage(QWidget* header) {
   sizeApply_->setSingleShot(true);
   sizeApply_->setInterval(350);
   connect(sizeApply_, &QTimer::timeout, this, &MainWindow::sizeEdited);
-  supParams_ = new QGroupBox(u8("Параметры профиля"));
+  supParams_ = new QGroupBox(u8("support.profileParams"));
   supParams_->setCheckable(true);
   supParams_->setChecked(appSettings().value("supports/paramsOpen", true).toBool());
   auto* pv = new QVBoxLayout(supParams_);
@@ -355,11 +345,11 @@ QWidget* MainWindow::buildSupportPage(QWidget* header) {
       std::vector<const char*> keys;
     };
     // a field may stand on two tabs (as in Lychee): both show the same value
-    const std::vector<Tab> tabs = {{"Общее", {"contactD", "tipLength", "columnD"}},
-                                   {"Кончик", {"penetration", "contactD", "tipLength", "breakD"}},
-                                   {"Колонна", {"columnD"}},
-                                   {"Основание", {"baseD", "baseH", "coneH", "coneStart"}},
-                                   {"Низ", {"baseTipContactD", "baseTipLength"}}};
+    const std::vector<Tab> tabs = {{"support.part.general", {"contactD", "tipLength", "columnD"}},
+                                   {"support.part.tip", {"penetration", "contactD", "tipLength", "breakD"}},
+                                   {"support.part.column", {"columnD"}},
+                                   {"support.part.base", {"baseD", "baseH", "coneH", "coneStart"}},
+                                   {"support.part.bottom", {"baseTipContactD", "baseTipLength"}}};
     // a field of a size: the edit goes to the picked supports or the chosen size (sizeEdited), the diagram follows,
     // and the cursor over the field lights up on it what the field changes
     // the numbers of the size being edited (the picked support's or the chosen size's), for the hints
@@ -372,7 +362,7 @@ QWidget* MainWindow::buildSupportPage(QWidget* header) {
     };
     auto field = [this, sizeValues](const SizeField& fld, SupportDiagram* diagram) {
       const std::string key = fld.key;
-      auto* b = dspin(fld.lo, fld.hi, fld.step, fld.decimals, key == "coneStart" ? QString() : u8(" мм"));
+      auto* b = dspin(fld.lo, fld.hi, fld.step, fld.decimals, key == "coneStart" ? QString() : u8("unit.mm"));
       b->setButtonSymbols(QAbstractSpinBox::PlusMinus);
       sizeBoxes_.push_back({key, b});
       connect(b, &QDoubleSpinBox::valueChanged, this, [this, key](double v) {
@@ -433,7 +423,7 @@ QWidget* MainWindow::buildSupportPage(QWidget* header) {
       }
       sizeDlg_ = new QDialog(this);
       sizeDlg_->resize(760, 460);
-      auto* done = new QPushButton(u8("Готово"));
+      auto* done = new QPushButton(u8("common.done"));
       done->setObjectName("primary");
       done->setDefault(true);
       connect(done, &QPushButton::clicked, sizeDlg_, &QDialog::accept);
@@ -458,14 +448,14 @@ QWidget* MainWindow::buildSupportPage(QWidget* header) {
       if (i >= 0 && i < static_cast<int>(tabs.size()) && !tabs[static_cast<size_t>(i)].keys.empty())
         diagram->setFocusKey(tabs[static_cast<size_t>(i)].keys.front());
     };
-    pbl->addWidget(wrappingTabs(titles, {{}, {}, {}, {}, u8("Нижний кончик: у поддержки, что стоит на модели")}, 3, stack, pickPart));
+    pbl->addWidget(wrappingTabs(titles, {{}, {}, {}, {}, u8("support.bottomTip.tip")}, 3, stack, pickPart));
     pbl->addWidget(diagram);
     pbl->addWidget(stack);
     pickPart(0);
-    auto* sizeReset = new QPushButton(u8("Как в каталоге"));
+    auto* sizeReset = new QPushButton(u8("support.asInCatalog"));
     sizeReset->setObjectName("sizeReset");  // the ↺ of a row in the list of sizes presses it
     sizeReset->setObjectName("sizeReset");  // the ↺ of a row in the list of sizes presses it
-    sizeReset->setToolTip(u8("Вернуть размеру значения из файла каталога (выбранным поддержкам: перестроить с ними)"));
+    sizeReset->setToolTip(u8("support.asInCatalog.tip"));
     pbl->addWidget(sizeReset);
     connect(sizeReset, &QPushButton::clicked, this, [this] {
       const std::string id = supSize_->currentData().toString().toStdString();
@@ -491,10 +481,10 @@ QWidget* MainWindow::buildSupportPage(QWidget* header) {
   auto* pickBox = new QWidget;  // shown while supports are picked
   auto* pickRow = new QHBoxLayout(pickBox);
   pickRow->setContentsMargins(0, 0, 0, 0);
-  supResize_ = new QPushButton(u8("Сменить размер"));
-  supResize_->setToolTip(u8("Перестроить выделенные поддержки с размером из списка выше"));
-  supDelete_ = new QPushButton(u8("Удалить"));
-  supDelete_->setToolTip(u8("Удалить выделенные поддержки (Delete)"));
+  supResize_ = new QPushButton(u8("support.changeSize"));
+  supResize_->setToolTip(u8("support.changeSize.tip"));
+  supDelete_ = new QPushButton(u8("common.delete"));
+  supDelete_->setToolTip(u8("support.deleteSelected.tip"));
   pickRow->addWidget(supResize_, 1);
   pickRow->addWidget(supDelete_, 1);
   f->addWidget(pickBox);
@@ -506,61 +496,61 @@ QWidget* MainWindow::buildSupportPage(QWidget* header) {
   f->addSpacing(2);
   {
     const QSettings st = appSettings();
-    supBraceStep_ = dspin(2, 30, 1, 1, u8(" мм"));
+    supBraceStep_ = dspin(2, 30, 1, 1, u8("unit.mm"));
     supBraceStep_->setValue(st.value("supports/braceStep", 6.0).toDouble());
-    supBraceCross_ = new QCheckBox(u8("Крест"));
+    supBraceCross_ = new QCheckBox(u8("param.braceCross.title"));
     supBraceCross_->setChecked(st.value("supports/braceCross", true).toBool());
     paramhint::attach("braceStep", {supBraceStep_});
     paramhint::attach("braceCross", {supBraceCross_});
     auto* br2 = new QHBoxLayout;
-    auto* braceTitle = new QLabel(u8("Распорки"));
+    auto* braceTitle = new QLabel(u8("support.braces.title"));
     braceTitle->setMinimumWidth(70);
-    auto* braceOn = new QPushButton(u8("Поставить"));
-    auto* braceOff = new QPushButton(u8("Убрать"));
+    auto* braceOn = new QPushButton(u8("support.braces.place"));
+    auto* braceOff = new QPushButton(u8("common.remove"));
     tips_.push_back({braceOn, "support.braces"});
     tips_.push_back({braceOff, "support.bracesOff"});
     br2->addWidget(braceTitle);
     br2->addWidget(braceOn, 1);
     br2->addWidget(braceOff, 1);
-    br2->addWidget(gear(u8("Настройки распорок"), {{u8("Шаг по высоте"), supBraceStep_}, {QString(), supBraceCross_}}));
+    br2->addWidget(gear(u8("support.braces.settings"), {{u8("support.braces.step"), supBraceStep_}, {QString(), supBraceCross_}}));
     f->addLayout(br2);
     connect(braceOn, &QPushButton::clicked, this, [this] { bracesCommand(true); });
     connect(braceOff, &QPushButton::clicked, this, [this] { bracesCommand(false); });
-    supRaftT_ = dspin(0.3, 5, 0.1, 1, u8(" мм"));
+    supRaftT_ = dspin(0.3, 5, 0.1, 1, u8("unit.mm"));
     supRaftT_->setValue(st.value("supports/raftThickness", 1.0).toDouble());
-    supRaftM_ = dspin(0, 20, 0.5, 1, u8(" мм"));
+    supRaftM_ = dspin(0, 20, 0.5, 1, u8("unit.mm"));
     supRaftM_->setValue(st.value("supports/raftMargin", 3.0).toDouble());
     paramhint::attach("raftThickness", {supRaftT_});
     paramhint::attach("raftMargin", {supRaftM_});
     auto* rf2 = new QHBoxLayout;
-    auto* raftTitle = new QLabel(u8("Подложка"));
+    auto* raftTitle = new QLabel(u8("support.raft.title"));
     raftTitle->setMinimumWidth(70);
-    auto* raftOn = new QPushButton(u8("Сделать"));
-    auto* raftOff = new QPushButton(u8("Убрать"));
+    auto* raftOn = new QPushButton(u8("support.raft.make"));
+    auto* raftOff = new QPushButton(u8("common.remove"));
     tips_.push_back({raftOn, "support.raft"});
     tips_.push_back({raftOff, "support.raftOff"});
     rf2->addWidget(raftTitle);
     rf2->addWidget(raftOn, 1);
     rf2->addWidget(raftOff, 1);
-    rf2->addWidget(gear(u8("Настройки подложки"), {{u8("Толщина"), supRaftT_}, {u8("Запас за контуром"), supRaftM_}}));
+    rf2->addWidget(gear(u8("support.raft.settings"), {{u8("support.raft.thickness"), supRaftT_}, {u8("support.raft.margin"), supRaftM_}}));
     f->addLayout(rf2);
     connect(raftOn, &QPushButton::clicked, this, [this] { raftCommand(true); });
     connect(raftOff, &QPushButton::clicked, this, [this] { raftCommand(false); });
   }
 
-  supRun_ = new QPushButton(u8("Авто-поддержки"));
+  supRun_ = new QPushButton(u8("support.auto"));
   supRun_->setObjectName("primary");
   supRun_->setMinimumHeight(34);
-  auto* clear = new QPushButton(u8("Удалить поддержки"));
+  auto* clear = new QPushButton(u8("support.delete"));
   clear->setObjectName("danger");
   tips_.push_back({supRun_, "support.auto"});
   tips_.push_back({clear, "support.clear"});
   f->addSpacing(4);
-  auto* presetsTitle = new QLabel(u8("Наборы автоподдержек"));
+  auto* presetsTitle = new QLabel(u8("support.presets"));
   presetsTitle->setObjectName("muted");
   f->addWidget(presetsTitle);
   f->addWidget(presetList_);
-  auto* oleg = new QPushButton(u8("Олежка"));
+  auto* oleg = new QPushButton(u8("support.oleg.title"));
   oleg->setMinimumHeight(34);
   auto* runRow = new QHBoxLayout;
   runRow->addWidget(supRun_, 1);
@@ -636,7 +626,7 @@ QWidget* MainWindow::buildSupportPage(QWidget* header) {
   auto pickedChanged = [this] {
     const int n = static_cast<int>(view_->selectedSupports().size());
     supResize_->parentWidget()->setVisible(n > 0);
-    supPicked_->setText(n > 0 ? u8("Выделено поддержек: %1").arg(n) : QString());
+    supPicked_->setText(n > 0 ? u8("support.selected").arg(n) : QString());
     supPicked_->setVisible(n > 0);  // no empty line while nothing is picked
   };
   connect(view_, &Viewport::supportSelectionChanged, this, pickedChanged);
@@ -679,8 +669,8 @@ void MainWindow::refreshPresetList() {
       supportPresetChanged();
       refreshPresetList();
     };
-    QWidget* row = hoverRow(supPreset_->itemText(i), {{Ico::Gear, u8("Настройки набора"), [this, i] { presetSettings(i); }},
-                                                      {Ico::Reset, u8("Вернуть числа набора как в каталоге"), reset}});
+    QWidget* row = hoverRow(supPreset_->itemText(i), {{Ico::Gear, u8("support.preset.settings"), [this, i] { presetSettings(i); }},
+                                                      {Ico::Reset, u8("support.preset.reset"), reset}});
     if (p) row->setToolTip(presetSummary(*p));
     presetList_->setItemWidget(item, row);
   }
@@ -698,9 +688,9 @@ void MainWindow::refreshSizeList() {
     item->setSizeHint(QSize(0, 30));
     sizeList_->addItem(item);
     QWidget* row = hoverRow(supSize_->itemText(i),
-                            {{Ico::Gear, u8("Параметры профиля"), [this, i] { sizeSettings(i); }},
-                             {Ico::Edit, u8("Переименовать"), [this, i] { sizeRename(i); }},
-                             {Ico::Reset, u8("Как в каталоге"), [this, i] {
+                            {{Ico::Gear, u8("support.profileParams"), [this, i] { sizeSettings(i); }},
+                             {Ico::Edit, u8("common.rename"), [this, i] { sizeRename(i); }},
+                             {Ico::Reset, u8("support.asInCatalog"), [this, i] {
                                 supSize_->setCurrentIndex(i);
                                 view_->clearSupportSelection();  // the size itself, not the picked supports
                                 if (auto* b = supParams_->findChild<QPushButton*>("sizeReset")) b->click();
@@ -726,7 +716,7 @@ void MainWindow::sizeSettings(int i) {
   supSize_->setCurrentIndex(i);
   view_->clearSupportSelection();  // the window edits the size: an edit must not go to picked supports
   refreshSizeEditor();
-  sizeDlg_->setWindowTitle(u8("Профиль поддержки: %1").arg(supSize_->itemText(i)));
+  sizeDlg_->setWindowTitle(u8("support.profileIs").arg(supSize_->itemText(i)));
   sizeDlg_->exec();
   sizeEdited();  // an edit still waiting for its timer
   refreshSizeList();
@@ -736,7 +726,7 @@ void MainWindow::sizeRename(int i) {
   if (i < 0 || i >= supSize_->count()) return;
   const QString id = supSize_->itemData(i).toString();
   bool ok = false;
-  const QString name = QInputDialog::getText(this, u8("Переименовать размер"), u8("Название"), QLineEdit::Normal,
+  const QString name = QInputDialog::getText(this, u8("support.renameSize"), u8("common.name"), QLineEdit::Normal,
                                              supSize_->itemText(i), &ok).trimmed();
   if (!ok || name.isEmpty()) return;
   for (rs::SupportSize& z : supportCat_.sizes)
@@ -749,7 +739,7 @@ void MainWindow::sizeRename(int i) {
 void MainWindow::presetSettings(int i) {
   if (i < 0 || i >= supPreset_->count()) return;
   supPreset_->setCurrentIndex(i);
-  presetDlg_->setWindowTitle(u8("Набор автоподдержек: %1").arg(supPreset_->itemText(i)));
+  presetDlg_->setWindowTitle(u8("support.preset.title").arg(supPreset_->itemText(i)));
   presetDlg_->exec();
   refreshPresetList();  // the tooltips show the numbers as they are now
 }
@@ -806,17 +796,15 @@ void MainWindow::refreshSupportInfo() {
   // a label that wraps lines reports too small a height to the layout, which then squeezes it: say how high it is
   auto fit = [this] { supInfo_->setMinimumHeight(supInfo_->heightForWidth(222)); };
   if (models == 0) {
-    supInfo_->setText(rows.empty() ? u8("Нет моделей")
-                                   : u8("У моделей нет поддержек. «Авто-поддержки» ставит их на выбранные модели, "
-                                        "а если ничего не выбрано, то на все."));
+    supInfo_->setText(rows.empty() ? u8("common.noModels")
+                                   : u8("support.noneOnModels"));
     fit();
     return;
   }
   int cancelled = 0;
   for (int c : sum.cancelled) cancelled += c;
   auto made = [&](rs::SupportKind k) { return sum.made[static_cast<size_t>(k)]; };
-  QString t = u8("Поддержек: %1 (моделей: %2)\nострова %3 · нависания %4 · стабилизация %5 · ручные %6\n"
-                 "столбы %7 · с наклоном %8 · на модели %9")
+  QString t = u8("support.summary")
                   .arg(sum.total())
                   .arg(models)
                   .arg(made(rs::SupportKind::Island))
@@ -826,7 +814,7 @@ void MainWindow::refreshSupportInfo() {
                   .arg(sum.pillars)
                   .arg(sum.tilted)
                   .arg(sum.onModel);
-  if (cancelled) t += u8("\nне поставлено (некуда опереть): %1").arg(cancelled);
+  if (cancelled) t += u8("support.notPlaced").arg(cancelled);
   supInfo_->setText(t);
   fit();
 }
@@ -834,18 +822,18 @@ void MainWindow::refreshSupportInfo() {
 // What renumbers or swaps the models waits for the auto-support job (its results find their model by id anyway).
 bool MainWindow::supportBusy() {
   if (!supportJob_) return false;
-  statusBar()->showMessage(u8("Дождитесь окончания текущей операции"), 4000);
+  statusBar()->showMessage(u8("common.waitOperation"), 4000);
   return true;
 }
 
 void MainWindow::runAutoSupports() {
   if (supportJob_) {
-    statusBar()->showMessage(u8("Поддержки уже считаются"), 3000);
+    statusBar()->showMessage(u8("support.alreadyRunning"), 3000);
     return;
   }
   const std::vector<int> rows = supportTargets();
   if (rows.empty()) {
-    statusBar()->showMessage(u8("Нет моделей"), 4000);
+    statusBar()->showMessage(u8("common.noModels"), 4000);
     return;
   }
   const rs::AutoSupportPreset* base = supportCat_.preset(supPreset_->currentData().toString().toStdString());
@@ -905,8 +893,8 @@ void MainWindow::supportTick() {
   if (!job) return;
   if (job->fut.wait_for(std::chrono::seconds(0)) != std::future_status::ready) {
     const int n = static_cast<int>(job->tasks.size()), k = job->model + 1, layers = job->layers;
-    QString text = u8("Поддержки: модель %1 из %2").arg(k).arg(n);
-    if (layers > 0) text += u8(" · слой %1 из %2").arg(job->layer.load()).arg(layers);
+    QString text = u8("support.progress").arg(k).arg(n);
+    if (layers > 0) text += u8("support.progressLayer").arg(job->layer.load()).arg(layers);
     showProgress(text, (k - 1) * 100 + (layers > 0 ? job->layer * 100 / layers : 0), n * 100,
                  [job] { job->ctl.cancel = true; });
     return;
@@ -917,7 +905,7 @@ void MainWindow::supportTick() {
   hideProgress();
   supRun_->setEnabled(true);
   if (job->ctl.cancel) {
-    statusBar()->showMessage(u8("Поддержки: отменено"), 4000);
+    statusBar()->showMessage(u8("support.cancelled"), 4000);
     jobEnded(false);
     return;
   }
@@ -937,9 +925,9 @@ void MainWindow::supportTick() {
     ++models;
     scene_.setSupports(row, t.set);
   }
-  QString line = u8("Поддержки: %1 на моделях: %2").arg(total).arg(models);
-  if (cancelled) line += u8(", не поставлено %1").arg(cancelled);
-  line += u8(" · %1 с").arg(job->timer.elapsed() / 1000.0, 0, 'f', 1);
+  QString line = u8("support.placedOnModels").arg(total).arg(models);
+  if (cancelled) line += u8("support.notPlacedCount").arg(cancelled);
+  line += u8("support.seconds").arg(job->timer.elapsed() / 1000.0, 0, 'f', 1);
   showToast({line}, total > 0);
   statusBar()->showMessage(line, 6000);
   jobEnded(total > 0);
@@ -959,7 +947,7 @@ bool MainWindow::makeSupport(int i, const rs::Vec3& point, const rs::Vec3& norma
   // the other supports of the model are in the way like the model itself: a new column goes round them, and its tip
   // may rest on one of them
   if (supportTarget(i, true, std::move(leaveOut), true)->build(pt, preset, out)) return true;
-  if (!quiet) statusBar()->showMessage(u8("Сюда поддержку не поставить: до платформы не дойти, а опереть на модель нельзя"), 5000);
+  if (!quiet) statusBar()->showMessage(u8("support.cannotPlace"), 5000);
   return false;
 }
 
@@ -1022,14 +1010,14 @@ void MainWindow::moveSupport(int i, int k, const QVector3D& point, const QVector
   std::vector<rs::Support> list = scene_.supportsWorld(i);
   if (k < 0 || k >= static_cast<int>(list.size())) return;
   if (normal.z() > 0.2f) {
-    statusBar()->showMessage(u8("Поддержку ставят на поверхность, обращённую вниз или вбок"), 4000);
+    statusBar()->showMessage(u8("support.surfaceOnly"), 4000);
     return;
   }
   // only the tip goes: the foot stays where it stands (Alt+V puts it under the tip again, round the model)
   list[static_cast<size_t>(k)] = rs::moveSupportTip(list[static_cast<size_t>(k)], {point.x(), point.y(), point.z()},
                                                     {normal.x(), normal.y(), normal.z()});
   scene_.setSupportList(i, list);  // the same place in the list: the support stays picked
-  statusBar()->showMessage(u8("Кончик перенесён, основание на месте (Alt+V — поставить основание под кончик)"), 4000);
+  statusBar()->showMessage(u8("support.tipMoved"), 4000);
 }
 
 // A brace has no tie to its columns, only its two ends: a brace with an end that sat on the column of a support that
@@ -1140,7 +1128,7 @@ void MainWindow::cancelRow() {
   if (rowModel_ < 0) return;
   endRow();
   view_->setSupportPreview({});
-  statusBar()->showMessage(u8("Установка поддержки отменена"), 3000);
+  statusBar()->showMessage(u8("support.placingCancelled"), 3000);
 }
 
 void MainWindow::footGhost(const QVector3D& at, bool onSupport) {
@@ -1158,7 +1146,7 @@ void MainWindow::placeFoot(const QVector3D& at, bool onSupport) {
   rs::Support s;
   if (!footed(at, onSupport, s)) {
     endRow();
-    statusBar()->showMessage(u8("Alt+клик по модели ставит кончик, второй Alt+клик — основание на столе или слияние с поддержкой"), 5000);
+    statusBar()->showMessage(u8("support.altClick.tip"), 5000);
     return;
   }
   const std::vector<rs::Support> others = mirrorFooted(rowModel_, s);
@@ -1168,8 +1156,8 @@ void MainWindow::placeFoot(const QVector3D& at, bool onSupport) {
   scene_.endBatch();
   endRow();  // the pair of clicks is used up
   view_->setSupportPreview({});
-  statusBar()->showMessage(s.brace ? u8("Распорка поставлена") : onSupport ? u8("Поддержка слита с другой")
-                                                                      : u8("Поддержка поставлена с основанием в точке клика"),
+  statusBar()->showMessage(s.brace ? u8("support.brace.added") : onSupport ? u8("support.mergedWithOther")
+                                                                      : u8("support.placedWithBase"),
                            3000);
 }
 
@@ -1177,7 +1165,7 @@ void MainWindow::placeFoot(const QVector3D& at, bool onSupport) {
 void MainWindow::realignPickedSupports() {
   const std::vector<std::pair<int, int>> picked = view_->selectedSupports();
   if (picked.empty()) {
-    statusBar()->showMessage(u8("Выберите поддержки: Alt+V ставит их основания ровно под кончики"), 4000);
+    statusBar()->showMessage(u8("support.selectForBases"), 4000);
     return;
   }
   int done = 0, bracesDropped = 0;
@@ -1201,8 +1189,8 @@ void MainWindow::realignPickedSupports() {
   }
   scene_.endBatch();
   if (bracesDropped > 0) view_->clearSupportSelection();  // the places in the lists moved up: the picks would be others
-  QString msg = u8("Основания под кончиками: поддержек %1").arg(done);
-  if (bracesDropped > 0) msg += u8(", убрано повисших распорок %1").arg(bracesDropped);
+  QString msg = u8("support.basesUnderTips").arg(done);
+  if (bracesDropped > 0) msg += u8("support.hangingBracesRemoved").arg(bracesDropped);
   statusBar()->showMessage(msg, 5000);
 }
 
@@ -1227,9 +1215,9 @@ void MainWindow::mergePickedSupports() {
     std::string why;
     if (!supportTarget(model, false, {}, true)->merge(group, why)) {
       // the reasons of the core, in the words of the program
-      refused = why.find("too far") != std::string::npos ? u8("поддержки слишком далеко друг от друга или слишком низко")
-                : why.find("under the place") != std::string::npos ? u8("под местом схода модель")
-                : why.find("slanted") != std::string::npos ? u8("наклонная часть прошла бы сквозь модель")
+      refused = why.find("too far") != std::string::npos ? u8("support.join.tooFar")
+                : why.find("under the place") != std::string::npos ? u8("support.join.modelBelow")
+                : why.find("slanted") != std::string::npos ? u8("support.join.throughModel")
                                                            : QString::fromStdString(why);
       continue;
     }
@@ -1245,14 +1233,14 @@ void MainWindow::mergePickedSupports() {
   scene_.endBatch();
   if (bracesDropped > 0) view_->clearSupportSelection();  // the places in the lists moved up: the picks would be others
   if (merged == 0) {
-    statusBar()->showMessage(refused.isEmpty() ? u8("Выберите две поддержки или больше на одной модели: Alt+N сводит их на одно основание")
-                                               : u8("Не объединено: ") + refused,
+    statusBar()->showMessage(refused.isEmpty() ? u8("support.join.selectTwo")
+                                               : u8("support.join.failed") + refused,
                              6000);
     return;
   }
-  QString msg = u8("Объединено поддержек: %1").arg(merged);
-  if (bracesDropped > 0) msg += u8(", убрано повисших распорок %1").arg(bracesDropped);
-  if (!refused.isEmpty()) msg += u8(" · не все: ") + refused;
+  QString msg = u8("support.join.done").arg(merged);
+  if (bracesDropped > 0) msg += u8("support.hangingBracesRemoved").arg(bracesDropped);
+  if (!refused.isEmpty()) msg += u8("support.join.notAll") + refused;
   statusBar()->showMessage(msg, 6000);
 }
 
@@ -1299,13 +1287,13 @@ void MainWindow::moveSupportTip(int i, int k, int point, const QVector3D& pos, i
     }
     list[static_cast<size_t>(k)] = s;
     scene_.setSupportList(i, list);
-    statusBar()->showMessage(u8("Точка опоры перенесена"), 3000);
+    statusBar()->showMessage(u8("support.footMoved"), 3000);
     return;
   }
   rs::Vec3 hit, n;
   if (!rs::nearestSurface(scene_.at(i).world(), {pos.x(), pos.y(), pos.z()}, 8.0, 0.2, hit, n)) {
     view_->setSupportPreview({});
-    if (commit) statusBar()->showMessage(u8("Здесь нет поверхности, на которую можно опереть поддержку"), 4000);
+    if (commit) statusBar()->showMessage(u8("support.noSurface"), 4000);
     return;
   }
   const QVector3D h(static_cast<float>(hit.x), static_cast<float>(hit.y), static_cast<float>(hit.z));
@@ -1339,7 +1327,7 @@ void MainWindow::moveSupportBase(int i, int k, const QVector3D& from, const QVec
     if (!commit) return;
     list[static_cast<size_t>(k)] = s;
     scene_.setSupportList(i, list);
-    statusBar()->showMessage(u8("Распорка перенесена"), 3000);
+    statusBar()->showMessage(u8("support.brace.moved"), 3000);
     return;
   }
   s.onModel = false;
@@ -1364,8 +1352,8 @@ void MainWindow::moveSupportBase(int i, int k, const QVector3D& from, const QVec
   list[static_cast<size_t>(k)] = s;
   const int dropped = dropLooseBraces(list, {{static_cast<size_t>(k), old}});
   scene_.setSupportList(i, list);
-  QString line = onSupport ? u8("Поддержка слита с другой") : u8("Основание перенесено, кончик на месте");
-  if (dropped) line += u8(", убрано повисших распорок %1").arg(dropped);
+  QString line = onSupport ? u8("support.mergedWithOther") : u8("support.baseMoved");
+  if (dropped) line += u8("support.hangingBracesRemoved").arg(dropped);
   statusBar()->showMessage(line, 4000);
 }
 
@@ -1408,8 +1396,8 @@ void MainWindow::applySizeEdit(const std::function<void(rs::SupportSize&)>& edit
     scene_.setSupportList(model, list);
   }
   scene_.endBatch();
-  QString msg = u8("Параметры применены: поддержек %1").arg(done);
-  if (failed) msg += u8(", не перестроено %1 (остались прежними)").arg(failed);
+  QString msg = u8("support.paramsApplied").arg(done);
+  if (failed) msg += u8("support.notRebuilt").arg(failed);
   statusBar()->showMessage(msg, 5000);
 }
 
@@ -1422,7 +1410,7 @@ void MainWindow::bracesCommand(bool on) {
   if (rows.empty()) rows = supportTargets();
   if (!on) {
     const int n = scene_.removeBraces(rows, picked);
-    statusBar()->showMessage(n ? u8("Распорок убрано: %1").arg(n) : u8("Распорок нет"), 4000);
+    statusBar()->showMessage(n ? u8("support.braces.removed").arg(n) : u8("support.braces.none"), 4000);
     return;
   }
   rs::BraceOptions o;
@@ -1432,9 +1420,9 @@ void MainWindow::bracesCommand(bool on) {
   s.setValue("supports/braceStep", o.stepZ);
   s.setValue("supports/braceCross", o.cross);
   const int n = scene_.addBraces(rows, o, picked);
-  const QString line = n ? u8("Распорок: %1").arg(n)
-                   : !picked.empty() ? u8("Между выбранными поддержками распорки не поставить: нужны две колонны на столе рядом, но не вплотную, и не за моделью")
-                         : u8("Распорки некуда поставить: нужны две колонны на столе рядом, но не вплотную, и не за моделью");
+  const QString line = n ? u8("support.braces.count").arg(n)
+                   : !picked.empty() ? u8("support.braces.needSelected")
+                         : u8("support.braces.needColumns");
   showToast({line}, n > 0);
   statusBar()->showMessage(line, 5000);
 }
@@ -1465,7 +1453,7 @@ void MainWindow::raftCommand(bool on) {
     if (scene_.setRaft(i, on, t, margin, &one)) ++done;
     else if (why.isEmpty()) why = one;
   }
-  QString line = on ? u8("Подложка: моделей %1").arg(done) : u8("Подложка убрана: моделей %1").arg(done);
+  QString line = on ? u8("support.raft.added").arg(done) : u8("support.raft.removed").arg(done);
   if (!why.isEmpty()) line += " · " + why;
   showToast({line}, done > 0);
   statusBar()->showMessage(line, 7000);
@@ -1492,8 +1480,8 @@ void MainWindow::deletePickedSupports() {
     scene_.setSupportList(model, kept);
   }
   scene_.endBatch();
-  QString line = u8("Удалено поддержек: %1").arg(supports);
-  if (braces > 0) line += u8(", убрано повисших распорок %1").arg(braces);
+  QString line = u8("support.deleted").arg(supports);
+  if (braces > 0) line += u8("support.hangingBracesRemoved").arg(braces);
   statusBar()->showMessage(line, 3000);
 }
 
@@ -1515,7 +1503,7 @@ void MainWindow::refreshSizeEditor() {
   if (sizeBoxes_.empty()) return;
   rs::SupportSize z;
   const bool picked = sizeSource(z);
-  supParams_->setTitle(picked ? u8("Параметры выбранных поддержек") : u8("Параметры профиля"));
+  supParams_->setTitle(picked ? u8("support.selectedParams") : u8("support.profileParams"));
   supParams_->setVisible(picked);  // a size is edited in its window (the list of sizes); the panel edits the picked ones
   sizeBusy_ = true;
   for (const SizeField& f : sizeFields(z))
@@ -1555,7 +1543,7 @@ void MainWindow::sizeEdited() {
     applySizeEdit(edit, same);
     return;
   }
-  statusBar()->showMessage(u8("Параметры размера сохранены: новые поддержки строятся с ними"), 4000);
+  statusBar()->showMessage(u8("support.sizeSaved"), 4000);
 }
 
 bool MainWindow::buildManualSupport(int i, const QVector3D& point, const QVector3D& normal, bool thin, bool anySurface,
@@ -1564,7 +1552,7 @@ bool MainWindow::buildManualSupport(int i, const QVector3D& point, const QVector
   QVector3D n = normal;
   if (n.z() > 0.2f) {
     if (!anySurface) {
-      if (!quiet) statusBar()->showMessage(u8("Поддержку ставят на поверхность, обращённую вниз или вбок (Alt — на любую)"), 4000);
+      if (!quiet) statusBar()->showMessage(u8("support.surfaceOnlyAlt"), 4000);
       return false;
     }
     n = QVector3D(n.x(), n.y(), -0.1f).normalized();  // a surface that looks up: the tip touches it from the side
@@ -1674,8 +1662,7 @@ void MainWindow::addManualSupport(int i, const QVector3D& point, const QVector3D
     std::vector<rs::Support> all = mirrorSupports(i, s.tip, thin, true);
     all.push_back(s);
     view_->setSupportPreview(rs::supportMesh(all, rs::kSupportViewSegments), true);
-    statusBar()->showMessage(u8("Alt: второй клик по столу ставит основание, по поддержке сливает с ней, по модели "
-                                "ставит ряд (в ту же точку — одну поддержку)"),
+    statusBar()->showMessage(u8("support.altSecondClick.tip"),
                              8000);
     return;
   }
@@ -1709,7 +1696,7 @@ void MainWindow::addManualSupport(int i, const QVector3D& point, const QVector3D
     scene_.endBatch();
     endRow();
     view_->setSupportPreview({});
-    statusBar()->showMessage(put > 1 ? u8("Поставлено поддержек: %1").arg(put) : u8("Поддержка поставлена"), 4000);
+    statusBar()->showMessage(put > 1 ? u8("support.placedCount").arg(put) : u8("support.placed"), 4000);
     return;
   }
   rs::Support s;
@@ -1721,14 +1708,14 @@ void MainWindow::addManualSupport(int i, const QVector3D& point, const QVector3D
   scene_.endBatch();
   endRow();
   if (supMirror_[0]->isChecked() || supMirror_[1]->isChecked()) {
-    statusBar()->showMessage(others.empty() ? u8("Поставлена одна поддержка: зеркальной негде встать")
-                                            : u8("Поставлено поддержек: %1").arg(others.size() + 1),
+    statusBar()->showMessage(others.empty() ? u8("support.mirror.noRoom")
+                                            : u8("support.placedCount").arg(others.size() + 1),
                              4000);
     return;
   }
-  statusBar()->showMessage(s.onModel ? u8("Поддержка поставлена на модель")
-                                     : thin ? u8("Тонкая поддержка поставлена (%1 мм)").arg(s.tip.z, 0, 'f', 1)
-                                            : u8("Поддержка поставлена (%1 мм)").arg(s.tip.z, 0, 'f', 1),
+  statusBar()->showMessage(s.onModel ? u8("support.placedOnModel")
+                                     : thin ? u8("support.thinPlaced").arg(s.tip.z, 0, 'f', 1)
+                                            : u8("support.placedSize").arg(s.tip.z, 0, 'f', 1),
                            3000);
 }
 

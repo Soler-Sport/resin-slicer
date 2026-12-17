@@ -63,7 +63,7 @@ ScaleXPrinterCard::ScaleXPrinterCard(const QJsonObject& printer, qint64 fileSize
   auto* rl = new QHBoxLayout(recRow_);
   rl->setContentsMargins(0, 4, 0, 0);
   rl->setSpacing(6);
-  rec_ = new QCheckBox(u8("применить рекомендации:"));
+  rec_ = new QCheckBox(u8("scalex.applyRecommended"));
   recText_ = label({}, "sxRec");
   rl->addWidget(rec_);
   rl->addWidget(recText_, 1);
@@ -82,7 +82,7 @@ ScaleXPrinterCard::ScaleXPrinterCard(const QJsonObject& printer, qint64 fileSize
   pr->setSpacing(8);
   progressText_ = label({}, "sxProgressText");
   progressText_->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);  // long errors wrap, not widen
-  retry_ = new QPushButton(u8("Повторить"));
+  retry_ = new QPushButton(u8("edit.redo"));
   retry_->setObjectName("sxRetry");
   retry_->hide();
   pr->addWidget(progressText_, 1);
@@ -126,7 +126,7 @@ void ScaleXPrinterCard::apply(const QJsonObject& printer) {
   printer_ = printer;
   name_->setText(sx::printerName(printer));
   const QString model = sx::printerModel(printer), ip = sx::printerIp(printer);
-  meta_->setText(model.isEmpty() && ip.isEmpty() ? QString() : model + u8(" — ") + ip);
+  meta_->setText(model.isEmpty() && ip.isEmpty() ? QString() : model + QString::fromUtf8(" — ") + ip);
 
   const sx::MemoryFit fit = sx::memoryFit(printer, fileSize_);
   fit_->setVisible(fit.known);
@@ -137,16 +137,16 @@ void ScaleXPrinterCard::apply(const QJsonObject& printer) {
   QString state, text;
   if (status.isEmpty() || !status.value("online").toBool(true)) {
     state = "offline";
-    text = u8("Оффлайн");
+    text = u8("scalex.offline");
   } else if (sx::isUploading(printer)) {
     state = "busy";
-    text = u8("Загружается");
+    text = u8("scalex.loading");
   } else if (sx::isBusy(printer)) {
     state = "busy";
-    text = u8("Печатает");
+    text = u8("scalex.printing");
   } else {
     state = "ready";
-    text = printer.value("operatorPrepared").toBool() ? u8("Доступен и подготовлен") : u8("Доступен");
+    text = printer.value("operatorPrepared").toBool() ? u8("scalex.readyPrepared") : u8("scalex.ready");
   }
   state_->setText(text);
   restyle(state_, "state", state);
@@ -170,7 +170,7 @@ void ScaleXPrinterCard::lockForSend() {
   progressRow_->show();
   restyle(bar_, "phase", "sending");
   bar_->setRange(0, 0);
-  progressText_->setText(u8("В очереди…"));
+  progressText_->setText(u8("scalex.inQueue"));
 }
 
 void ScaleXPrinterCard::setProgress(const QString& phase, double percent, const QString& message) {
@@ -204,7 +204,7 @@ void ScaleXPrinterCard::setProgress(const QString& phase, double percent, const 
 ScaleXSendWindow::ScaleXSendWindow(const Input& in, QWidget* parent)
     : QWidget(parent, Qt::Window), in_(in), draft_(std::make_shared<ScaleXUpload::Draft>()) {
   setAttribute(Qt::WA_DeleteOnClose);
-  setWindowTitle(u8("Сетевая отправка — ") + in_.name);
+  setWindowTitle(u8("scalex.sendTitle") + in_.name);
   resize(760, 820);
   const QFileInfo fi(in_.file);
   if (fi.isFile()) fileSize_ = fi.size();
@@ -215,7 +215,7 @@ ScaleXSendWindow::ScaleXSendWindow(const Input& in, QWidget* parent)
   connect(&refresh_, &QTimer::timeout, this, &ScaleXSendWindow::fetchPrinters);
   fetchPrinters();
   if (!in_.models.isEmpty()) {
-    compText_->setText(u8("Состав: подбираю складские артикулы для моделей стола…"));
+    compText_->setText(u8("scalex.compositionSearching"));
     compText_->show();
     client_->fetchComponents([this](const QVector<QJsonObject>& c, const QString& err) { onComponents(c, err); });
   }
@@ -225,11 +225,11 @@ void ScaleXSendWindow::buildUi() {
   auto* root = new QVBoxLayout(this);
   root->setContentsMargins(20, 16, 20, 16);
   root->setSpacing(8);
-  auto* eyebrow = label(u8("SCALEX LAN MANAGER · ОТПРАВКА · ") + client_->address().host + ":" +
+  auto* eyebrow = label(u8("scalex.header") + client_->address().host + ":" +
                             QString::number(client_->address().port),
                         "sxEyebrow");
-  auto* title = label(u8("Куда отправить файл?"), "bigTitle");
-  loading_ = label(u8("Загружаю список принтеров с ScaleX…"), "muted");
+  auto* title = label(u8("scalex.whereTo"), "bigTitle");
+  loading_ = label(u8("scalex.loadingPrinters"), "muted");
   loading_->setWordWrap(true);
   // the texts above the form keep their height: only the form (or, while loading, the empty space) grows
   for (QLabel* l : {eyebrow, title, loading_}) {
@@ -245,12 +245,12 @@ void ScaleXSendWindow::buildUi() {
   root->addWidget(form_, 1);
   root->addStretch(0);
 
-  const QString info = fileSize_ >= 0 ? u8("Имя файла · %1 МБ").arg(fileSize_ / 1048576.0, 0, 'f', 1) : u8("Имя файла");
+  const QString info = fileSize_ >= 0 ? u8("scalex.fileNameSize").arg(fileSize_ / 1048576.0, 0, 'f', 1) : u8("scalex.fileName");
   form->addWidget(label(info.toUpper(), "caption"));
   name_ = new QLineEdit(in_.name);
   form->addWidget(name_);
 
-  machine_ = label(u8("Нарезано под: ") + in_.machine, "sxNotice");
+  machine_ = label(u8("scalex.slicedFor") + in_.machine, "sxNotice");
   machine_->setVisible(!in_.machine.isEmpty());
   form->addWidget(machine_);
 
@@ -266,14 +266,14 @@ void ScaleXSendWindow::buildUi() {
   choicesBox_->hide();
   form->addWidget(choicesBox_);
 
-  test_ = new QCheckBox(u8("Тестовая печать — без учёта склада (состав не сохраняется)"));
+  test_ = new QCheckBox(u8("scalex.testPrint"));
   connect(test_, &QCheckBox::toggled, choicesBox_, [this](bool on) { choicesBox_->setEnabled(!on); });
   form->addWidget(test_);
 
   auto* filters = new QHBoxLayout;
-  onlineOnly_ = new QCheckBox(u8("Показывать включённые"));
-  hideBusy_ = new QCheckBox(u8("Скрывать занятые"));
-  machineOnly_ = new QCheckBox(u8("Подходит под файл"));
+  onlineOnly_ = new QCheckBox(u8("scalex.showOnline"));
+  hideBusy_ = new QCheckBox(u8("scalex.hideBusy"));
+  machineOnly_ = new QCheckBox(u8("scalex.fitsFile"));
   for (QCheckBox* c : {onlineOnly_, hideBusy_, machineOnly_}) {
     c->setChecked(true);
     connect(c, &QCheckBox::toggled, this, &ScaleXSendWindow::render);
@@ -284,8 +284,8 @@ void ScaleXSendWindow::buildUi() {
   form->addLayout(filters);
 
   auto* tools = new QHBoxLayout;
-  auto* all = new QPushButton(u8("Выбрать все видимые"));
-  auto* none = new QPushButton(u8("Снять всё"));
+  auto* all = new QPushButton(u8("scalex.selectVisible"));
+  auto* none = new QPushButton(u8("scalex.selectNone"));
   connect(all, &QPushButton::clicked, this, [this] {
     for (ScaleXPrinterCard* c : std::as_const(cards_))
       if (c->isVisible() && c->selectable()) c->setChecked(true);
@@ -294,7 +294,7 @@ void ScaleXSendWindow::buildUi() {
     for (ScaleXPrinterCard* c : std::as_const(cards_))
       if (c->selectable()) c->setChecked(false);
   });
-  count_ = label(u8("Выбрано: 0"), "muted");
+  count_ = label(u8("scalex.selectedNone"), "muted");
   tools->addWidget(all);
   tools->addWidget(none);
   tools->addStretch();
@@ -316,9 +316,9 @@ void ScaleXSendWindow::buildUi() {
 
   auto* actions = new QHBoxLayout;
   actions->addStretch();
-  closeBtn_ = new QPushButton(u8("Закрыть"));
-  startBtn_ = new QPushButton(u8("Загрузить и запустить"));
-  sendBtn_ = new QPushButton(u8("Загрузить"));
+  closeBtn_ = new QPushButton(u8("window.close"));
+  startBtn_ = new QPushButton(u8("scalex.uploadAndStart"));
+  sendBtn_ = new QPushButton(u8("scalex.upload"));
   sendBtn_->setObjectName("primary");
   sendBtn_->setMinimumWidth(120);
   for (QPushButton* b : {closeBtn_, startBtn_, sendBtn_}) actions->addWidget(b);
@@ -342,9 +342,7 @@ void ScaleXSendWindow::fetchPrinters() {
 void ScaleXSendWindow::onPrinters(const QVector<QJsonObject>& printers, const QString& error) {
   if (!error.isEmpty()) {
     if (!loaded_) {  // a failed background refresh keeps the last list
-      loading_->setText(u8("Не удалось получить список принтеров с ScaleX (%1:%2): %3\n"
-                           "Проверьте, что ScaleX LAN Manager запущен. Адрес меняется в «Общие настройки» → "
-                           "«Менеджер печати». Повторяю каждые 5 с…")
+      loading_->setText(u8("scalex.noPrinterList")
                             .arg(client_->address().host)
                             .arg(client_->address().port)
                             .arg(error));
@@ -378,7 +376,7 @@ void ScaleXSendWindow::onPrinters(const QVector<QJsonObject>& printers, const QS
 
 void ScaleXSendWindow::onComponents(const QVector<QJsonObject>& components, const QString& error) {
   if (!error.isEmpty()) {
-    compText_->setText(u8("Состав: склад ScaleX недоступен (%1), состав не будет сохранён").arg(error));
+    compText_->setText(u8("scalex.warehouseUnavailable").arg(error));
     return;
   }
   composition_ = sx::matchComposition(in_.models, components);
@@ -393,7 +391,7 @@ void ScaleXSendWindow::onComponents(const QVector<QJsonObject>& components, cons
     auto* row = new QWidget;
     auto* rl = new QHBoxLayout(row);
     rl->setContentsMargins(0, 0, 0, 0);
-    rl->addWidget(new QLabel(u8("%1 ×%2:").arg(a.model).arg(a.quantity)));
+    rl->addWidget(new QLabel(QString::fromUtf8("%1 ×%2:").arg(a.model).arg(a.quantity)));
     auto* combo = new QComboBox;
     for (const QJsonObject& c : a.candidates)
       combo->addItem(c.value("code").toString().isEmpty() ? sx::componentLabel(c) : c.value("code").toString(), c);
@@ -407,29 +405,29 @@ void ScaleXSendWindow::onComponents(const QVector<QJsonObject>& components, cons
   QString tip;
   if (!composition_.matched.isEmpty()) {
     QStringList items;
-    for (const auto& [c, n] : composition_.matched) items << u8("%1 ×%2").arg(sx::componentLabel(c)).arg(n);
-    parts << u8("Состав: ") + items.join(", ");
+    for (const auto& [c, n] : composition_.matched) items << QString::fromUtf8("%1 ×%2").arg(sx::componentLabel(c)).arg(n);
+    parts << u8("scalex.composition") + items.join(", ");
   } else if (composition_.ambiguous.isEmpty()) {
-    parts << u8("Состав: ни одна модель стола не совпала со складским артикулом");
+    parts << u8("scalex.compositionNone");
   }
   if (!composition_.ambiguous.isEmpty())
-    parts << u8("Несколько артикулов с одним названием (%1) — выберите нужный ниже:").arg(composition_.ambiguous.size());
+    parts << u8("scalex.sameNames").arg(composition_.ambiguous.size());
   if (!composition_.unmatched.isEmpty()) {
     QStringList shown, distinct;
     for (const QString& n : composition_.unmatched)
       if (!distinct.contains(n)) distinct << n;
     for (const QString& n : distinct) {
       const int copies = static_cast<int>(composition_.unmatched.count(n));
-      QString item = copies == 1 ? n : u8("%1 ×%2").arg(n).arg(copies);
+      QString item = copies == 1 ? n : QString::fromUtf8("%1 ×%2").arg(n).arg(copies);
       const QStringList similar = sx::similarComponents(n, components);
-      if (!similar.isEmpty()) item += u8(" (на складе есть похожие: %1)").arg(similar.join(" / "));
+      if (!similar.isEmpty()) item += u8("scalex.similar").arg(similar.join(" / "));
       shown << item;
     }
-    const QString detail = u8("Без совпадения (%1): %2").arg(composition_.unmatched.size()).arg(shown.join(", "));
+    const QString detail = u8("scalex.noMatch").arg(composition_.unmatched.size()).arg(shown.join(", "));
     if (distinct.size() > 3) {  // a whole plate of unknown parts: by article, the details in the tool tip
       QStringList groups;
-      for (const auto& [article, n] : sx::summarizeUnmatched(composition_.unmatched)) groups << u8("%1 ×%2").arg(article).arg(n);
-      parts << u8("Без совпадения (%1): %2 — подробности во всплывающей подсказке")
+      for (const auto& [article, n] : sx::summarizeUnmatched(composition_.unmatched)) groups << QString::fromUtf8("%1 ×%2").arg(article).arg(n);
+      parts << u8("scalex.noMatchMore")
                    .arg(composition_.unmatched.size())
                    .arg(groups.join(", "));
       tip = detail;
@@ -462,7 +460,7 @@ void ScaleXSendWindow::updateCount() {
   int n = 0;
   for (ScaleXPrinterCard* c : std::as_const(cards_))
     if (c->isChecked() && c->selectable()) ++n;
-  count_->setText(u8("Выбрано: %1").arg(n));
+  count_->setText(u8("scalex.selected").arg(n));
   sendBtn_->setEnabled(n > 0 && fileSize_ >= 0);
   startBtn_->setEnabled(n > 0 && fileSize_ >= 0);
 }
@@ -571,7 +569,7 @@ void ScaleXSendWindow::saveComposition(const QString& fileName) {
     if (it.value().isEmpty()) continue;  // never an empty write: it would wipe a composition set by hand
     QPointer<QLabel> text(compText_);
     client_->saveComposition(fileName, it.value(), it.key(), [text](const QString& err) {
-      if (!err.isEmpty() && text) text->setText(text->text() + u8("\n✖ Состав не сохранён: ") + err);
+      if (!err.isEmpty() && text) text->setText(text->text() + u8("scalex.compositionNotSaved") + err);
     });
   }
 }

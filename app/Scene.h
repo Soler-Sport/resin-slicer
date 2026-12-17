@@ -390,7 +390,7 @@ class Scene : public QObject {
   void notify(bool content, bool selection);
 
   std::vector<ModelItem> items_;
-  std::vector<Plate> plates_{Plate{lang::tr("Стол 1"), {}}};
+  std::vector<Plate> plates_{Plate{lang::tr("plate.first"), {}}};
   int plate_ = 0;
   int sel_ = -1;
   std::vector<ItemState> clipboard_;

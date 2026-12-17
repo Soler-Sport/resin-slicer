@@ -94,7 +94,7 @@ int main(int argc, char** argv) {
   QCommandLineOption scalexUpload("scalex-upload", "Upload (never start) the --scalex file to the printers with these IPs "
                                                    "(comma separated), save the --screenshot when done", "ips");
   parser.addOption(scalexUpload);
-  QCommandLineOption sendScalex("send-scalex", "Press \"Сетевая отправка\" on the slice page (with --screenshot: picture of the window)");
+  QCommandLineOption sendScalex("send-scalex", "Press \"Network sending\" on the slice page (with --screenshot: picture of the window)");
   parser.addOption(sendScalex);
   // Scripted input for smoke tests: select a model, pick a gizmo tool, drag with the left mouse button
   // between two points given in window coordinates, then take the --screenshot.
@@ -321,7 +321,7 @@ int main(int argc, char** argv) {
   w.show();
   if (!themeError.isEmpty() && !scripted)
     QTimer::singleShot(0, &w, [&w, themeError] {
-      QMessageBox::warning(&w, lang::tr("Тема оформления"), themeError + '\n' + lang::tr("Показана прежняя встроенная тема."));
+      QMessageBox::warning(&w, lang::tr("theme.title"), themeError + '\n' + lang::tr("theme.error.previous"));
     });
   if (firstRun && !scripted) QTimer::singleShot(0, &w, [&w] { w.runSetupWizard(); });
   else if (!scripted && upd::checkOnStart())  // after the window is up; says nothing unless there is an update

@@ -80,6 +80,7 @@ class MainWindow : public QMainWindow {
   enum class StlExport { All, Selected, Each };  // one file of the plate, of the selection, or a file per model
   QString exportDir;       // set: the STL exports write here (export.stl or one file per model) without asking
   void exportStl(StlExport mode);
+  void exportLychee();
   // Spins the event loop until loading has finished (for scripted runs); false on timeout.
   bool waitForLoading(int timeoutMs = 600000);
   // Adds a primitive solid with the given bounding-box size (mm) without asking.

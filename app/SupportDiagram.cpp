@@ -123,7 +123,7 @@ void SupportDiagram::paintEvent(QPaintEvent*) {
     for (double y : {a, b}) p.drawLine(QPointF(x - 3, y), QPointF(x + 3, y));
     p.drawText(QRectF(x + 6, (a + b) / 2 - 9, labelRoom - 6, 18), Qt::AlignLeft | Qt::AlignVCenter, text);
   };
-  const QString mm = lang::tr(" мм");
+  const QString mm = lang::tr("unit.mm");
   auto num = [](double x, int decimals) { return QLocale().toString(x, 'f', decimals); };
   if (f == "penetration") along(-pen, 0, num(pen, 2) + mm);
   else if (f == "contactD") across(ball ? 0 : -pen, contact, num(contact, 2) + mm);

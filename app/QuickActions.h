@@ -18,7 +18,7 @@
 #include <vector>
 
 struct QuickProfile {
-  QString name = lang::tr("Стандартный");
+  QString name = lang::tr("common.standard");
   // The steps in execution order (ids, see QuickProfile::allSteps); every step has its own on/off flag below.
   QStringList order = defaultOrder();
   // scale

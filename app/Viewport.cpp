@@ -1286,7 +1286,7 @@ void Viewport::paintLabels(QPainter& p) const {
   font.setPixelSize(100);
   font.setWeight(QFont::DemiBold);
   QPainterPath path;
-  path.addText(0, 0, font, lang::tr("Перед"));
+  path.addText(0, 0, font, lang::tr("viewport.front"));
   const QRectF br = path.boundingRect();
   const double lip = frameLip(printer_);
   const double s = lip * 0.5 / br.height();
@@ -1436,7 +1436,7 @@ void Viewport::paintLabels(QPainter& p) const {
     if (m.plate != scene_->currentPlate() || !scene_->endPosition(m.a, a) || !scene_->endPosition(m.b, b)) continue;
     const QPointF mid = line(a, b, amber, false, true);
     if (mid.x() > 1e8) continue;
-    tag(mid, {lang::tr("%1 мм").arg(text(rs::length(b - a))),
+    tag(mid, {lang::tr("unit.mmValue").arg(text(rs::length(b - a))),
               QString("ΔX %1 · ΔY %2 · ΔZ %3").arg(text(std::fabs(b.x - a.x)), text(std::fabs(b.y - a.y)), text(std::fabs(b.z - a.z)))},
         amber);
   }
@@ -1444,7 +1444,7 @@ void Viewport::paintLabels(QPainter& p) const {
     rs::Vec3 a;
     if (scene_->endPosition(measureA_, a)) {
       const QPointF mid = line(a, measureHover_, amber, true, true);
-      if (mid.x() < 1e8) tag(mid, {lang::tr("%1 мм").arg(text(rs::length(measureHover_ - a)))}, amber);
+      if (mid.x() < 1e8) tag(mid, {lang::tr("unit.mmValue").arg(text(rs::length(measureHover_ - a)))}, amber);
     }
   }
 
@@ -1907,9 +1907,8 @@ void Viewport::setAdvanced(bool on) {
     advHint_->setFixedWidth(360);
     advHint_->setAttribute(Qt::WA_TransparentForMouseEvents);
     advHint_->setStyleSheet("background: rgba(38, 40, 46, 235); color: #d8dbe0; border-radius: 6px; padding: 8px 12px;");
-    advHint_->setText("<b>" + lang::tr("Продвинутое редактирование") + "</b><br>" +
-                      lang::tr("Выберите поддержку и кликните по её части, чтобы править её гизмо. В этом режиме поддержки "
-                               "не добавляются. Alt+перетаскивание берёт точку сразу. Выход: Пробел."));
+    advHint_->setText("<b>" + lang::tr("support.edit.title") + "</b><br>" +
+                      lang::tr("support.edit.tip"));
   }
   if (advHint_) {
     advHint_->setVisible(on);
@@ -2159,7 +2158,7 @@ void Viewport::updateDrag(const QPoint& pos, Qt::KeyboardModifiers mods) {
       d.delta = delta;
       d.moved = true;
       emit supportTipRequested(d.supModel, d.supIndex, d.supPoint, d.anchor + delta, d.handle, false);
-      emit gizmoInfo(lang::tr("Точка опоры   X %1   Y %2   Z %3 мм   (Ctrl — шаг 1 мм)")
+      emit gizmoInfo(lang::tr("viewport.footPoint")
                          .arg(signedMm(delta.x()), signedMm(delta.y()), signedMm(delta.z())));
       update();
       return;
@@ -2168,7 +2167,7 @@ void Viewport::updateDrag(const QPoint& pos, Qt::KeyboardModifiers mods) {
     d.delta = delta;
     preview_ = QMatrix4x4();
     preview_.translate(delta);
-    info = lang::tr("Перемещение   X %1   Y %2   Z %3 мм   (Ctrl — шаг 1 мм)")
+    info = lang::tr("viewport.move")
                .arg(signedMm(delta.x()), signedMm(delta.y()), signedMm(delta.z()));
   } else if (d.tool == Tool::Rotate) {
     V3 hit;
@@ -2186,7 +2185,7 @@ void Viewport::updateDrag(const QPoint& pos, Qt::KeyboardModifiers mods) {
     preview_.translate(d.anchor);
     preview_.rotate(static_cast<float>(deg), d.axis);
     preview_.translate(-d.anchor);
-    info = lang::tr("Поворот вокруг %1: %2°   (Shift — шаг 15°)")
+    info = lang::tr("viewport.rotate")
                .arg(d.handle == 0 ? "X" : (d.handle == 1 ? "Y" : "Z"))
                .arg(deg, 0, 'f', 1);
   } else if (d.tool == Tool::Scale) {
@@ -2208,7 +2207,7 @@ void Viewport::updateDrag(const QPoint& pos, Qt::KeyboardModifiers mods) {
     preview_.translate(d.pivot);
     preview_.scale(fac);
     preview_.translate(-d.pivot);
-    info = lang::tr("Масштаб   X %1 %   Y %2 %   Z %3 %")
+    info = lang::tr("viewport.scale")
                .arg(fac.x() * 100, 0, 'f', 1)
                .arg(fac.y() * 100, 0, 'f', 1)
                .arg(fac.z() * 100, 0, 'f', 1);
@@ -2368,7 +2367,7 @@ void Viewport::mousePressEvent(QMouseEvent* e) {
       measureHaveA_ = false;
       rs::Vec3 a, b;
       if (scene_->endPosition(m.a, a) && scene_->endPosition(m.b, b))
-        emit measured(lang::tr("%1 мм · ΔX %2 · ΔY %3 · ΔZ %4")
+        emit measured(lang::tr("viewport.measure")
                           .arg(rs::length(b - a), 0, 'f', 2)
                           .arg(std::fabs(b.x - a.x), 0, 'f', 2)
                           .arg(std::fabs(b.y - a.y), 0, 'f', 2)
@@ -2519,7 +2518,7 @@ void Viewport::updateModelDrag(const QPoint& pos, Qt::KeyboardModifiers mods) {
   mdrag_.delta = delta;
   preview_ = QMatrix4x4();
   preview_.translate(delta);
-  emit gizmoInfo(lang::tr("Перемещение   X %1   Y %2 мм   (Ctrl — шаг 1 мм)")
+  emit gizmoInfo(lang::tr("viewport.moveXY")
                      .arg(signedMm(delta.x()), signedMm(delta.y())));
   update();
 }
@@ -2603,7 +2602,7 @@ void Viewport::mouseMoveEvent(QMouseEvent* e) {
       if (baseTarget(e->pos(), at, onSupport))
         emit supportBaseRequested(supDrag_.model, supDrag_.index, supDrag_.at, at, onSupport, false);
       else setSupportPreview({});
-      emit gizmoInfo(lang::tr("Перенос основания: отпустите над столом или над другой поддержкой (Esc — отмена)"));
+      emit gizmoInfo(lang::tr("viewport.baseDrag"));
     }
     return;
   }
@@ -2614,7 +2613,7 @@ void Viewport::mouseMoveEvent(QMouseEvent* e) {
       setCursor(over ? Qt::CrossCursor : Qt::ForbiddenCursor);
       if (over) emit supportPreviewRequested(supDrag_.model, supDrag_.index, hit, n);
       else setSupportPreview({});
-      emit gizmoInfo(lang::tr("Перенос поддержки: отпустите над моделью, где должна быть точка касания (Esc — отмена)"));
+      emit gizmoInfo(lang::tr("viewport.supportDrag"));
     }
     return;
   }

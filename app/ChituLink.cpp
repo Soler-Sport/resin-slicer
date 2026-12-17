@@ -84,7 +84,7 @@ void ChituLink::tick() {
   if (since_.elapsed() > kStartWaitMs) {
     timer_.stop();
     socket_.abort();
-    if (failed) failed(lang::tr("ChituManager не отвечает"));
+    if (failed) failed(lang::tr("chitu.noAnswer"));
     return;
   }
   if (socket_.state() != QAbstractSocket::UnconnectedState) return;
@@ -99,13 +99,12 @@ void ChituLink::tick() {
   if (exe.isEmpty() || !QProcess::startDetached(exe, {}, QFileInfo(exe).path())) {
     timer_.stop();
     if (failed)
-      failed(exe.isEmpty() ? lang::tr("ChituManager не установлен. Его можно скачать на chitubox.com или выбрать другой "
-                                      "менеджер печати в общих настройках.")
-                           : lang::tr("ChituManager не запустился: %1").arg(QDir::toNativeSeparators(exe)));
+      failed(exe.isEmpty() ? lang::tr("chitu.missing")
+                           : lang::tr("chitu.notStarted").arg(QDir::toNativeSeparators(exe)));
     return;
   }
   started_ = true;
-  if (status) status(lang::tr("ChituManager запускается…"));
+  if (status) status(lang::tr("chitu.starting"));
 }
 
 int ChituLink::readPort() const {
@@ -156,7 +155,7 @@ void ChituLink::showWindow(bool first) {
     write({{"MsgType", "SlicerInfo"}, {"PrinterInfo", printerInfo()}});
   }
   write(load);
-  if (status) status(lang::tr("Открыто в ChituManager: %1").arg(job_.name));
+  if (status) status(lang::tr("chitu.opened").arg(job_.name));
 }
 
 void ChituLink::received() {
@@ -175,7 +174,7 @@ void ChituLink::saveTo(const QString& target) {
   if (!QFileInfo(target).isAbsolute() || QFileInfo::exists(target) ||
       QFileInfo(target).suffix().compare(QFileInfo(source).suffix(), Qt::CaseInsensitive) != 0)
     return saved(target, false);
-  if (status) status(lang::tr("Передаю файл в ChituManager…"));
+  if (status) status(lang::tr("chitu.copying"));
   QThreadPool::globalInstance()->start([self = QPointer<ChituLink>(this), source, target] {
     const bool ok = QDir().mkpath(QFileInfo(target).path()) && QFile::copy(source, target);
     QMetaObject::invokeMethod(qApp, [self, target, ok] {
@@ -186,8 +185,8 @@ void ChituLink::saveTo(const QString& target) {
 
 void ChituLink::saved(const QString& target, bool ok) {
   write({{"MsgType", "SaveFile"}, {"Data", QJsonObject{{"CheckCode", QJsonValue::Null}, {"SavePath", target}, {"VerifyFlag", ok}}}});
-  if (ok && status) status(lang::tr("Файл передан в ChituManager: %1").arg(job_.name));
-  if (!ok && failed) failed(lang::tr("Файл не записан для ChituManager: %1").arg(QDir::toNativeSeparators(target)));
+  if (ok && status) status(lang::tr("chitu.handed").arg(job_.name));
+  if (!ok && failed) failed(lang::tr("chitu.notWritten").arg(QDir::toNativeSeparators(target)));
 }
 
 void ChituLink::write(QJsonObject message) {

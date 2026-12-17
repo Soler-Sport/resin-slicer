@@ -12,6 +12,7 @@
 #include "ParamHint.h"
 #include "QuickActions.h"
 #include "Theme.h"
+#include "Lang.h"
 #include "test_main.h"
 
 namespace {
@@ -87,6 +88,7 @@ TEST(gray_scale_bar_snaps_the_least_light_to_the_levels) {
 int main(int argc, char** argv) {
   qputenv("QT_QPA_PLATFORM", "offscreen");
   QApplication app(argc, argv);
+  lang::load("ru", RS_DATA_DIR "/lang");  // the checks look for names inside the messages
   if (!qEnvironmentVariableIsSet("RS_NO_DECIMAL_KEYS")) app.installEventFilter(new DecimalKeys(&app));
   int ran = 0;
   for (const TestCase& t : testRegistry()) {

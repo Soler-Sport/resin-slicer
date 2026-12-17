@@ -22,7 +22,7 @@ mkdir -p "$tools"
 rm -rf AppDir
 mkdir -p AppDir/usr/bin
 cp build/bin/resin_slicer AppDir/usr/bin/
-cp -r build/bin/printers build/bin/supports build/bin/lang build/bin/feedback AppDir/usr/bin/
+cp -r build/bin/printers build/bin/supports build/bin/lang build/bin/lychee build/bin/feedback AppDir/usr/bin/
 
 fetch() { [ -f "$tools/$2" ] || wget -q -O "$tools/$2" "$1"; chmod +x "$tools/$2"; }
 fetch https://github.com/linuxdeploy/linuxdeploy/releases/download/continuous/linuxdeploy-x86_64.AppImage linuxdeploy
