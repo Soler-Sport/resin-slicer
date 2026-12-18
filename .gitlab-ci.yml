@@ -92,6 +92,8 @@ build:linux:
     - pip3 install -q aqtinstall
     # a mirror by name: download.qt.io sends Odessa to ftp.icm.edu.pl, which answers aqt with 403 ("corrupted" archives)
     - python3 -m aqt install-qt linux desktop "$QT_VERSION" linux_gcc_64 -m qtwebengine qtwebchannel qtpositioning -b https://mirrors.dotsrc.org/qtproject -O /opt/qt
+    # comes with Qt WebEngine: GPS over a serial port, whose library the packaging would look for
+    - rm "$QT_DIR/plugins/position/libqtposition_nmea.so"
   script:
     - cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH="$QT_DIR"
     # one compiler per 1.5 GB of free memory, at most one per core: with more the machine kills cc1plus
