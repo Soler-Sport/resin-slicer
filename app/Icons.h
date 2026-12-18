@@ -16,7 +16,7 @@ enum class Ico {
   Select, Move, Rotate, Scale, Mirror, Bolt, Menu, Undo, Redo, Open, Folder, Export, Copy, Cube, Layout, Drop,
   Printer, ResinPrinter, Gear, Trash, Layers, List, Plus, Home, Fit, Xray, Persp, Ortho, Import, Reset, Edit,
   Minimize, Maximize, Restore, Close, Plate, Save, Hollow, Hole, CloseHoles, Orient, Shells, Iso, Shading, Overlap, ShadowView, DetailView,
-  Overhang, Feedback, Language, ExternalLink, ExportAll, ExportSelected, ExportEach, Cut, Split, Replace, Union, Subtract, Intersect,
+  Overhang, Feedback, Language, ExportAll, ExportSelected, ExportEach, Cut, Split, Replace, Union, Subtract, Intersect,
   SupAll, SupNoRaft, SupTipsBases, SupTips, SupTipsMid, SupContact, SupLine  // what of the supports is shown
 };
 
@@ -102,8 +102,6 @@ inline const char* body(Ico k) {
       return R"(<line x1="5" y1="12" x2="19" y2="12"/>)";
     case Ico::Language:  // a globe
       return R"(<circle cx="12" cy="12" r="8"/><line x1="4" y1="12" x2="20" y2="12"/><path d="M12 4c2.5 2.2 3.5 5 3.5 8s-1 5.8-3.5 8c-2.5-2.2-3.5-5-3.5-8s1-5.8 3.5-8z"/>)";
-    case Ico::ExternalLink:
-      return R"(<path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/>)";
     case Ico::ExportAll:  // a box with an arrow out of it
       return R"(<rect x="4" y="9" width="16" height="12" rx="1"/><polyline points="9 6 12 3 15 6"/><line x1="12" y1="3" x2="12" y2="15"/>)";
     case Ico::ExportSelected:  // a dashed selection frame with two boxes inside

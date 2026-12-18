@@ -54,6 +54,8 @@
 #include <QVBoxLayout>
 #include <QWidgetAction>
 #include <QDesktopServices>
+#include <QJsonArray>
+#include <QNetworkCookieJar>
 #include <QStandardPaths>
 #include <QJsonDocument>
 #include <QPlainTextEdit>
@@ -71,6 +73,8 @@
 #include <thread>
 
 #include "PrinterDialog.h"
+#include "ScaleXClient.h"
+#include "WebPane.h"
 #include "ScaleXSendWindow.h"
 #include "SetupWizard.h"
 #include "Settings.h"
@@ -372,7 +376,7 @@ QWidget* MainWindow::buildTopBar() {
   modes_ = new QTabBar;
   modes_->setObjectName("modes");
   modes_->setDrawBase(false);
-  for (const char* t : {"mode.prepare", "mode.supports", "mode.repair", "mode.slice"}) modes_->addTab(u8(t));
+  for (const char* t : {"mode.prepare", "mode.supports", "mode.repair", "mode.slice", "mode.manager"}) modes_->addTab(u8(t));
   h->addWidget(modes_);
   h->addStretch(1);
   setProjectName({});
@@ -388,11 +392,6 @@ QWidget* MainWindow::buildTopBar() {
     h->addWidget(b);
     return b;
   };
-  managerBtn_ = winBtn(Ico::ExternalLink, "manager.site", "winBtn");
-  connect(managerBtn_, &QToolButton::clicked, this, [this] {
-    const QString site = sx::loadAddress().base();
-    if (!QDesktopServices::openUrl(QUrl(site))) statusBar()->showMessage(site, 10000);  // no browser: at least the address
-  });
   // feedback and the language beside the window buttons, as in CHITUBOX (the language menu is filled with the commands)
   auto* feedbackB = winBtn(Ico::Feedback, "window.feedback", "winBtn");
   connect(feedbackB, &QToolButton::clicked, this, &MainWindow::sendFeedback);
@@ -1208,6 +1207,11 @@ void MainWindow::buildUi() {
 
   slicePage_ = new SlicePage(&scene_, &state_);
   stack_->addWidget(slicePage_);
+  sitePage_ = new QWidget;
+  constexpr int kEdge = 6;  // of the window, dragged to resize it: the web view would take the mouse there
+  (new QVBoxLayout(sitePage_))->setContentsMargins(kEdge, 0, kEdge, 0);
+  stack_->addWidget(sitePage_);
+  connect(slicePage_, &SlicePage::openInManager, this, &MainWindow::openInManager);
   connect(slicePage_, &SlicePage::finished, this, [this] { refreshStatus(); });  // the film load of the new slice
   loadTimer_ = new QTimer(this);
   loadTimer_->setSingleShot(true);
@@ -1282,6 +1286,8 @@ void MainWindow::buildUi() {
     if (i == kModeSlice) {
       showSlicePage();
       if (!scripted_) slicePage_->sliceIfStale();  // opening the tab slices what changed, without saving
+    } else if (i == kModeManager) {
+      showManagerSite();
     } else {
       stack_->setCurrentIndex(0);
     }
@@ -2059,12 +2065,122 @@ void MainWindow::buildCommands() {
   showManager();
 }
 
-// What depends on the print manager chosen in the settings; only the own one has a site to open.
+// What depends on the print manager chosen in the settings; only the own one has a site.
 void MainWindow::showManager() {
   slicePage_->showManager();
   const bool own = sx::manager() == sx::Manager::Own;
-  managerBtn_->setEnabled(own);
-  managerBtn_->setToolTip(own ? u8("manager.site") + '\n' + sx::loadAddress().base() : u8("manager.site.off"));
+  if (modes_->currentIndex() == kModeManager) own ? showManagerSite() : modes_->setCurrentIndex(kModePrepare);
+  modes_->setTabVisible(kModeManager, own);
+}
+
+void MainWindow::showManagerSite() {
+  stack_->setCurrentWidget(sitePage_);
+  if (modes_->currentIndex() != kModeManager) return modes_->setCurrentIndex(kModeManager);
+
+  ScaleXClient client(sx::loadAddress());
+  const QUrl url(client.address().base());
+  const QList<QNetworkCookie> cookies = client.network()->cookieJar()->cookiesForUrl(url);  // the access of this PC to the site
+  QByteArray key = url.toEncoded();
+  for (const QNetworkCookie& c : cookies) key += ' ' + c.name() + '=' + c.value();
+  if (site_ && key == siteKey_) return;  // the page stays as it was left
+  siteKey_ = key;
+
+  while (QLayoutItem* it = sitePage_->layout()->takeAt(0)) {
+    delete it->widget();
+    delete it;
+  }
+  site_ = new WebPane;
+  sitePage_->layout()->addWidget(site_);
+  site_->failed = [this, url](const QString& reason) {
+    site_->hide();
+    siteKey_.clear();  // the next opening of the tab tries again
+    auto* box = static_cast<QVBoxLayout*>(sitePage_->layout());
+    auto* text = new QLabel(reason);
+    text->setWordWrap(true);
+    text->setAlignment(Qt::AlignCenter);
+    auto* browser = new QPushButton(u8("manager.site"));
+    connect(browser, &QPushButton::clicked, this, [url] { QDesktopServices::openUrl(url); });
+    box->addStretch();
+    box->addWidget(text);
+    box->addWidget(browser, 0, Qt::AlignHCenter);
+    box->addStretch();
+  };
+  site_->open(url, cookies);
+}
+
+// As if the person dropped the file on the site: it opens its own send dialog ("Массовая отправка") with it. The names
+// are of the site's app.js; a page without them yet (still loading, or asking for access) is waited for.
+// The composition for the warehouse is handled as the site does it for CHITUBOX (its slicer-import.js): one that leaves
+// nothing to decide is stored, unless the file name has another already; any other is filled in for the person to check.
+static const char* const kHandOver = R"((async () => {
+  const [name, plate] = %2;
+  const turn = window.resinSlicerTurn = {};
+  while (typeof openBulkUploadDialog !== 'function' || !hasSuccessfulPrinterSnapshot || bulkUploadRunning) {
+    await new Promise(next => setTimeout(next, 300));
+    if (window.resinSlicerTurn !== turn) return;  // another file was sent meanwhile
+  }
+  try {
+    const answer = await fetch('%1', { cache: 'no-store' });
+    if (!answer.ok) throw new Error('HTTP ' + answer.status);
+    const file = new File([await answer.blob()], name);
+    openBulkUploadDialog(file);
+    const site = globalThis.ScaleXSlicer, note = document.querySelector('#bulk-slicer-import');
+    if (!site || !note || !plate.warehouse) return;
+
+    const found = Object.keys(plate).filter(context => plate[context].found);
+    const context = found[0] || 'warehouse';
+    let review = found.length > 0;
+    const original = { ...site };
+    Object.assign(site, {
+      clear() {  // another file was picked in the dialog
+        Object.assign(site, original);
+        note.hidden = true;
+        original.clear();
+      },
+      seedCounts: (target, where, counts) =>
+        review && target.source === 'bulk' && target.fileName === name && plate[where]?.found ? { ...plate[where].counts } : counts,
+      requiresReview: source => source === 'bulk' && review,
+      confirmed: source => { if (source === 'bulk') review = false; }
+    });
+    note.textContent = 'Resin Slicer: ' + plate[context].text;
+    note.hidden = false;
+    if (!found.length) return;
+    uploadCompositionContexts.bulk = context;
+    if (found.length > 1 || !plate[context].complete) return;
+
+    const headers = { 'X-Warehouse-Context': context };
+    const counts = Object.entries(plate[context].counts);
+    const catalog = await api('/api/warehouse', { headers, cache: 'no-store' });
+    const stored = (catalog.ctbMappings || []).find(item => item.normalizedName === normalizeCtbCompositionName(name));
+    if (stored) {
+      const list = pairs => JSON.stringify(pairs.map(([id, n]) => [String(id), Number(n)]).sort((a, b) => a[0].localeCompare(b[0])));
+      review = Boolean(stored.articleQuantities?.length) ||
+        list((stored.componentQuantities || []).map(part => [part.componentId, part.quantity])) !== list(counts);
+      return;
+    }
+    if (bulkUploadSelectedFile !== file) return;
+    await api('/api/warehouse/ctb-mappings?assign_history=false', {
+      method: 'PUT', headers: { ...headers, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ file_name: name, component_quantities: counts.map(([component_id, quantity]) => ({ component_id, quantity })) })
+    });
+    review = false;
+    await refreshCtbCompositionStatus('bulk');
+  } catch (error) {
+    showToast('Resin Slicer: ' + error.message);
+  }
+})();)";
+
+void MainWindow::openInManager(const QString& file, const QString& name, const QStringList& models) {
+  showManagerSite();
+  delete plateParts_;  // a file sent before this one
+  plateParts_ = new ScaleXClient(sx::loadAddress(), this);
+  plateParts_->fetchComponents([this, file, name, models](const QVector<QJsonObject>& parts, const QString& error) {
+    QJsonObject plate = models.isEmpty() || !error.isEmpty() ? QJsonObject() : sx::compositionForSite(models, parts);
+    if (!error.isEmpty())  // the file can be sent without it
+      plate["warehouse"] = QJsonObject{{"found", false}, {"text", u8("scalex.warehouseUnavailable").arg(error)}};
+    const QByteArray given = QJsonDocument(QJsonArray{name, plate}).toJson(QJsonDocument::Compact);
+    site_->giveFile(file, QString::fromUtf8(kHandOver).arg(QLatin1String(WebPane::kFileUrl), QString::fromUtf8(given)));
+  });
 }
 
 void MainWindow::refreshTooltips() {

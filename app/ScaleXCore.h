@@ -18,6 +18,9 @@ namespace sx {
 enum class Manager { None, Chitu, Own };
 Manager manager();
 void setManager(Manager m);
+// With the own manager ("send/window"): the send window of its site, in the Manager tab, instead of the slicer's.
+bool managerWindow();
+void setManagerWindow(bool on);
 
 // ---------------------------------------------------------------------------------------------------- address
 struct Address {
@@ -91,6 +94,11 @@ QVector<std::pair<QString, int>> summarizeUnmatched(const QStringList& names);
 // Display-only "similar components" for an unmatched name (same number with another letter prefix first, then
 // close spellings), at most three labels. Never used to assign anything.
 QStringList similarComponents(const QString& modelName, const QVector<QJsonObject>& components);
+// What was found, in words; `tip` gets the full list when the text has it shortened.
+QString compositionText(const Composition& c, const QVector<QJsonObject>& components, QString* tip = nullptr);
+// The same match for the site of the manager, each warehouse on its own, as its own importer has it:
+// {"warehouse": {"counts": {component id: copies}, "found": any name known, "complete": nothing left to decide, "text"}, "orders": …}
+QJsonObject compositionForSite(const QStringList& modelNames, const QVector<QJsonObject>& components);
 
 // ---------------------------------------------------------------------------------------------------- temp files
 // Files sliced only for sending live in "<system temp>/ResinSlicer/send/<stamp>/".

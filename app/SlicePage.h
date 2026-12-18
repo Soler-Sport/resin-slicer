@@ -70,6 +70,7 @@ class SlicePage : public QWidget {
   // Live progress of a slicing job (also shown in the main window's status bar); elapsed in seconds.
   void progressChanged(int done, int total, double elapsed);
   void busyChanged(bool busy);
+  void openInManager(const QString& file, const QString& name, const QStringList& models);  // through the site of the own print manager
 
  protected:
   // Up / Down step the previewed layer by one, PageUp / PageDown by ten.
@@ -88,6 +89,7 @@ class SlicePage : public QWidget {
   // The send button: the last sliced file when it is up to date, otherwise a new slice into the temporary folder
   // (never next to the models or into the last save folder), then the window of the print manager for it.
   void sendToManager();
+  void keepHandedFile();
   void sendToChitu();
   void sliceWithoutSaving();
   void openSendWindow();
@@ -155,7 +157,7 @@ class SlicePage : public QWidget {
   QString tempFolder_;        // the temporary folder of the last slice made for sending
   QHash<QString, int> tempUsers_;  // temporary folder -> open send windows using it
   class ChituLink* chitu_ = nullptr;
-  QString chituFolder_;  // the temporary folder of the file ChituManager may still ask for
+  QString handedFolder_;  // the temporary folder of the file ChituManager or the site of the manager may still ask for
 
   bool running_ = false;
   std::thread worker_;

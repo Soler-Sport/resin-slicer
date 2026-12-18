@@ -401,41 +401,8 @@ void ScaleXSendWindow::onComponents(const QVector<QJsonObject>& components, cons
   }
   choicesBox_->setVisible(!composition_.ambiguous.isEmpty());
 
-  QStringList parts;
   QString tip;
-  if (!composition_.matched.isEmpty()) {
-    QStringList items;
-    for (const auto& [c, n] : composition_.matched) items << QString::fromUtf8("%1 ×%2").arg(sx::componentLabel(c)).arg(n);
-    parts << u8("scalex.composition") + items.join(", ");
-  } else if (composition_.ambiguous.isEmpty()) {
-    parts << u8("scalex.compositionNone");
-  }
-  if (!composition_.ambiguous.isEmpty())
-    parts << u8("scalex.sameNames").arg(composition_.ambiguous.size());
-  if (!composition_.unmatched.isEmpty()) {
-    QStringList shown, distinct;
-    for (const QString& n : composition_.unmatched)
-      if (!distinct.contains(n)) distinct << n;
-    for (const QString& n : distinct) {
-      const int copies = static_cast<int>(composition_.unmatched.count(n));
-      QString item = copies == 1 ? n : QString::fromUtf8("%1 ×%2").arg(n).arg(copies);
-      const QStringList similar = sx::similarComponents(n, components);
-      if (!similar.isEmpty()) item += u8("scalex.similar").arg(similar.join(" / "));
-      shown << item;
-    }
-    const QString detail = u8("scalex.noMatch").arg(composition_.unmatched.size()).arg(shown.join(", "));
-    if (distinct.size() > 3) {  // a whole plate of unknown parts: by article, the details in the tool tip
-      QStringList groups;
-      for (const auto& [article, n] : sx::summarizeUnmatched(composition_.unmatched)) groups << QString::fromUtf8("%1 ×%2").arg(article).arg(n);
-      parts << u8("scalex.noMatchMore")
-                   .arg(composition_.unmatched.size())
-                   .arg(groups.join(", "));
-      tip = detail;
-    } else {
-      parts << detail;
-    }
-  }
-  compText_->setText(parts.join('\n'));
+  compText_->setText(sx::compositionText(composition_, components, &tip));
   compText_->setToolTip(tip);
   compText_->show();
 }
