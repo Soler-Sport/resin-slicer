@@ -194,6 +194,7 @@ class MainWindow : public QMainWindow {
   void showAbout();
   void sendFeedback();
   void refreshTooltips();
+  void showManager();
   void updatePrepareActions();
   void printerChanged();
   void newProject();
@@ -499,6 +500,7 @@ class MainWindow : public QMainWindow {
   // top bar and status bar
   QWidget* topBar_ = nullptr;
   QToolButton* maxBtn_ = nullptr;
+  QToolButton* managerBtn_ = nullptr;  // on the title bar: the site of the own print manager
   QToolButton* langBtn_ = nullptr;  // on the title bar: the language menu
   QLabel *sbSel_ = nullptr, *sbFit_ = nullptr, *sbVerts_ = nullptr, *sbTris_ = nullptr, *sbVolume_ = nullptr;
   std::function<void()> cancelAction_;
