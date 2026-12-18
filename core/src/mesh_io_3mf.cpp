@@ -9,6 +9,7 @@
 
 #include "inflate.h"
 #include "fs_path.h"
+#include "read_number.h"
 #include "rs/mesh_io.h"
 
 namespace rs {
@@ -73,7 +74,19 @@ bool extract(const std::vector<uint8_t>& d, const ZipEntry& e, std::string& out)
 struct Tag {
   std::string name;
   bool closing = false;
-  std::map<std::string, std::string> attr;
+  std::vector<std::pair<std::string, std::string>> attr;  // a few: looked through faster than a map is built
+
+  const std::string* find(const char* key) const {
+    for (const auto& a : attr)
+      if (a.first == key) return &a.second;
+    return nullptr;
+  }
+  template <typename T>
+  T number(const char* key) const {
+    T v = 0;
+    if (const std::string* s = find(key)) readNumber(s->data(), s->data() + s->size(), v);
+    return v;
+  }
 };
 
 bool nextTag(const std::string& x, size_t& pos, Tag& t) {
@@ -84,7 +97,8 @@ bool nextTag(const std::string& x, size_t& pos, Tag& t) {
     if (gt == std::string::npos) return false;
     pos = gt + 1;
     if (x[lt + 1] == '?' || x[lt + 1] == '!') continue;  // declaration / comment
-    t = Tag{};
+    t.closing = false;
+    t.attr.clear();
     size_t i = lt + 1;
     if (x[i] == '/') {
       t.closing = true;
@@ -92,7 +106,7 @@ bool nextTag(const std::string& x, size_t& pos, Tag& t) {
     }
     size_t ns = i;
     while (i < gt && !std::isspace(static_cast<unsigned char>(x[i])) && x[i] != '/' && x[i] != '>') ++i;
-    t.name = x.substr(ns, i - ns);
+    t.name.assign(x, ns, i - ns);
     size_t colon = t.name.find(':');
     if (colon != std::string::npos) t.name = t.name.substr(colon + 1);
     while (i < gt) {
@@ -105,7 +119,7 @@ bool nextTag(const std::string& x, size_t& pos, Tag& t) {
       char q = x[i++];
       size_t vs = i;
       while (i < gt && x[i] != q) ++i;
-      t.attr[key] = x.substr(vs, i - vs);
+      t.attr.emplace_back(std::move(key), x.substr(vs, i - vs));
       ++i;
     }
     return true;
@@ -180,7 +194,7 @@ void emit(const std::map<ObjKey, Obj>& objs, const ObjKey& key, const Xf& xf, st
 void parseModel(const std::string& xml, const std::string& part, std::map<ObjKey, Obj>& objs,
                 std::vector<std::pair<ObjKey, Xf>>& items) {
   double unit = 1.0;
-  int cur = -1;
+  Obj* cur = nullptr;
   bool inBuild = false;
   Tag t;
   size_t pos = 0;
@@ -189,39 +203,37 @@ void parseModel(const std::string& xml, const std::string& part, std::map<ObjKey
     std::string path = part;
     for (const auto& [k, v] : tag.attr)
       if (k == "path" || (k.size() > 5 && k.compare(k.size() - 5, 5, ":path") == 0)) path = v.empty() || v[0] == '/' ? v : "/" + v;
-    return ObjKey{path, std::atoi(tag.attr["objectid"].c_str())};
+    return ObjKey{path, tag.number<int>("objectid")};
   };
   auto transform = [&](Tag& tag) {
     Xf x;
-    if (tag.attr.count("transform")) x = Xf::parse(tag.attr["transform"]);
+    if (const std::string* s = tag.find("transform")) x = Xf::parse(*s);
     x.m[9] *= unit; x.m[10] *= unit; x.m[11] *= unit;
     return x;
   };
   while (nextTag(xml, pos, t)) {
     if (t.closing) {
-      if (t.name == "object") cur = -1;
+      if (t.name == "object") cur = nullptr;
       if (t.name == "build") inBuild = false;
       continue;
     }
     if (t.name == "model") {
-      std::string u = t.attr.count("unit") ? t.attr["unit"] : "millimeter";
+      const std::string* given = t.find("unit");
+      const std::string u = given ? *given : "millimeter";
       if (u == "micron") unit = 0.001;
       else if (u == "centimeter") unit = 10;
       else if (u == "meter") unit = 1000;
       else if (u == "inch") unit = 25.4;
       else if (u == "foot") unit = 304.8;
     } else if (t.name == "object") {
-      cur = std::atoi(t.attr["id"].c_str());
-      objs[{part, cur}];
-    } else if (t.name == "vertex" && cur >= 0) {
-      objs[{part, cur}].verts.push_back({std::atof(t.attr["x"].c_str()) * unit, std::atof(t.attr["y"].c_str()) * unit,
-                                         std::atof(t.attr["z"].c_str()) * unit});
-    } else if (t.name == "triangle" && cur >= 0) {
-      objs[{part, cur}].tris.push_back({static_cast<uint32_t>(std::atoi(t.attr["v1"].c_str())),
-                                        static_cast<uint32_t>(std::atoi(t.attr["v2"].c_str())),
-                                        static_cast<uint32_t>(std::atoi(t.attr["v3"].c_str()))});
-    } else if (t.name == "component" && cur >= 0) {
-      objs[{part, cur}].comps.push_back({ref(t), transform(t)});
+      const int id = t.number<int>("id");
+      cur = id >= 0 ? &objs[{part, id}] : nullptr;
+    } else if (t.name == "vertex" && cur) {
+      cur->verts.push_back({t.number<double>("x") * unit, t.number<double>("y") * unit, t.number<double>("z") * unit});
+    } else if (t.name == "triangle" && cur) {
+      cur->tris.push_back({t.number<uint32_t>("v1"), t.number<uint32_t>("v2"), t.number<uint32_t>("v3")});
+    } else if (t.name == "component" && cur) {
+      cur->comps.push_back({ref(t), transform(t)});
     } else if (t.name == "build") {
       inBuild = true;
     } else if (t.name == "item" && inBuild) {

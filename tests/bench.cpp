@@ -78,6 +78,8 @@ int main(int argc, char** argv) {
   timed("volume and bounds", [&] { volatile double v = model.volume() + model.bounds().mx.z; (void)v; });
   timed("prepare layers (slicer)", [&] { MeshSlicer s(model, 0.05, MeshSlicer::layerCountFor(model.bounds().mx.z, 0.05)); });
 
+  timed("film load estimate", [&] { layerAreas(model, 0.05); });
+
   timed("check mesh", [&] { checkMesh(model); });
   timed("repair mesh", [&] { repairMesh(model); });
   HollowOptions ho;

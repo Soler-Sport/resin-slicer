@@ -817,6 +817,7 @@ void SlicePage::startSlice() {
 
 void SlicePage::runJob(const QString& out, bool forSending) {
   if (running_ || layerCount_ == 0) return;
+  const profile::Scope note("sliceStart");
   jobOut_ = out;
   jobForSending_ = forSending;
   stale_ = false;  // a change during the job makes it stale again (Scene::changed), so its file is not reused
@@ -879,6 +880,8 @@ void SlicePage::cancelSlice() {
 void SlicePage::onDone(bool ok, double secs, int layers, double grams, const QStringList& warnings, const QString& err) {
   if (worker_.joinable()) worker_.join();
   running_ = false;
+  profile::note("sliceJob", secs * 1000);
+  profile::note("sliceShown", static_cast<double>(sliceTimer_.elapsed()));
   QString msg;
   if (ok) {
     progress_->setValue(100);

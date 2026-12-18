@@ -1314,12 +1314,19 @@ void MainWindow::buildUi() {
     refreshStatus();
   });
   connect(slicePage_, &SlicePage::progressChanged, this, [this](int done, int total, double elapsed) {
+    if (done >= total) return showProgress(u8("slice.writing"), 0, 0, nullptr);  // hundreds of MB take a while
     const double left = done > 0 ? elapsed * (total - done) / done : 0.0;
     showProgress(u8("slice.statusLeft").arg(done).arg(total).arg(left, 0, 'f', 0), done, total,
                  [this] { slicePage_->cancelRunning(); });
   });
   connect(slicePage_, &SlicePage::busyChanged, this, [this](bool busy) {
-    if (!busy) hideProgress();
+    if (busy) {  // seen at once, and the estimate of the film load leaves the cores to the slice, which gives it exactly
+      loadTimer_->stop();
+      if (loadCancel_) *loadCancel_ = true;
+      return showProgress(u8("slice.preparing"), 0, 0, [this] { slicePage_->cancelRunning(); });
+    }
+    hideProgress();
+    if (!slicePage_->filmLoad() && liveKgf_ < 0 && hasModels()) loadTimer_->start();
   });
   setTool(Viewport::Tool::None);
 }
@@ -3417,8 +3424,11 @@ void MainWindow::startLoadEstimate() {
   const rs::FilmType film = state_.printer.film;
   std::vector<LoadGroup> groups = loadGroups(scene_, [](const ModelItem&) { return true; });
   loadJobs_.push_back(std::async(std::launch::async, [this, groups = std::move(groups), h, film, cancel, key] {
+    QElapsedTimer t;
+    if (profile::on()) t.start();
     const std::vector<float> areas = groupAreas(groups, h, cancel.get());
     if (areas.empty()) return;
+    if (t.isValid()) profile::note("filmEstimate", static_cast<double>(t.elapsed()));
     const auto peak = std::max_element(areas.begin(), areas.end());
     const int layer = static_cast<int>(peak - areas.begin());
     const double kgf = rs::filmPeelKgf(film, *peak);
@@ -3712,6 +3722,8 @@ void MainWindow::runLycheeHollow(std::vector<std::pair<int, double>> jobs) {
 void MainWindow::finishLoading() {
   const std::shared_ptr<LoadState> st = load_;
   st->tick.stop();
+  profile::note("loadDecoded", static_cast<double>(st->timer.elapsed()));
+  const profile::Scope placeNote("loadPlace");
   if (st->added > 0) {
     if (st->keepLayout) scene_.placeBeside(st->firstNew, state_.printer, gap_ ? gap_->value() : 5.0);
     else if (scene_.count() > 1) autoArrange();

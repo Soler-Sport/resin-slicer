@@ -122,8 +122,18 @@ void scanBinary(const std::vector<Edge>& edges, const RasterSpec& s, RowSink& si
 void scanExact(const std::vector<Edge>& edges, const RasterSpec& s, RowSink& sink) {
   const int W = s.width, H = s.height;
   constexpr int kBand = 64;
-  const size_t stride = static_cast<size_t>(W) + 2;
-  std::vector<float> acc(stride * kBand, 0.f);
+  // The rows are cut into cells, and only the ones an edge went through are read and cleared: a band of a 16K screen
+  // takes megabytes, and going over all of it on every core waited for the memory, not for the processor.
+  constexpr int kCell = 64;
+  const size_t cells = (static_cast<size_t>(W) + 2 + kCell - 1) / kCell, stride = cells * kCell;
+  // kept by the thread from layer to layer: each row leaves them all zero, and new megabytes for every layer cost more
+  // than drawing it
+  thread_local std::vector<float> acc;
+  thread_local std::vector<uint8_t> touched;
+  if (acc.size() != stride * kBand) {
+    acc.assign(stride * kBand, 0.f);
+    touched.assign(cells * kBand, 0);
+  }
   std::vector<int> rmin(kBand), rmax(kBand);
   std::vector<uint8_t> levels(static_cast<size_t>(W), 0);
   std::vector<size_t> active;
@@ -155,6 +165,8 @@ void scanExact(const std::vector<Edge>& edges, const RasterSpec& s, RowSink& sin
       const int x0i = static_cast<int>(std::floor(xlo)), x1i = static_cast<int>(std::ceil(xhi));
       rmin[static_cast<size_t>(r)] = std::min(rmin[static_cast<size_t>(r)], x0i);
       rmax[static_cast<size_t>(r)] = std::max(rmax[static_cast<size_t>(r)], std::max(x1i, x0i + 1));
+      std::memset(&touched[static_cast<size_t>(r) * cells + static_cast<size_t>(x0i / kCell)], 1,
+                  static_cast<size_t>(std::max(x1i, x0i + 1) / kCell - x0i / kCell + 1));
       if (x1i <= x0i + 1) {
         const double xmf = 0.5 * (xa + xb) - x0i;
         a[x0i] += static_cast<float>(d - d * xmf);
@@ -203,21 +215,35 @@ void scanExact(const std::vector<Edge>& edges, const RasterSpec& s, RowSink& sin
         continue;
       }
       float* a = &acc[ri * stride];
+      uint8_t* hit = &touched[ri * cells];
       const int x0 = std::max(rmin[ri], 0), x1 = std::min(rmax[ri], W - 1);
       double run = 0;
       int first = -1, last = -1;
-      for (int x = x0; x <= x1; ++x) {
+      for (int x = x0; x <= x1;) {
         run += a[x];
         const double cov = std::min(std::fabs(run), 1.0);
         int lv = static_cast<int>(cov * s.maxLevel + 0.5);
         if (steps > 0) lv = (static_cast<int>(cov * steps + 0.5) * s.maxLevel + steps / 2) / steps;
-        levels[static_cast<size_t>(x)] = static_cast<uint8_t>(lv);
+        int e = x + 1;  // no edge up to here: the level stays, inside a model as in the empty space between two
+        for (uint64_t w[4]; e + 8 <= x1 + 1;) {
+          if (!hit[e / kCell]) {
+            e = std::min((e / kCell + 1) * kCell, x1 + 1);
+            continue;
+          }
+          std::memcpy(w, a + e, sizeof w);
+          if (w[0] | w[1] | w[2] | w[3]) break;
+          e += 8;
+        }
+        std::memset(levels.data() + x, lv, static_cast<size_t>(e - x));
         if (lv) {
           if (first < 0) first = x;
-          last = x;
+          last = e - 1;
         }
+        x = e;
       }
-      for (int x = std::max(rmin[ri], 0); x <= std::min(rmax[ri] + 1, W + 1); ++x) a[x] = 0.f;
+      for (size_t c = 0; c < cells; ++c)
+        if (hit[c]) std::fill_n(a + c * kCell, kCell, 0.f);
+      std::memset(hit, 0, cells);
       if (first < 0) {
         ++pendingEmpty;
       } else {
@@ -351,7 +377,10 @@ class EncoderSink : public RowSink {
     while (x <= x1) {
       const uint8_t l = lv[x];
       int e = x + 1;
-      const uint64_t same = 0x0101010101010101ULL * l;  // eight pixels of this level at a time first
+      const uint64_t same = 0x0101010101010101ULL * l;  // 32, then eight pixels of this level at a time first
+      for (uint64_t w[4]; e + 32 <= x1 + 1 && (std::memcpy(w, lv + e, sizeof w),
+                                               ((w[0] ^ same) | (w[1] ^ same) | (w[2] ^ same) | (w[3] ^ same)) == 0);)
+        e += 32;
       for (uint64_t w; e + 8 <= x1 + 1 && (std::memcpy(&w, lv + e, 8), w == same);) e += 8;
       while (e <= x1 && lv[e] == l) ++e;
       run(l, x, e);

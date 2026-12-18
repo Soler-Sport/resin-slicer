@@ -1,5 +1,6 @@
 #include "rs/mesh_io.h"
 #include "fs_path.h"
+#include "read_number.h"
 #include "rs/parallel.h"
 
 #include <algorithm>
@@ -100,42 +101,46 @@ bool loadSTL(const std::string& path, Mesh& out, std::string& err) {
   const char* s = text.c_str();
   const char* end = s + text.size();
   while (s < end) {
-    const char* hit = std::strstr(s, "vertex");
+    const char* hit = static_cast<const char*>(std::memchr(s, 'v', static_cast<size_t>(end - s)));  // strstr is slower
     if (!hit) break;
-    char* next = nullptr;
-    double x = std::strtod(hit + 6, &next);
-    double y = std::strtod(next, &next);
-    double z = std::strtod(next, &next);
-    soup.push_back({x, y, z});
-    s = next;
+    if (std::strncmp(hit, "vertex", 6) != 0) {
+      s = hit + 1;
+      continue;
+    }
+    Vec3 p;
+    s = readNumber(readNumber(readNumber(hit + 6, end, p.x), end, p.y), end, p.z);
+    soup.push_back(p);
   }
   if (soup.size() % 3 != 0) soup.resize(soup.size() - soup.size() % 3);
   return finish(soup, out, err);
 }
 
 bool loadOBJ(const std::string& path, Mesh& out, std::string& err) {
-  std::ifstream f(rs::fsPath(path));
-  if (!f) {
-    err = "cannot open file: " + path;
-    return false;
-  }
+  std::vector<uint8_t> d;
+  if (!readFile(path, d, err)) return false;
   std::vector<Vec3> verts;
   std::vector<Vec3> soup;
-  std::string line;
-  while (std::getline(f, line)) {
-    if (line.size() < 2) continue;
-    if (line[0] == 'v' && line[1] == ' ') {
-      double x = 0, y = 0, z = 0;
-      std::sscanf(line.c_str() + 2, "%lf %lf %lf", &x, &y, &z);
-      verts.push_back({x, y, z});
-    } else if (line[0] == 'f' && line[1] == ' ') {
-      std::vector<long> idx;
-      std::istringstream ss(line.substr(2));
-      std::string tok;
-      while (ss >> tok) {
-        long i = std::strtol(tok.c_str(), nullptr, 10);  // takes the part before '/'
+  std::vector<long> idx;
+  const char* p = reinterpret_cast<const char*>(d.data());
+  const char* const end = p + d.size();
+  while (p < end) {
+    const char* line = p;
+    const char* eol = std::find(p, end, '\n');
+    p = eol < end ? eol + 1 : end;
+    if (eol - line < 2 || line[1] != ' ') continue;
+    if (line[0] == 'v') {
+      Vec3 v;
+      readNumber(readNumber(readNumber(line + 2, eol, v.x), eol, v.y), eol, v.z);
+      verts.push_back(v);
+    } else if (line[0] == 'f') {
+      idx.clear();
+      auto space = [](char ch) { return ch == ' ' || ch == '\t' || ch == '\r'; };
+      for (const char* q = std::find_if_not(line + 2, eol, space); q < eol; q = std::find_if_not(q, eol, space)) {
+        long i = 0;
+        readNumber(q, eol, i);  // the part before '/'
         if (i < 0) i = static_cast<long>(verts.size()) + i + 1;
         idx.push_back(i - 1);
+        q = std::find_if(q, eol, space);
       }
       for (size_t k = 1; k + 1 < idx.size(); ++k) {
         long a = idx[0], b = idx[k], c = idx[k + 1];

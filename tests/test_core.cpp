@@ -919,6 +919,13 @@ TEST(crypto_known_vectors) {
   const auto d = sha256("abc", 3);
   CHECK(d[0] == 0xba && d[1] == 0x78 && d[2] == 0x16 && d[31] == 0xad);
   CHECK(crc32("123456789", 9) == 0xCBF43926u);  // standard check value
+  std::vector<uint8_t> bytes(1003);
+  uint32_t one = 0;  // a byte at a time, against eight at once
+  for (size_t i = 0; i < bytes.size(); ++i) {
+    bytes[i] = static_cast<uint8_t>(i * i + 7 * i);
+    one = crc32(&bytes[i], 1, one);
+  }
+  CHECK(crc32(bytes.data(), bytes.size()) == one);
   uint8_t key[32];
   for (int i = 0; i < 32; ++i) key[i] = static_cast<uint8_t>(i);
   const auto pt = hex("00112233445566778899aabbccddeeff");
@@ -928,6 +935,31 @@ TEST(crypto_known_vectors) {
   CHECK(std::memcmp(ct, hex("8ea2b7ca516745bfeafc49904b496089").data(), 16) == 0);  // FIPS-197 C.3
   aes.decryptBlock(ct, back);
   CHECK(std::memcmp(back, pt.data(), 16) == 0);
+}
+
+// Only the pixels near an edge are visited, the rest of a row is filled at once: a layer of two models far apart must
+// be the two drawn alone, with nothing left over from the layer before it on the same thread.
+TEST(gray_layer_of_models_far_apart_is_both_of_them) {
+  RasterSpec spec;
+  spec.width = 1000;
+  spec.height = 200;
+  spec.maxLevel = 127;
+  spec.aa = 2;
+  spec.pxPerMmX = spec.pxPerMmY = 10;
+  const Contour a{{-49.97, -7.3}, {-30.02, -9.1}, {-36.45, 8.8}}, b{{30.41, -5.5}, {49.96, -5.5}, {49.96, 9.33}, {30.41, 6.2}};
+  std::vector<uint8_t> both, first, second, again;
+  rasterizeToBitmap({a, b}, spec, both);
+  rasterizeToBitmap({a}, spec, first);
+  rasterizeToBitmap({b}, spec, second);
+  rasterizeToBitmap({a, b}, spec, again);
+  CHECK(both == again);
+  size_t lit = 0;
+  for (size_t i = 0; i < both.size(); ++i) {
+    first[i] = std::max(first[i], second[i]);
+    lit += both[i] == spec.maxLevel;
+  }
+  CHECK(both == first);
+  CHECK(lit > 30000);  // the insides are full
 }
 
 TEST(ctb_rle_and_cipher) {

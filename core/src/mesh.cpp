@@ -151,8 +151,11 @@ void Mesh::flipWinding() {
 void Mesh::append(const Mesh& o) {
   uint32_t base = static_cast<uint32_t>(v.size());
   v.insert(v.end(), o.v.begin(), o.v.end());
-  t.reserve(t.size() + o.t.size());
-  for (const Tri& tr : o.t) t.push_back({tr.a + base, tr.b + base, tr.c + base});
+  const size_t t0 = t.size();
+  t.resize(t0 + o.t.size());
+  parallelFor(o.t.size(), kBlock, [&](size_t lo, size_t hi) {
+    for (size_t i = lo; i < hi; ++i) t[t0 + i] = {o.t[i].a + base, o.t[i].b + base, o.t[i].c + base};
+  });
 }
 
 Mesh Mesh::placed(const Placement& p) const {
