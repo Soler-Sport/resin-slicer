@@ -75,6 +75,7 @@
 #include "SetupWizard.h"
 #include "Settings.h"
 #include "ShortcutsDialog.h"
+#include "Updater.h"
 #include "rs/calibration.h"
 #include "rs/chitubox_project.h"
 #include "rs/lychee_project.h"
@@ -387,6 +388,11 @@ QWidget* MainWindow::buildTopBar() {
     h->addWidget(b);
     return b;
   };
+  managerBtn_ = winBtn(Ico::ExternalLink, "manager.site", "winBtn");
+  connect(managerBtn_, &QToolButton::clicked, this, [this] {
+    const QString site = sx::loadAddress().base();
+    if (!QDesktopServices::openUrl(QUrl(site))) statusBar()->showMessage(site, 10000);  // no browser: at least the address
+  });
   // feedback and the language beside the window buttons, as in CHITUBOX (the language menu is filled with the commands)
   auto* feedbackB = winBtn(Ico::Feedback, "window.feedback", "winBtn");
   connect(feedbackB, &QToolButton::clicked, this, &MainWindow::sendFeedback);
@@ -2010,7 +2016,7 @@ void MainWindow::buildCommands() {
   // Help
   addCmd(mSettings, gSettings, "settings.general", u8("settings.general"), "", [this] {
     GeneralSettingsDialog(state_, this).exec();
-    slicePage_->showManager();
+    showManager();
     refreshStatus();  // the texts with colours of their own, if the theme is another one now
     refreshRepairPanel();
   }, false);
@@ -2039,6 +2045,7 @@ void MainWindow::buildCommands() {
   }
   // on the title bar now; the command stays for a shortcut
   addCmd(nullptr, gHelp, "help.feedback", u8("feedback.menu"), "", [this] { sendFeedback(); }, false);
+  addCmd(mHelp, gHelp, "help.update", u8("update.menu"), "", [this] { upd::check(this, upd::savedChannel(), false); }, false);
   addCmd(mHelp, gHelp, "help.about", u8("about.menu"), "", [this] { showAbout(); }, false);
 
   // Buttons run the command they are named after.
@@ -2049,6 +2056,15 @@ void MainWindow::buildCommands() {
       if (c.id == id) connect(b, &QAbstractButton::clicked, c.act, [act = c.act] { act->trigger(); });
   }
   refreshTooltips();
+  showManager();
+}
+
+// What depends on the print manager chosen in the settings; only the own one has a site to open.
+void MainWindow::showManager() {
+  slicePage_->showManager();
+  const bool own = sx::manager() == sx::Manager::Own;
+  managerBtn_->setEnabled(own);
+  managerBtn_->setToolTip(own ? u8("manager.site") + '\n' + sx::loadAddress().base() : u8("manager.site.off"));
 }
 
 void MainWindow::refreshTooltips() {
@@ -3893,7 +3909,7 @@ void MainWindow::runSetupWizard() {
   connect(wiz, &QWizard::finished, this, [this] {
     state_.save();
     printerChanged();
-    slicePage_->showManager();
+    showManager();
     setupDim_->deleteLater();
   });
   layoutOverlays();
