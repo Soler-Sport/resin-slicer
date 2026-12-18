@@ -38,6 +38,8 @@
 #include "rs/primitives.h"
 #include "rs/supports.h"
 
+class ScaleXClient;
+class WebPane;
 class QCheckBox;
 class QComboBox;
 class QPushButton;
@@ -89,6 +91,8 @@ class MainWindow : public QMainWindow {
   // letters off the plate. False (with a message) when the text has no letters in that font.
   bool addTextSized(const QString& text, const QString& family, double size, double thickness, bool bold, bool italic);
   void showSlicePage();
+  void openInManager(const QString& file, const QString& name, const QStringList& models);
+  void showManagerSite();  // the tab with the site of the own print manager
   void selectPrinter(const std::string& id);
   void runSetupWizard();  // the first-run setup (printer, print manager, device access), also from the menu
  private:
@@ -500,7 +504,10 @@ class MainWindow : public QMainWindow {
   // top bar and status bar
   QWidget* topBar_ = nullptr;
   QToolButton* maxBtn_ = nullptr;
-  QToolButton* managerBtn_ = nullptr;  // on the title bar: the site of the own print manager
+  QWidget* sitePage_ = nullptr;  // the site of the own print manager; its web view is made when the tab is first opened
+  WebPane* site_ = nullptr;
+  ScaleXClient* plateParts_ = nullptr;  // asks for the parts of the warehouse for the file handed to the site
+  QByteArray siteKey_;  // the address and the access the page was opened with
   QToolButton* langBtn_ = nullptr;  // on the title bar: the language menu
   QLabel *sbSel_ = nullptr, *sbFit_ = nullptr, *sbVerts_ = nullptr, *sbTris_ = nullptr, *sbVolume_ = nullptr;
   std::function<void()> cancelAction_;

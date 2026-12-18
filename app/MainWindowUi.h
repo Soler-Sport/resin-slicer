@@ -20,7 +20,7 @@
 namespace {
 
 // The tabs at the top.
-constexpr int kModePrepare = 0, kModeSupports = 1, kModeRepair = 2, kModeSlice = 3;
+constexpr int kModePrepare = 0, kModeSupports = 1, kModeRepair = 2, kModeSlice = 3, kModeManager = 4;
 // The pages of the floating tool window after the move, turn and scale ones.
 constexpr int kPageHollow = 3, kPageHole = 4, kPageCopy = 5, kPageCut = 6, kPageArrange = 7;
 

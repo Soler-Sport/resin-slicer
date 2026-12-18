@@ -35,6 +35,20 @@ if(WIN32)
 endif()
 target_link_libraries(resin_slicer PRIVATE rs_core Qt6::Core Qt6::Gui Qt6::Widgets Qt6::OpenGLWidgets Qt6::Network Qt6::Svg)
 
+# The page of the print manager inside the program: Edge WebView2, a part of Windows (app/webview2 is Microsoft's SDK
+# 1.0.4402.50: the header and the loader that finds it), elsewhere Qt WebEngine.
+if(WIN32)
+  target_sources(resin_slicer PRIVATE WebPaneWin.cpp)
+  target_link_libraries(resin_slicer PRIVATE shlwapi)
+  add_custom_command(TARGET resin_slicer POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CMAKE_CURRENT_SOURCE_DIR}/webview2/WebView2Loader.dll" "$<TARGET_FILE_DIR:resin_slicer>"
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CMAKE_CURRENT_SOURCE_DIR}/webview2/LICENSE.txt" "$<TARGET_FILE_DIR:resin_slicer>/WebView2Loader.license.txt")
+else()
+  find_package(Qt6 REQUIRED COMPONENTS WebEngineWidgets)
+  target_sources(resin_slicer PRIVATE WebPaneQt.cpp)
+  target_link_libraries(resin_slicer PRIVATE Qt6::WebEngineWidgets)
+endif()
+
 # Printers, supports and translations are data: ship them next to the executable (the app reads
 # "<exe folder>/printers" etc.). A separate target that runs on every build, so an edit of a data file alone
 # (a new translation) reaches the exe without relinking it.

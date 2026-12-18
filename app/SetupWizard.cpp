@@ -301,11 +301,21 @@ ManagerBox::ManagerBox(QWidget* parent) : QWidget(parent) {
   download_ = new QPushButton(u8("chitu.download"));
   connect(download_, &QPushButton::clicked, this, &ManagerBox::download);
   address_ = new ScaleXAddressBox;
+  window_ = new QComboBox;
+  window_->addItem(u8("manager.window.builtin"));
+  window_->addItem(u8("manager.window.manager"));
+  window_->setCurrentIndex(sx::managerWindow() ? 1 : 0);
+  windowRow_ = new QWidget;
+  auto* wf = new QFormLayout(windowRow_);
+  wf->setContentsMargins(0, 0, 0, 0);
+  wf->addRow(u8("manager.window"), window_);
+  connect(window_, qOverload<int>(&QComboBox::currentIndexChanged), this, &ManagerBox::showChoice);
   auto* f = new QFormLayout;
   f->addRow(u8("manager.sendThrough"), choice_);
   auto* v = new QVBoxLayout(this);
   v->setContentsMargins(0, 0, 0, 0);
   v->addLayout(f);
+  v->addWidget(windowRow_);
   v->addWidget(note_);
   v->addWidget(download_);
   v->addWidget(address_);
@@ -323,8 +333,11 @@ ManagerBox::ManagerBox(QWidget* parent) : QWidget(parent) {
 // Only what the picked manager needs.
 void ManagerBox::showChoice() {
   const sx::Manager m = manager();
-  address_->setVisible(m == sx::Manager::Own);
-  note_->setVisible(m != sx::Manager::Own);
+  const bool own = m == sx::Manager::Own;
+  address_->setVisible(own);
+  windowRow_->setVisible(own);
+  note_->setVisible(!own || window_->currentIndex() == 1);
+  if (own) note_->setText(u8("manager.window.manager.note"));
   download_->setVisible(m == sx::Manager::Chitu);
   if (m == sx::Manager::None) note_->setText(u8("manager.none.note"));
   if (m == sx::Manager::Chitu) {
@@ -356,6 +369,7 @@ sx::Manager ManagerBox::manager() const { return static_cast<sx::Manager>(choice
 bool ManagerBox::save() {
   if (manager() == sx::Manager::Own && !address_->save()) return false;
   sx::setManager(manager());
+  sx::setManagerWindow(window_->currentIndex() == 1);
   return true;
 }
 

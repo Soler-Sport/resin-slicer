@@ -127,6 +127,19 @@ TEST(composition_matching) {
   CHECK(sx::componentLabel(comps[2]).endsWith(QString::fromUtf8("[склад заказов]")));
 }
 
+TEST(composition_for_the_site_is_per_warehouse) {
+  const QVector<QJsonObject> comps = {component("c1", "A-1", "Part one"), component("c2", "A-2", "Part two"),
+                                      component("o1", "B-1", "Part one", "orders")};
+  const QJsonObject all = sx::compositionForSite({"Part one.stl", "Part two.stl", "Part one.stl"}, comps);
+  const QJsonObject w = all.value("warehouse").toObject(), o = all.value("orders").toObject();
+  CHECK(w.value("counts").toObject() == json(R"({"c1": 2, "c2": 1})"));
+  CHECK(w.value("complete").toBool() && w.value("found").toBool());
+  CHECK(o.value("counts").toObject() == json(R"({"o1": 2})"));
+  CHECK(o.value("found").toBool() && !o.value("complete").toBool());  // "Part two" is not there
+  const QJsonObject none = sx::compositionForSite({"x.stl"}, comps).value("warehouse").toObject();
+  CHECK(!none.value("found").toBool() && !none.value("complete").toBool());
+}
+
 TEST(unmatched_summary_and_hints) {
   const auto groups = sx::summarizeUnmatched({"WW-35001_W_L_B.stl", "WW-35001_W_L_A.stl", "WW-35041 x.stl", "plain.stl"});
   CHECK(groups.size() == 3 && groups[0].first == "WW-35001" && groups[0].second == 2);
@@ -144,6 +157,9 @@ TEST(manager_choice) {
     sx::setManager(m);
     CHECK(sx::manager() == m);
   }
+  CHECK(!sx::managerWindow());  // the slicer's own window unless asked otherwise
+  sx::setManagerWindow(true);
+  CHECK(sx::managerWindow());
 }
 
 TEST(chitu_installer_address) {

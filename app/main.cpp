@@ -75,7 +75,7 @@ int main(int argc, char** argv) {
   QCommandLineParser parser;
   parser.addPositionalArgument("models", "Models to open", "[model...]");
   QCommandLineOption shot("screenshot", "Save a screenshot of the window and exit", "png");
-  QCommandLineOption page("page", "Page for --screenshot: prepare (default) or slice", "name", "prepare");
+  QCommandLineOption page("page", "Page for --screenshot: prepare (default), slice or manager", "name", "prepare");
   QCommandLineOption sliceOut("slice", "Run a slicing job to this .goo file, then exit", "goo");
   QCommandLineOption sliceAllOut("slice-all", "Slice every plate to <name>_1.goo, <name>_2.goo…, then exit", "goo");
   parser.addOption(sliceAllOut);
@@ -363,6 +363,7 @@ int main(int argc, char** argv) {
   if (parser.isSet(page)) {
     const QString pg = parser.value(page);
     if (pg == "slice") w.showSlicePage();
+    if (pg == "manager") w.showManagerSite();
   }
 
   if (parser.isSet(sliceOut)) {

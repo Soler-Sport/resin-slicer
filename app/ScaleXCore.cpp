@@ -81,6 +81,10 @@ void setManager(Manager m) {
   appSettings().setValue("send/manager", m == Manager::None ? "none" : m == Manager::Chitu ? "chitu" : "own");
 }
 
+bool managerWindow() { return appSettings().value("send/window").toString() == "manager"; }
+
+void setManagerWindow(bool on) { appSettings().setValue("send/window", on ? "manager" : "builtin"); }
+
 // ---------------------------------------------------------------------------------------------------- address
 
 Address loadAddress() {
@@ -322,6 +326,66 @@ QStringList similarComponents(const QString& modelName, const QVector<QJsonObjec
   for (int i = 0; i < scored.size() && i < 3; ++i) close << scored[i].second;
   QStringList out;
   for (int i = 0; i < close.size() && i < 3; ++i) out << labels[close[i]];
+  return out;
+}
+
+QString compositionText(const Composition& c, const QVector<QJsonObject>& components, QString* tip) {
+  QStringList parts;
+  if (!c.matched.isEmpty()) {
+    QStringList items;
+    for (const auto& [part, n] : c.matched) items << QString::fromUtf8("%1 ×%2").arg(componentLabel(part)).arg(n);
+    parts << lang::tr("scalex.composition") + items.join(", ");
+  } else if (c.ambiguous.isEmpty()) {
+    parts << lang::tr("scalex.compositionNone");
+  }
+  if (!c.ambiguous.isEmpty())
+    parts << lang::tr("scalex.sameNames").arg(c.ambiguous.size());
+  if (!c.unmatched.isEmpty()) {
+    QStringList shown, distinct;
+    for (const QString& n : c.unmatched)
+      if (!distinct.contains(n)) distinct << n;
+    for (const QString& n : distinct) {
+      const int copies = static_cast<int>(c.unmatched.count(n));
+      QString item = copies == 1 ? n : QString::fromUtf8("%1 ×%2").arg(n).arg(copies);
+      const QStringList similar = similarComponents(n, components);
+      if (!similar.isEmpty()) item += lang::tr("scalex.similar").arg(similar.join(" / "));
+      shown << item;
+    }
+    const QString detail = lang::tr("scalex.noMatch").arg(c.unmatched.size()).arg(shown.join(", "));
+    if (distinct.size() > 3) {  // a whole plate of unknown parts: by article, the details in the tool tip
+      QStringList groups;
+      for (const auto& [article, n] : summarizeUnmatched(c.unmatched)) groups << QString::fromUtf8("%1 ×%2").arg(article).arg(n);
+      parts << lang::tr("scalex.noMatchMore")
+                   .arg(c.unmatched.size())
+                   .arg(groups.join(", "));
+      if (tip) *tip = detail;
+    } else {
+      parts << detail;
+    }
+  }
+  return parts.join('\n');
+}
+
+QJsonObject compositionForSite(const QStringList& modelNames, const QVector<QJsonObject>& components) {
+  QJsonObject out;
+  for (const char* context : {"warehouse", "orders"}) {
+    QVector<QJsonObject> own;
+    for (const QJsonObject& c : components)
+      if (c.value("warehouseContext").toString() == QLatin1String(context)) own.append(c);
+    const Composition c = matchComposition(modelNames, own);
+    QJsonObject counts;
+    for (const auto& [part, n] : c.matched) counts[componentId(part)] = n;
+    QString text = compositionText(c, own);
+    for (const Ambiguous& a : c.ambiguous) {  // the articles to choose from
+      QStringList labels;
+      for (const QJsonObject& part : a.candidates) labels << componentLabel(part);
+      text += QString::fromUtf8("\n%1 ×%2: %3").arg(a.model).arg(a.quantity).arg(labels.join(" / "));
+    }
+    out[context] = QJsonObject{{"counts", counts},
+                               {"found", !c.matched.isEmpty() || !c.ambiguous.isEmpty()},
+                               {"complete", !c.matched.isEmpty() && c.ambiguous.isEmpty() && c.unmatched.isEmpty()},
+                               {"text", text}};
+  }
   return out;
 }
 

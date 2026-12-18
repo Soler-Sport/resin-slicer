@@ -566,6 +566,14 @@ void SlicePage::showManager() {
   sendBtn_->setVisible(sx::manager() != sx::Manager::None);
 }
 
+// ChituManager asks for the file whenever the user sends from its window, the site of the manager reads it once it has
+// opened: a temporary one waits for the next send.
+void SlicePage::keepHandedFile() {
+  const QString old = std::exchange(handedFolder_, sx::isTempFile(lastFile_) ? QFileInfo(lastFile_).absolutePath() : QString());
+  if (!handedFolder_.isEmpty()) ++tempUsers_[handedFolder_];
+  if (!old.isEmpty() && --tempUsers_[old] <= 0) releaseTempFolder(old);
+}
+
 void SlicePage::sendToChitu() {
   if (!chitu_) {
     chitu_ = new ChituLink(this);
@@ -575,16 +583,18 @@ void SlicePage::sendToChitu() {
       QMessageBox::warning(this, QStringLiteral("ChituManager"), reason);
     };
   }
-  // ChituManager asks for the file whenever the user sends from its window: a temporary one waits for the next send
-  const QString old = std::exchange(chituFolder_, sx::isTempFile(lastFile_) ? QFileInfo(lastFile_).absolutePath() : QString());
-  if (!chituFolder_.isEmpty()) ++tempUsers_[chituFolder_];
-  if (!old.isEmpty() && --tempUsers_[old] <= 0) releaseTempFolder(old);
+  keepHandedFile();
   chitu_->send({lastFile_, QFileInfo(sx::defaultUploadName(lastModels_, lastFile_)).completeBaseName(), lastMachine_,
                 state_->printer.xres, state_->printer.yres});
 }
 
 void SlicePage::openSendWindow() {
   if (sx::manager() == sx::Manager::Chitu) return sendToChitu();
+  if (sx::managerWindow()) {
+    keepHandedFile();
+    emit openInManager(lastFile_, sx::defaultUploadName(lastModels_, lastFile_), lastModels_);
+    return;
+  }
   // no owner: an owned window gets no button of its own in the Windows taskbar; the main window closes it (closeEvent)
   auto* w = new ScaleXSendWindow({lastFile_, sx::defaultUploadName(lastModels_, lastFile_), lastModels_, lastMachine_});
   connect(this, &QObject::destroyed, w, [w] { delete w; });

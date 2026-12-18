@@ -30,10 +30,13 @@ overrides:
   deb:
     depends: [libgl1, libegl1, libfontconfig1, libfreetype6, libxkbcommon0, libxkbcommon-x11-0, libx11-xcb1,
               libxcb-cursor0, libxcb-icccm4, libxcb-image0, libxcb-keysyms1, libxcb-randr0, libxcb-render-util0,
-              libxcb-shape0, libxcb-xinerama0, libxcb-xkb1, libdbus-1-3, libglib2.0-0]
+              libxcb-shape0, libxcb-xinerama0, libxcb-xkb1, libdbus-1-3, libglib2.0-0,
+              libnss3, libasound2, libxcomposite1, libxdamage1, libxrandr2, libxtst6, libxkbfile1]
   rpm:
     depends: [mesa-libGL, mesa-libEGL, fontconfig, freetype, libxkbcommon, libxkbcommon-x11, libX11-xcb, xcb-util-cursor,
-              xcb-util-wm, xcb-util-image, xcb-util-keysyms, xcb-util-renderutil, dbus-libs, glib2]
+              xcb-util-wm, xcb-util-image, xcb-util-keysyms, xcb-util-renderutil, dbus-libs, glib2, nss,
+              alsa-lib, libXcomposite, libXdamage, libXrandr, libXtst, libxkbfile]
   archlinux:
     depends: [libglvnd, fontconfig, freetype2, libxkbcommon, libxkbcommon-x11, libx11, xcb-util-cursor, xcb-util-wm,
-              xcb-util-image, xcb-util-keysyms, xcb-util-renderutil, dbus, glib2]
+              xcb-util-image, xcb-util-keysyms, xcb-util-renderutil, dbus, glib2, nss, alsa-lib,
+              libxcomposite, libxdamage, libxrandr, libxtst, libxkbfile]

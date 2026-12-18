@@ -54,6 +54,8 @@ class ManagerBox : public QWidget {
   void showChoice();
   void download();  // the ChituManager installer, by the browser
   QComboBox* choice_;
+  QWidget* windowRow_;  // of the own manager: whose send window
+  QComboBox* window_;
   QLabel* note_;
   QPushButton* download_;
   ScaleXAddressBox* address_;
