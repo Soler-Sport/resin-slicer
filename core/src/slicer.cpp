@@ -151,11 +151,18 @@ namespace {
 double unionArea(const std::vector<Contour>& cs) {
   constexpr double kRowMm = 0.02;  // finer than any printer's pixel
   struct Cross {
-    int64_t row;
     double x;
     int dir;
   };
-  std::vector<Cross> xs;
+  double y0 = 1e300, y1 = -1e300;
+  for (const Contour& c : cs)
+    for (const Vec2& p : c) y0 = std::min(y0, p.y), y1 = std::max(y1, p.y);
+  if (!(y0 < y1)) return 0;
+  const auto row0 = static_cast<int64_t>(std::floor(y0 / kRowMm));
+  // the crossings of every row, reused from layer to layer: sorting a row at a time, not the whole layer
+  thread_local std::vector<std::vector<Cross>> rows;
+  const size_t count = static_cast<size_t>(static_cast<int64_t>(std::ceil(y1 / kRowMm)) - row0) + 1;
+  if (rows.size() < count) rows.resize(count);
   for (const Contour& c : cs)
     for (size_t i = 0; i < c.size(); ++i) {
       const Vec2 &p = c[i], &q = c[(i + 1) % c.size()];
@@ -163,16 +170,19 @@ double unionArea(const std::vector<Contour>& cs) {
       const Vec2 &lo = p.y < q.y ? p : q, &hi = p.y < q.y ? q : p;
       for (auto r = static_cast<int64_t>(std::ceil(lo.y / kRowMm - 0.5)); (r + 0.5) * kRowMm < hi.y; ++r) {
         const double y = (r + 0.5) * kRowMm;
-        xs.push_back({r, lo.x + (hi.x - lo.x) * (y - lo.y) / (hi.y - lo.y), q.y > p.y ? 1 : -1});
+        rows[static_cast<size_t>(r - row0)].push_back({lo.x + (hi.x - lo.x) * (y - lo.y) / (hi.y - lo.y), q.y > p.y ? 1 : -1});
       }
     }
-  std::sort(xs.begin(), xs.end(), [](const Cross& a, const Cross& b) { return a.row != b.row ? a.row < b.row : a.x < b.x; });
   double len = 0;
-  int wind = 0;
-  for (size_t k = 0; k < xs.size(); ++k) {
-    if (k > 0 && xs[k].row != xs[k - 1].row) wind = 0;
-    if (wind != 0) len += xs[k].x - xs[k - 1].x;
-    wind += xs[k].dir;
+  for (size_t r = 0; r < count; ++r) {
+    std::vector<Cross>& xs = rows[r];
+    std::sort(xs.begin(), xs.end(), [](const Cross& a, const Cross& b) { return a.x < b.x; });
+    int wind = 0;
+    for (size_t k = 0; k < xs.size(); ++k) {
+      if (wind != 0) len += xs[k].x - xs[k - 1].x;
+      wind += xs[k].dir;
+    }
+    xs.clear();
   }
   return len * kRowMm;
 }

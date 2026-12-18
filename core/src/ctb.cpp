@@ -152,7 +152,7 @@ void CtbRleEncoder::put(uint8_t level, uint64_t count) {
 
 std::vector<uint8_t> CtbRleEncoder::finish() {
   flush();
-  return data_;
+  return std::move(data_);
 }
 
 bool ctbRleDecode(const uint8_t* d, size_t size, uint8_t* out, uint64_t pixels, std::string* err) {

@@ -1165,6 +1165,13 @@ OverlapGuard Scene::overlapGuard() const {
 
 rs::Mesh Scene::combinedWorld(bool selectedOnly) const {
   rs::Mesh all;
+  size_t nv = 0, nt = 0;  // room for the whole plate at once: growing copied millions of triangles over and over
+  for (const ModelItem& m : items_)
+    if (m.visible && (!selectedOnly || m.selected))
+      for (const rs::Mesh* part : {static_cast<const rs::Mesh*>(m.local.get()), m.supports ? static_cast<const rs::Mesh*>(m.supports->mesh.get()) : nullptr})
+        if (part) nv += part->v.size(), nt += part->t.size();
+  all.v.reserve(nv);
+  all.t.reserve(nt);
   for (int i = 0; i < count(); ++i)
     if (const ModelItem& m = items_[static_cast<size_t>(i)]; m.visible && (!selectedOnly || m.selected)) {
       appendPlaced(all, items_[static_cast<size_t>(i)]);
