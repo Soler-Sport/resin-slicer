@@ -59,7 +59,7 @@ bool loadSTEP(const std::string& path, Mesh& out, std::string& err) {
     }
     return true;
   } catch (const Standard_Failure& e) {
-    err = std::string("STEP import failed: ") + e.what();
+    err = std::string("STEP import failed: ") + e.GetMessageString();
     return false;
   }
 }
