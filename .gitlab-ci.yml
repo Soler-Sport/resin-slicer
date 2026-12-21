@@ -76,6 +76,10 @@ build:linux:
   image: ubuntu:22.04
   # the Odessa runner: download.qt.io (the Qt checksums are only there) and GitHub do not answer from Russia
   tags: [odesa]
+  # a hung Qt download or a lost runner: one more go on its own
+  retry:
+    max: 1
+    when: [job_execution_timeout, runner_system_failure, stuck_or_timeout_failure]
   variables:
     DEBIAN_FRONTEND: noninteractive
     QT_VERSION: "6.8.3"
@@ -91,7 +95,15 @@ build:linux:
       libnss3 libasound2 libcups2 libgbm1 libxi6 libxshmfence1 libxcomposite1 libxdamage1 libxrandr2 libxtst6 libxkbfile1
     - pip3 install -q aqtinstall
     # a mirror by name: download.qt.io sends Odessa to ftp.icm.edu.pl, which answers aqt with 403 ("corrupted" archives)
-    - python3 -m aqt install-qt linux desktop "$QT_VERSION" linux_gcc_64 -m qtwebengine qtwebchannel qtpositioning -b https://mirrors.dotsrc.org/qtproject -O /opt/qt
+    # aqt can hang after the downloads (EOFError in its logging thread) until the job timeout: cut each try at
+    # 20 minutes and judge it by the files, not by its exit code, since a hang after a full install is still a hang
+    - |
+      for i in 1 2 3; do
+        timeout 20m python3 -m aqt install-qt linux desktop "$QT_VERSION" linux_gcc_64 -m qtwebengine qtwebchannel qtpositioning -b https://mirrors.dotsrc.org/qtproject -O /opt/qt || echo "aqt try $i: exit $?"
+        [ -x "$QT_DIR/bin/qmake" ] && [ -e "$QT_DIR/lib/libQt6WebEngineCore.so.6" ] && break
+        [ "$i" = 3 ] && { echo "Qt install failed 3 times"; exit 1; }
+        rm -rf /opt/qt
+      done
   script:
     - cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH="$QT_DIR"
     # one compiler per 1.5 GB of free memory, at most one per core: with more the machine kills cc1plus
