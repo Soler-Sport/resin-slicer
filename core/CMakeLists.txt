@@ -36,6 +36,7 @@ if(RS_WITH_OCCT AND OpenCASCADE_FOUND)
   target_include_directories(rs_core PRIVATE ${OpenCASCADE_INCLUDE_DIR})
   target_link_libraries(rs_core PRIVATE TKDESTEP TKXSBase TKMesh TKBRep TKTopAlgo TKMath TKernel)
   target_compile_definitions(rs_core PUBLIC RS_WITH_OCCT)
+  if(WIN32)
   # The DLLs the STEP reader loads (TKDESTEP pulls TKXCAF, which pulls the visualisation kits and their 3rdparty
   # DLLs, copied into the OCCT bin folder); next to the programs, so they run and package.ps1 packs them.
   set(RS_OCCT_DLLS TKernel TKMath TKG2d TKG3d TKGeomBase TKBRep TKGeomAlgo TKTopAlgo TKShHealing TKMesh TKPrim TKBO
@@ -46,4 +47,5 @@ if(RS_WITH_OCCT AND OpenCASCADE_FOUND)
   add_custom_command(TARGET rs_core POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E make_directory "${CMAKE_BINARY_DIR}/bin"
     COMMAND ${CMAKE_COMMAND} -E copy_if_different ${RS_OCCT_DLLS} "${CMAKE_BINARY_DIR}/bin")
+  endif()
 endif()
