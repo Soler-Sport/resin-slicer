@@ -80,9 +80,20 @@ QIcon printerPhoto(const rs::PrinterProfile& p) {
   const QString type = QString::fromStdString(p.machineType);
   if (const auto it = cache.constFind(type); it != cache.constEnd()) return *it;
   static const QHash<QString, QString> files = [] {
+    // machinecfg folders, first match per name wins: an explicit one, a copy in our data folder, CHITUBOX on Windows
+    // and CHITUBOX under Wine
+    QStringList roots;
+    if (const QString env = qEnvironmentVariable("RS_CHITUBOX_DIR"); !env.isEmpty()) roots << env;
+    roots << QDir::homePath() + "/.local/share/resin-slicer/machinecfg";
+    QStringList programFiles;
+    if (const QString pf = qEnvironmentVariable("ProgramFiles"); !pf.isEmpty()) programFiles << pf;
+    const QString wine = qEnvironmentVariable("WINEPREFIX", QDir::homePath() + "/.wine");
+    programFiles << wine + "/drive_c/Program Files" << wine + "/drive_c/Program Files (x86)";
+    for (const QString& pf : programFiles)
+      for (const char* dir : {"/CHITUBOX Pro/machinecfg", "/CHITUBOX/machinecfg"}) roots << pf + dir;
     QHash<QString, QString> f;
-    for (const char* dir : {"/CHITUBOX Pro/machinecfg", "/CHITUBOX/machinecfg"})
-      for (QDirIterator it(qEnvironmentVariable("ProgramFiles") + dir, {"*.png"}, QDir::Files, QDirIterator::Subdirectories); it.hasNext();) {
+    for (const QString& root : roots)
+      for (QDirIterator it(root, {"*.png"}, QDir::Files, QDirIterator::Subdirectories); it.hasNext();) {
         const QString path = it.next(), key = it.fileInfo().completeBaseName().toLower();
         if (!f.contains(key)) f.insert(key, path);
       }
