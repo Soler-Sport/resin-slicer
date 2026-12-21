@@ -26,6 +26,7 @@ const wchar_t* wide(const QString& s) { return reinterpret_cast<const wchar_t*>(
 const char* const WebPane::kFileUrl = "/resin-slicer-file";  // on the server of the page, which never hears of it
 
 struct WebPane::Impl {
+  WebPane* pane;
   QUrl url;
   QList<QNetworkCookie> cookies;
   QString file, script;  // what the page has not taken yet
@@ -48,7 +49,7 @@ struct WebPane::Impl {
   }
 };
 
-WebPane::WebPane(QWidget* parent) : QWidget(parent), d_(new Impl) {
+WebPane::WebPane(QWidget* parent) : QWidget(parent), d_(new Impl{this}) {
   setAttribute(Qt::WA_DontCreateNativeAncestors);
   setAttribute(Qt::WA_NativeWindow);
 }
@@ -156,6 +157,7 @@ HRESULT WebPane::Impl::show() {
     return answerFile(args);
   };
   const auto loaded = [this](ICoreWebView2*, ICoreWebView2NavigationCompletedEventArgs*) -> HRESULT {
+    if (pane->loaded) pane->loaded();
     runScript();
     return S_OK;
   };
@@ -171,6 +173,7 @@ HRESULT WebPane::Impl::show() {
 HRESULT WebPane::Impl::answerFile(ICoreWebView2WebResourceRequestedEventArgs* args) {
   ComPtr<IStream> stream;
   const QString path = QDir::toNativeSeparators(std::exchange(file, QString()));
+  if (path.isEmpty() && pane->taken) pane->taken();
   const bool ok = !path.isEmpty() &&
                   SUCCEEDED(SHCreateStreamOnFileEx(wide(path), STGM_READ | STGM_SHARE_DENY_WRITE, 0, FALSE, nullptr, &stream));
   const QString headers = QStringLiteral("Content-Type: application/octet-stream\r\nContent-Length: %1")

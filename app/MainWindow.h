@@ -82,7 +82,7 @@ class MainWindow : public QMainWindow {
   enum class StlExport { All, Selected, Each };  // one file of the plate, of the selection, or a file per model
   QString exportDir;       // set: the STL exports write here (export.stl or one file per model) without asking
   void exportStl(StlExport mode);
-  void exportLychee();
+  void exportLychee(QString path = {});  // asks for the file when none is given
   // Spins the event loop until loading has finished (for scripted runs); false on timeout.
   bool waitForLoading(int timeoutMs = 600000);
   // Adds a primitive solid with the given bounding-box size (mm) without asking.
@@ -93,6 +93,8 @@ class MainWindow : public QMainWindow {
   void showSlicePage();
   void openInManager(const QString& file, const QString& name, const QStringList& models);
   void showManagerSite();  // the tab with the site of the own print manager
+  void openSite();         // its page, unless it is open already
+  void showHandedFile();   // the tab again, once its page has the file: until then the progress stays
   void selectPrinter(const std::string& id);
   void runSetupWizard();  // the first-run setup (printer, print manager, device access), also from the menu
  private:
@@ -508,6 +510,9 @@ class MainWindow : public QMainWindow {
   WebPane* site_ = nullptr;
   ScaleXClient* plateParts_ = nullptr;  // asks for the parts of the warehouse for the file handed to the site
   QByteArray siteKey_;  // the address and the access the page was opened with
+  static constexpr int kHandOverMs = 10000;  // a page that takes no file by then has something to say: it asks for access
+  QTimer* handTimer_ = nullptr;
+  bool handing_ = false;  // a file is on its way to the page
   QToolButton* langBtn_ = nullptr;  // on the title bar: the language menu
   QLabel *sbSel_ = nullptr, *sbFit_ = nullptr, *sbVerts_ = nullptr, *sbTris_ = nullptr, *sbVolume_ = nullptr;
   std::function<void()> cancelAction_;

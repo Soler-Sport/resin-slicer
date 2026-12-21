@@ -1212,6 +1212,10 @@ void MainWindow::buildUi() {
   (new QVBoxLayout(sitePage_))->setContentsMargins(kEdge, 0, kEdge, 0);
   stack_->addWidget(sitePage_);
   connect(slicePage_, &SlicePage::openInManager, this, &MainWindow::openInManager);
+  handTimer_ = new QTimer(this);
+  handTimer_->setSingleShot(true);
+  handTimer_->setInterval(kHandOverMs);
+  connect(handTimer_, &QTimer::timeout, this, &MainWindow::showHandedFile);
   connect(slicePage_, &SlicePage::finished, this, [this] { refreshStatus(); });  // the film load of the new slice
   loadTimer_ = new QTimer(this);
   loadTimer_->setSingleShot(true);
@@ -2083,7 +2087,10 @@ void MainWindow::showManager() {
 void MainWindow::showManagerSite() {
   stack_->setCurrentWidget(sitePage_);
   if (modes_->currentIndex() != kModeManager) return modes_->setCurrentIndex(kModeManager);
+  if (!handing_) openSite();
+}
 
+void MainWindow::openSite() {
   ScaleXClient client(sx::loadAddress());
   const QUrl url(client.address().base());
   const QList<QNetworkCookie> cookies = client.network()->cookieJar()->cookiesForUrl(url);  // the access of this PC to the site
@@ -2096,9 +2103,19 @@ void MainWindow::showManagerSite() {
     delete it->widget();
     delete it;
   }
+  auto* wait = new QLabel(u8("manager.page.opening"));  // the web view is a black area until its page is there
+  wait->setAlignment(Qt::AlignCenter);
+  sitePage_->layout()->addWidget(wait);
   site_ = new WebPane;
+  site_->hide();
   sitePage_->layout()->addWidget(site_);
-  site_->failed = [this, url](const QString& reason) {
+  site_->loaded = [this, wait] {
+    wait->hide();
+    site_->show();
+  };
+  site_->taken = [this] { showHandedFile(); };
+  site_->failed = [this, url, wait](const QString& reason) {
+    wait->hide();
     site_->hide();
     siteKey_.clear();  // the next opening of the tab tries again
     auto* box = static_cast<QVBoxLayout*>(sitePage_->layout());
@@ -2111,6 +2128,7 @@ void MainWindow::showManagerSite() {
     box->addWidget(text);
     box->addWidget(browser, 0, Qt::AlignHCenter);
     box->addStretch();
+    showHandedFile();
   };
   site_->open(url, cookies);
 }
@@ -2131,6 +2149,7 @@ static const char* const kHandOver = R"((async () => {
     if (!answer.ok) throw new Error('HTTP ' + answer.status);
     const file = new File([await answer.blob()], name);
     openBulkUploadDialog(file);
+    fetch('%1').catch(() => {});  // the slicer shows the page now
     const site = globalThis.ScaleXSlicer, note = document.querySelector('#bulk-slicer-import');
     if (!site || !note || !plate.warehouse) return;
 
@@ -2173,12 +2192,16 @@ static const char* const kHandOver = R"((async () => {
     review = false;
     await refreshCtbCompositionStatus('bulk');
   } catch (error) {
+    fetch('%1').catch(() => {});
     showToast('Resin Slicer: ' + error.message);
   }
 })();)";
 
 void MainWindow::openInManager(const QString& file, const QString& name, const QStringList& models) {
-  showManagerSite();
+  handing_ = true;
+  showProgress(u8("manager.page.opening"), 0, 0);
+  handTimer_->start();
+  openSite();
   delete plateParts_;  // a file sent before this one
   plateParts_ = new ScaleXClient(sx::loadAddress(), this);
   plateParts_->fetchComponents([this, file, name, models](const QVector<QJsonObject>& parts, const QString& error) {
@@ -2188,6 +2211,14 @@ void MainWindow::openInManager(const QString& file, const QString& name, const Q
     const QByteArray given = QJsonDocument(QJsonArray{name, plate}).toJson(QJsonDocument::Compact);
     site_->giveFile(file, QString::fromUtf8(kHandOver).arg(QLatin1String(WebPane::kFileUrl), QString::fromUtf8(given)));
   });
+}
+
+void MainWindow::showHandedFile() {
+  if (!handing_) return;
+  handTimer_->stop();
+  hideProgress();
+  showManagerSite();
+  handing_ = false;  // only now: opening the tab must not load the page anew
 }
 
 void MainWindow::refreshTooltips() {
@@ -3958,7 +3989,7 @@ void MainWindow::exportStl(StlExport mode) {
 }
 
 // The visible models of the plate with their supports, holes and rafts, for Lychee Slicer.
-void MainWindow::exportLychee() {
+void MainWindow::exportLychee(QString path) {
   std::vector<rs::LycheeExportModel> models;
   for (int i = 0; i < scene_.count(); ++i) {
     const ModelItem& it = scene_.at(i);
@@ -3982,9 +4013,9 @@ void MainWindow::exportLychee() {
     return;
   }
   const QString name = projectName_.isEmpty() ? "export" : uniqueFileStems({projectName_}).first();
-  const QString path = !exportDir.isEmpty() ? QDir(exportDir).filePath("export.lys")
-                       : QFileDialog::getSaveFileName(this, u8("export.lychee"), state_.lastDir + "/" + name + ".lys",
-                                                      u8("export.lycheeFilter"));
+  if (!exportDir.isEmpty()) path = QDir(exportDir).filePath("export.lys");
+  else if (path.isEmpty())
+    path = QFileDialog::getSaveFileName(this, u8("export.lychee"), state_.lastDir + "/" + name + ".lys", u8("export.lycheeFilter"));
   if (path.isEmpty()) return;
   std::string err;
   bool ok = false;
@@ -4626,10 +4657,24 @@ bool MainWindow::saveProject(bool askPath) {
   QString path = projectPath_;
   if (askPath || path.isEmpty()) {
     const QString name = projectName_.isEmpty() ? QStringLiteral("project") : projectName_;
+    const QString lychee = u8("export.lycheeFilter");
+    QString filter;
     path = QFileDialog::getSaveFileName(this, u8("project.save"), QDir(state_.lastDir).filePath(name + ".rsproj"),
-                                        u8("project.filter"));
+                                        u8("project.filter") + ";;" + lychee, &filter);
     if (path.isEmpty()) return false;
-    if (!path.endsWith(".rsproj", Qt::CaseInsensitive)) path += ".rsproj";
+    const QString asked = path;
+    const bool lys = filter == lychee || path.endsWith(".lys", Qt::CaseInsensitive);
+    if (lys && path.endsWith(".rsproj", Qt::CaseInsensitive)) path.chop(int(qstrlen(".rsproj")));
+    const QString ext = lys ? ".lys" : ".rsproj";
+    if (!path.endsWith(ext, Qt::CaseInsensitive)) path += ext;
+    // the dialog asked about the name before the extension was put right
+    if (path != asked && QFileInfo::exists(path) &&
+        QMessageBox::question(this, u8("project.save"), u8("project.overwrite").arg(QDir::toNativeSeparators(path))) != QMessageBox::Yes)
+      return false;
+    if (lys) {  // a copy for Lychee, which does not hold everything: the project itself stays unsaved
+      exportLychee(path);
+      return false;
+    }
   }
   return saveProjectTo(path);
 }

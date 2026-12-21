@@ -15,9 +15,11 @@ class WebPane : public QWidget {
   ~WebPane() override;
   void open(const QUrl& url, const QList<QNetworkCookie>& cookies);  // once
   // Runs `script` in the page, now and after each load until the script has fetched kFileUrl: the file, given out once.
+  // The script fetches it a second time, in vain, to say that the page is done with the file (`taken`).
   static const char* const kFileUrl;
   void giveFile(const QString& path, const QString& script);
   std::function<void(const QString& reason)> failed;
+  std::function<void()> loaded, taken;
 
 #ifdef _WIN32
  protected:
