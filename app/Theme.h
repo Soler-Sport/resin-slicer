@@ -3,6 +3,7 @@
 #pragma once
 
 #include <QApplication>
+#include <QFontDatabase>
 #include <QPalette>
 #include <QStandardPaths>
 #include <QStyleHints>
@@ -193,9 +194,20 @@ inline QString lineImage(const QString& name, const QColor& color, double width,
   return QDir::fromNativeSeparators(path);
 }
 
+// The family of the interface: Segoe UI on Windows, where the layout was drawn; the system's own font elsewhere,
+// since Segoe UI is rarely installed there and a stand-in picked by fontconfig looks out of place.
+inline QString uiFamily() {
+#ifdef Q_OS_WIN
+  return QStringLiteral("Segoe UI");
+#else
+  return QFontDatabase::systemFont(QFontDatabase::GeneralFont).family();
+#endif
+}
+
 // The sheet of the current theme.
 inline QString styleSheet() {
-  QString sheet = fill(kStyleSheet) + QString("QCheckBox::indicator:checked, QListView::indicator:checked { image: url(\"%1\"); }")
+  QString sheet = fill(kStyleSheet).replace(QStringLiteral("\"Segoe UI\", \"Inter\", sans-serif"),
+                                            QString("\"%1\", sans-serif").arg(uiFamily())) + QString("QCheckBox::indicator:checked, QListView::indicator:checked { image: url(\"%1\"); }")
                                           .arg(lineImage("check", onAccent(), 3.4, "5 12.5 10 17.5 19 7"));
   if (isLight())  // Qt draws a dark bevel around the arrow of a drop-down list, which only a dark field hides
     sheet += QString("QComboBox::drop-down { border: none; width: 18px; } QComboBox::down-arrow { image: url(\"%1\"); width: 12px; height: 12px; }")

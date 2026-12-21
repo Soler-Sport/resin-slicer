@@ -1,5 +1,6 @@
 #include "Viewport.h"
 #include "Profile.h"
+#include "Theme.h"
 #include "ThemeColors.h"
 
 #include <QApplication>
@@ -1282,7 +1283,7 @@ void Viewport::paintLabels(QPainter& p) const {
 
   // "Перед" lies on the front strip of the table, so it is seen in perspective like the table itself and is
   // hidden when the table is looked at from below.
-  QFont font("Segoe UI");
+  QFont font(theme::uiFamily());
   font.setPixelSize(100);
   font.setWeight(QFont::DemiBold);
   QPainterPath path;
@@ -1358,7 +1359,7 @@ void Viewport::paintLabels(QPainter& p) const {
   }
 
   // the letters of the origin axes, beyond the arrow tips
-  QFont small("Segoe UI");
+  QFont small(theme::uiFamily());
   small.setPixelSize(11);
   small.setBold(true);
   p.setFont(small);
@@ -1380,7 +1381,7 @@ void Viewport::paintLabels(QPainter& p) const {
   // a tag: the first line large, the others small, on a dark plate with a coloured edge
   std::vector<QRectF> placed;  // the tags drawn so far: a new one must not lie on them
   auto tag = [&](const QPointF& c, const QStringList& lines, const QColor& accent) {
-    QFont big("Segoe UI"), sm("Segoe UI");
+    QFont big(theme::uiFamily()), sm(theme::uiFamily());
     big.setPixelSize(13);
     big.setBold(true);
     sm.setPixelSize(11);
