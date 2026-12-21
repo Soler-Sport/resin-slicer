@@ -37,7 +37,7 @@ TEST(printer_list_comes_from_files) {
   CHECK(s.startupError.isEmpty());
   CHECK(s.shipped.entries().size() == 3 && s.catalog.entries().size() == 3 + s.imported.entries().size());
   CHECK(!s.printerId.empty() && s.catalog.find(s.printerId));
-  CHECK(s.myPrinters.size() == 3);
+  CHECK(s.myPrinters == QStringList{QString::fromStdString(s.printerId)});  // a first run: the chosen printer only
   CHECK(s.profiles.size() == 1 && s.profiles[0].name == QString::fromUtf8("Стандартный"));
   CHECK(s.print.layerHeight > 0 && s.printer.xres > 0);
   // the saved printer is restored
@@ -212,7 +212,7 @@ TEST(chitubox_machines_are_built_in) {
     CHECK(e.printer.machineType != "ELEGOO Saturn 4 Ultra" && e.printer.machineType != "ELEGOO Saturn 4 Ultra 16K");
     CHECK(!s.myPrinters.contains(QString::fromStdString(e.printer.id)));  // in the catalog, not in the tabs by itself
   }
-  CHECK(s.myPrinters.size() == 3);
+  CHECK(s.myPrinters.size() == 1);
   CHECK(!QFileInfo::exists(sb.dir.path() + "/user/chitubox_printers.json"));  // no cache of a scan any more
 }
 

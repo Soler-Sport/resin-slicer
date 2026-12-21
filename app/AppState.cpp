@@ -616,8 +616,7 @@ void AppState::load() {
   QStringList valid;
   for (const QString& id : myPrinters)
     if (catalog.find(id.toStdString()) && !valid.contains(id)) valid << id;
-  if (valid.isEmpty())
-    for (const rs::CatalogEntry& e : shipped.entries()) valid << QString::fromStdString(e.printer.id);
+  // nothing saved yet (a first run): only the printer picked, the setup wizard asks for one
   const QString cur = QString::fromStdString(printerId);
   if (!valid.contains(cur)) valid.prepend(cur);
   myPrinters = valid;
