@@ -27,8 +27,10 @@ namespace {
 class FileOnce : public QWebEngineUrlSchemeHandler {
  public:
   QString file;
+  std::function<void()> again;  // asked for once more after the file was given out
   void requestStarted(QWebEngineUrlRequestJob* job) override {
     auto* f = new QFile(std::exchange(file, QString()), job);
+    if (f->fileName().isEmpty() && again) again();
     if (f->fileName().isEmpty() || !f->open(QIODevice::ReadOnly)) return job->fail(QWebEngineUrlRequestJob::UrlNotFound);
     job->setAdditionalResponseHeaders({{"Access-Control-Allow-Origin", "*"}});
     job->reply("application/octet-stream", f);
@@ -58,6 +60,9 @@ void WebPane::giveFile(const QString& path, const QString& script) {
 }
 
 void WebPane::open(const QUrl& url, const QList<QNetworkCookie>& cookies) {
+  d_->handler.again = [this] {
+    if (taken) taken();
+  };
   d_->profile.installUrlSchemeHandler("resin-slicer", &d_->handler);
   for (const QNetworkCookie& c : cookies) d_->profile.cookieStore()->setCookie(c, url);
   d_->view = std::make_unique<QWebEngineView>();
@@ -65,6 +70,9 @@ void WebPane::open(const QUrl& url, const QList<QNetworkCookie>& cookies) {
   auto* box = new QVBoxLayout(this);
   box->setContentsMargins(0, 0, 0, 0);
   box->addWidget(d_->view.get());
-  connect(d_->view.get(), &QWebEngineView::loadFinished, this, [this] { d_->runScript(); });
+  connect(d_->view.get(), &QWebEngineView::loadFinished, this, [this] {
+    if (loaded) loaded();
+    d_->runScript();
+  });
   d_->view->load(url);
 }
