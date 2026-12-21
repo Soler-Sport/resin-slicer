@@ -201,13 +201,8 @@ inline QString uiFamily() {
 #ifdef Q_OS_WIN
   return QStringLiteral("Segoe UI");
 #else
-  // without a platform theme (a bare Wayland compositor, no qt6ct) Qt may hand out a monospace font here:
-  // then whatever fontconfig calls sans-serif
-  const QFont sys = QFontDatabase::systemFont(QFontDatabase::GeneralFont);
-  if (!QFontInfo(sys).fixedPitch()) return sys.family();
-  QFont sans(QStringLiteral("sans-serif"));
-  sans.setStyleHint(QFont::SansSerif);
-  return QFontInfo(sans).family();
+  // the user's own choice, as every other Qt program shows it, even a monospace one
+  return QFontDatabase::systemFont(QFontDatabase::GeneralFont).family();
 #endif
 }
 
