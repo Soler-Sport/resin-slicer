@@ -121,7 +121,8 @@ QListView::indicator { width: 16px; height: 16px; border: 1px solid #55555b; bor
 QListView::indicator:checked { background: @accent; border-color: @accent; }
 QListView::indicator:unchecked:selected { background: rgba(255, 255, 255, 45); border-color: @onAccent; }
 QToolButton#iconBtn::menu-indicator, QToolButton#rowBtn::menu-indicator { image: none; }
-QGroupBox { border: 1px solid #333333; border-radius: 6px; margin-top: 6px; padding: 8px; }
+QGroupBox { border: 1px solid #333333; border-radius: 6px; margin-top: 0.9em; padding: 8px; padding-top: 0.8em; }
+QGroupBox::title { subcontrol-origin: margin; subcontrol-position: top center; padding: 0 4px; }
 QPushButton#menuBtn::menu-indicator { image: none; width: 0; }
 QToolButton#iconBtn::menu-indicator { image: none; width: 0; }
 QWidget#dlgStrip { background: #181818; border-bottom: 1px solid #2a2a2a; }
