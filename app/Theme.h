@@ -4,10 +4,14 @@
 
 #include <QApplication>
 #include <QFontDatabase>
+#include <QFontInfo>
+#include <QRegularExpression>
 #include <QPalette>
 #include <QStandardPaths>
 #include <QStyleHints>
 #include <QWidget>
+#include <algorithm>
+#include <cmath>
 #include <utility>
 
 #include "ThemeColors.h"
@@ -204,10 +208,38 @@ inline QString uiFamily() {
 #endif
 }
 
+// How much larger the sheet's text should be: 1 on Windows, where its 12 px were drawn for Segoe UI; elsewhere the
+// pixel size of the system font over those 12 px (10 pt is about 13 px at 96 dpi), never smaller and at most 1.5,
+// as the paddings and widths of the sheet stay in px.
+inline double fontScale() {
+#ifdef Q_OS_WIN
+  return 1.0;
+#else
+  const int px = QFontInfo(QFontDatabase::systemFont(QFontDatabase::GeneralFont)).pixelSize();
+  return std::clamp(px / 12.0, 1.0, 1.5);
+#endif
+}
+
+// Every "font-size: N px" of the sheet times k, rounded.
+inline QString scaleFontSizes(const QString& sheet, double k) {
+  if (k == 1.0) return sheet;
+  static const QRegularExpression re(QStringLiteral("font-size:\\s*(\\d+)px"));
+  QString out;
+  qsizetype last = 0;
+  for (auto it = re.globalMatch(sheet); it.hasNext();) {
+    const QRegularExpressionMatch m = it.next();
+    out += sheet.mid(last, m.capturedStart() - last);
+    out += QString("font-size: %1px").arg(std::lround(m.captured(1).toInt() * k));
+    last = m.capturedEnd();
+  }
+  return out + sheet.mid(last);
+}
+
 // The sheet of the current theme.
 inline QString styleSheet() {
-  QString sheet = fill(kStyleSheet).replace(QStringLiteral("\"Segoe UI\", \"Inter\", sans-serif"),
-                                            QString("\"%1\", sans-serif").arg(uiFamily())) + QString("QCheckBox::indicator:checked, QListView::indicator:checked { image: url(\"%1\"); }")
+  QString sheet = scaleFontSizes(fill(kStyleSheet).replace(QStringLiteral("\"Segoe UI\", \"Inter\", sans-serif"),
+                                                           QString("\"%1\", sans-serif").arg(uiFamily())),
+                                 fontScale()) + QString("QCheckBox::indicator:checked, QListView::indicator:checked { image: url(\"%1\"); }")
                                           .arg(lineImage("check", onAccent(), 3.4, "5 12.5 10 17.5 19 7"));
   if (isLight())  // Qt draws a dark bevel around the arrow of a drop-down list, which only a dark field hides
     sheet += QString("QComboBox::drop-down { border: none; width: 18px; } QComboBox::down-arrow { image: url(\"%1\"); width: 12px; height: 12px; }")
