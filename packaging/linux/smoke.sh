@@ -58,12 +58,27 @@ if [ -n "$missing" ]; then
 fi
 echo "all libraries found"
 
-# the program itself: its window drawn off screen and saved, then it quits; settings and user data in this folder,
-# not in the home of root; Qt WebEngine as root needs its sandbox off
-export QT_QPA_PLATFORM=offscreen QTWEBENGINE_DISABLE_SANDBOX=1
+# the program itself, on an X server in memory with the xcb plugin users run it with (the package has no offscreen
+# platform): its window drawn and saved, then it quits. Xvfb comes after the check of the libraries, so what it pulls
+# in hides nothing there. Settings and user data in this folder, not in the home of root; Qt WebEngine as root needs
+# its sandbox off
+case "$kind" in
+  deb) DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends xvfb ;;
+  rpm) dnf install -y -q xorg-x11-server-Xvfb ;;
+  arch) pacman -S --noconfirm --needed xorg-server-xvfb ;;
+esac
+Xvfb :99 -screen 0 1920x1080x24 -nolisten tcp >xvfb.log 2>&1 &
+xvfb=$!
+i=0
+while [ ! -e /tmp/.X11-unix/X99 ] && [ "$i" -lt 100 ]; do sleep 0.1; i=$((i + 1)); done
+[ -e /tmp/.X11-unix/X99 ] || { echo "Xvfb did not start"; cat xvfb.log; exit 1; }
+export DISPLAY=:99 QT_QPA_PLATFORM=xcb LIBGL_ALWAYS_SOFTWARE=1 QTWEBENGINE_DISABLE_SANDBOX=1
 export RS_SETTINGS_FILE="$PWD/smoke-settings.ini" RS_USER_DIR="$PWD/smoke-user"
 rm -f smoke.png
-timeout 180 resin_slicer --screenshot "$PWD/smoke.png"
+rc=0
+timeout 180 resin_slicer --screenshot "$PWD/smoke.png" || rc=$?
+kill "$xvfb" 2>/dev/null || true
+[ "$rc" -eq 0 ] || { echo "resin_slicer exited with $rc"; exit 1; }
 [ -s smoke.png ] || { echo "resin_slicer quit without its screenshot"; exit 1; }
 ls -l smoke.png
 echo "smoke test passed: $kind $channel"
