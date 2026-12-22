@@ -1191,6 +1191,12 @@ void Viewport::paintGL() {
     glDisable(GL_POLYGON_OFFSET_FILL);
     glDepthFunc(GL_LESS);
   }
+  if (crossGpu_.vbo) {  // triangles crossing others, red and seen through the model: they are often inside it
+    glDepthFunc(GL_ALWAYS);
+    setModel(QMatrix4x4());
+    draw(crossGpu_, GL_TRIANGLES, QVector4D(0.95f, 0.27f, 0.27f, 0.85f), false);
+    glDepthFunc(GL_LESS);
+  }
   setModel(QMatrix4x4());
   prog_.setUniformValue("clipZ", 1e9f);
   prog_.setUniformValue("layerH", 0.f);
@@ -1503,6 +1509,14 @@ Viewport::Gpu Viewport::uploadMesh(const rs::Mesh& m) {
             static_cast<float>(n.y), static_cast<float>(n.z));
   }
   return upload(v);
+}
+
+void Viewport::setCrossingMarks(const rs::Mesh& m) {
+  if (m.t.empty() && !crossGpu_.vbo) return;
+  makeCurrent();
+  crossGpu_ = m.t.empty() ? Gpu() : uploadMesh(m);
+  doneCurrent();
+  update();
 }
 
 void Viewport::setSupportPreview(const rs::Mesh& m, bool ghost) {

@@ -24,6 +24,7 @@ add_library(rs_core STATIC
   src/lychee_project.cpp
   src/msgpack.cpp
   src/meshtools.cpp
+  src/selfintersect.cpp
   src/meshcut.cpp
   src/boolean.cpp
 )

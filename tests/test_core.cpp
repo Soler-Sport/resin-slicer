@@ -2411,6 +2411,64 @@ TEST(check_finds_what_is_wrong) {
   CHECK(checkMesh(twice).duplicates == 1);
 }
 
+// Triangles passing through each other: two boxes pushed into each other and a fold at a shared corner cross; a box,
+// two boxes side by side, neighbours along an edge and a box stored as a soup do not.
+TEST(check_finds_self_intersections_but_not_touching) {
+  CHECK(findSelfIntersections(Mesh::makeBox(10, 10, 10)).pairs == 0);
+  Mesh pushed = Mesh::makeBox(10, 10, 10), other = Mesh::makeBox(10, 10, 10);
+  other.translate({5, 3, 2});
+  pushed.append(other);
+  const SelfIntersections r = findSelfIntersections(pushed);
+  CHECK(r.pairs > 0 && r.triangles.size() >= 4);
+  CHECK(std::is_sorted(r.triangles.begin(), r.triangles.end()));
+  CHECK(checkMesh(pushed).selfIntersections == -1);  // checkMesh does not look for them
+  Mesh touching = Mesh::makeBox(10, 10, 10), side = Mesh::makeBox(10, 10, 10);
+  side.translate({10, 0, 0});
+  touching.append(side);
+  CHECK(findSelfIntersections(touching).pairs == 0);
+  Mesh fold;
+  fold.v = {{0, 0, 0}, {1, 0, 0}, {0, 1, 0}, {0.2, 0.2, -1}, {0.2, 0.2, 1}};
+  fold.t = {{0, 1, 2}, {0, 3, 4}};
+  const SelfIntersections f = findSelfIntersections(fold);
+  CHECK(f.pairs == 1 && f.triangles == std::vector<uint32_t>({0, 1}));
+  Mesh bent;
+  bent.v = {{0, 0, 0}, {1, 0, 0}, {0, 1, 0}, {1, 1, 0.5}};
+  bent.t = {{0, 1, 2}, {1, 3, 2}};
+  CHECK(findSelfIntersections(bent).pairs == 0);
+  Mesh soup;
+  const Mesh box = Mesh::makeBox(3, 3, 3);
+  for (const Tri& t : box.t) {
+    const uint32_t n = static_cast<uint32_t>(soup.v.size());
+    soup.v.insert(soup.v.end(), {box.v[t.a], box.v[t.b], box.v[t.c]});
+    soup.t.push_back({n, n + 1, n + 2});
+  }
+  CHECK(findSelfIntersections(soup).pairs == 0);
+  std::atomic<bool> stop{true};
+  CHECK(findSelfIntersections(pushed, &stop).pairs == 0);
+  // the grid finds what looking at every pair finds, on small triangles strewn at random
+  std::mt19937 rng(5);
+  std::uniform_real_distribution<double> u(0, 10);
+  Mesh strewn;
+  for (int i = 0; i < 150; ++i) {
+    const uint32_t n = static_cast<uint32_t>(strewn.v.size());
+    const Vec3 o{u(rng), u(rng), u(rng)};
+    for (int k = 0; k < 3; ++k) strewn.v.push_back({o.x + u(rng) / 4, o.y + u(rng) / 4, o.z + u(rng) / 4});
+    strewn.t.push_back({n, n + 1, n + 2});
+  }
+  size_t every = 0;
+  for (size_t i = 0; i < strewn.t.size(); ++i)
+    for (size_t j = i + 1; j < strewn.t.size(); ++j) {
+      Mesh two;
+      for (const Tri& t : {strewn.t[i], strewn.t[j]}) {
+        const uint32_t n = static_cast<uint32_t>(two.v.size());
+        two.v.insert(two.v.end(), {strewn.v[t.a], strewn.v[t.b], strewn.v[t.c]});
+        two.t.push_back({n, n + 1, n + 2});
+      }
+      every += findSelfIntersections(two).pairs;
+    }
+  CHECK(every > 0 && findSelfIntersections(strewn).pairs == every);
+}
+
 TEST(repair_closes_holes_and_turns_faces) {
   Mesh m = Mesh::makeBox(20, 20, 20);
   m.t.erase(m.t.begin() + 2, m.t.begin() + 4);  // a whole side is missing

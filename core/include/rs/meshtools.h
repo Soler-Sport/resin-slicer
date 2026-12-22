@@ -2,6 +2,8 @@
 #pragma once
 
 #include <atomic>
+#include <cstdint>
+#include <vector>
 
 #include "rs/mesh.h"
 
@@ -17,9 +19,21 @@ struct MeshCheck {
   int flippedEdges = 0;  // edges whose two triangles face opposite ways
   int duplicates = 0;    // triangles repeating another one
   int excessShells = 0;  // parts wholly inside another part and facing outwards: they add nothing to the print
+  // pairs of triangles that pass through each other (findSelfIntersections); -1: not looked for, as checkMesh does not
+  int selfIntersections = -1;
   bool ok() const { return openEdges == 0 && badEdges == 0 && flippedEdges == 0 && duplicates == 0; }
 };
 MeshCheck checkMesh(const Mesh& mesh);
+
+// The triangles of a mesh that pass through other triangles of it: a fold, or parts pushed into each other. Neighbours
+// along an edge never count, nor does touching (a corner or an edge on a face, faces lying on each other). The slicer
+// unites what crosses, so a print does not need them gone; they show where a boolean or a hollowing may stumble.
+struct SelfIntersections {
+  size_t pairs = 0;                 // crossing pairs of triangles
+  std::vector<uint32_t> triangles;  // the triangles in them, sorted, as indices into mesh.t
+};
+// Empty when `cancel` is set while it runs.
+SelfIntersections findSelfIntersections(const Mesh& mesh, const std::atomic<bool>* cancel = nullptr);
 
 struct RepairOptions {
   bool orient = true;        // make each part face one way and outwards
