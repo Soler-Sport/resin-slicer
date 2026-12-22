@@ -190,8 +190,13 @@ release:nightly:
       if curl --fail -s -I -o /dev/null --header "$auth" "$PACKAGE_BASE/resin-slicer-nightly-windows-x64.zip"; then
         links=$(echo "$links" | jq --arg b "$PACKAGE_BASE" '. + [{name: "resin-slicer-nightly-windows-x64.zip (may be older: built by hand)", url: "\($b)/resin-slicer-nightly-windows-x64.zip", link_type: "package"}]')
       fi
-      code=$(curl -sS -o /dev/null -w '%{http_code}' -X DELETE --header "$auth" "$api/releases/nightly")
-      case "$code" in 200|204|404) ;; *) echo "deleting the old nightly release: HTTP $code"; exit 1 ;; esac
+      # GitLab answers 403, not 404, for a release that does not exist yet (the first run): look first, delete if found
+      code=$(curl -sS -o /dev/null -w '%{http_code}' --header "$auth" "$api/releases/nightly")
+      echo "the old nightly release: HTTP $code"
+      if [ "$code" = 200 ]; then
+        code=$(curl -sS -o /dev/null -w '%{http_code}' -X DELETE --header "$auth" "$api/releases/nightly")
+        case "$code" in 200|204) ;; *) echo "deleting the old nightly release: HTTP $code"; exit 1 ;; esac
+      fi
       if [ -n "${NIGHTLY_TAG_TOKEN:-}" ]; then
         code=$(curl -sS -o /dev/null -w '%{http_code}' -X DELETE --header "PRIVATE-TOKEN: $NIGHTLY_TAG_TOKEN" "$api/repository/tags/nightly")
         case "$code" in 200|204|404) ;; *) echo "deleting the tag nightly: HTTP $code"; exit 1 ;; esac
