@@ -15,7 +15,7 @@ C++17, ядро без зависимостей (`rs_core`), интерфейс 
 
 ## Скачать: 0.1.11
 
-[Релиз v0.1.11](https://gitlab.vorten.ru/so1er/resin-slicer/-/releases/v0.1.11)
+[Релиз v0.1.11](https://gitlab.vorten.ru/so1er/resin-slicer/-/releases/v0.1.11) · [история изменений](CHANGELOG.md)
 
 | Система | Файл |
 |---|---|
