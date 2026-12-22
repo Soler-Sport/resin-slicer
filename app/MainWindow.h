@@ -298,6 +298,7 @@ class MainWindow : public QMainWindow {
   void showToolPage(int page, const QString& title);
   void refreshToolPanels();
   void refreshRepairPanel();
+  void showCrossings();  // the triangles of crossings_ on the view, while the repair mode is open
   // `hollow`: the cavity to make instead of the one the hollowing panel asks for (quick actions)
   void runMeshJob(MeshAction action, const rs::RepairOptions& options = {}, const rs::HollowOptions* hollow = nullptr);
   // Called once when the repair, hollowing or supports job running now has ended (done, cancelled or failed).
@@ -441,6 +442,8 @@ class MainWindow : public QMainWindow {
   QLabel *hollowInfo_ = nullptr, *holeInfo_ = nullptr, *repairInfo_ = nullptr;
   // What the last check found, by mesh; a mesh changed since then has no entry.
   std::map<const rs::Mesh*, std::pair<std::shared_ptr<rs::Mesh>, rs::MeshCheck>> checks_;
+  // and the triangles it found crossing others, by mesh in the same way
+  std::map<const rs::Mesh*, std::pair<std::shared_ptr<rs::Mesh>, std::vector<uint32_t>>> crossings_;
 
   QString projectPath_;
   bool dirty_ = false;            // changed since the project was last saved or opened

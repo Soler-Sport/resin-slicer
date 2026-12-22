@@ -706,6 +706,8 @@
  "repair.closeHoles": "Close all holes",
  "repair.duplicates": "Repeated triangles",
  "repair.duplicatesRemoved": "repeats removed: %1",
+ "repair.selfIntersections": "Self-intersections",
+ "repair.selfIntersections.note": "Red on the models: triangles passing through others. Slicing unites them, so the print does not suffer; a boolean or hollowing may stumble on them.",
  "repair.errorsLeft": "Errors remain on models: %1",
  "repair.facesFlipped": "faces turned: %1",
  "repair.find": "Detect",

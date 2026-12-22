@@ -50,6 +50,9 @@ class Viewport : public QOpenGLWidget, protected QOpenGLFunctions {
   // The support the drag would leave, shown while the button is down (an empty mesh takes it away).
   void setSupportPreview(const rs::Mesh& m, bool ghost = false);
   void setSupportView(int view);  // SupportSet::SupportView: what of the supports is drawn
+  // Triangles marked red over everything (where the repair check found models crossing themselves), world
+  // coordinates of the current plate; an empty mesh takes them away.
+  void setCrossingMarks(const rs::Mesh& m);
   // Whether the ghost asked for model i at `point` is still the one under the cursor (one that comes late is dropped).
   bool ghostAt(int i, const QVector3D& point) const {
     return supportEdit_ && !supAdvanced_ && ghostModel_ == i && ghostHit_ == point;
@@ -301,6 +304,7 @@ class Viewport : public QOpenGLWidget, protected QOpenGLFunctions {
   // is within a few pixels) or of the plate floor.
   bool measureTarget(const QPoint& pos, MeasureEnd& end, rs::Vec3& world) const;
   Gpu supPrevGpu_;
+  Gpu crossGpu_;  // setCrossingMarks
   Gpu uploadMesh(const rs::Mesh& m);  // flat-shaded triangles of a mesh
   std::vector<std::pair<int, int>> supSel_;        // picked supports
   std::vector<std::pair<int, Gpu>> supSelGpu_;     // their geometry per model, rebuilt when it changed

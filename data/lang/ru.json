@@ -706,6 +706,8 @@
  "repair.closeHoles": "Закрыть все дыры",
  "repair.duplicates": "Повторы треугольников",
  "repair.duplicatesRemoved": "повторов убрано: %1",
+ "repair.selfIntersections": "Самопересечения",
+ "repair.selfIntersections.note": "Красным на моделях: треугольники, которые проходят сквозь другие. При нарезке они объединяются, печати это не вредит; булевы операции и полость могут на них споткнуться.",
  "repair.errorsLeft": "Ошибки остались у моделей: %1",
  "repair.facesFlipped": "граней развёрнуто: %1",
  "repair.find": "Найти",

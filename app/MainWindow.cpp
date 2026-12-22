@@ -4112,6 +4112,7 @@ struct MainWindow::MeshJob {
     rs::Vec3 scale;
     std::shared_ptr<rs::Mesh> result, resultSolid;
     rs::MeshCheck check;
+    std::vector<uint32_t> crossing;  // the triangles of `base` that cross others (Check)
     rs::RepairReport repair;
     rs::HollowReport hollow;
   };
@@ -4299,7 +4300,27 @@ void MainWindow::refreshToolPanels() {
   if (floatPanel_->isVisible()) floatPanel_->adjustSize();
 }
 
+void MainWindow::showCrossings() {
+  if (!view_) return;
+  rs::Mesh marks;
+  if (!crossings_.empty() && modes_ && modes_->currentIndex() == kModeRepair)
+    for (int i : supportTargets()) {
+      const ModelItem& m = scene_.at(i);
+      const auto found = crossings_.find(m.base.get());
+      if (found == crossings_.end() || found->second.first != m.base) continue;  // changed since the check
+      for (uint32_t k : found->second.second) {
+        if (k >= m.base->t.size()) continue;
+        const rs::Tri& t = m.base->t[k];
+        const uint32_t n = static_cast<uint32_t>(marks.v.size());
+        for (uint32_t v : {t.a, t.b, t.c}) marks.v.push_back(rs::placePoint(m.pl, m.base->v[v]));
+        marks.t.push_back({n, n + 1, n + 2});
+      }
+    }
+  view_->setCrossingMarks(marks);
+}
+
 void MainWindow::refreshRepairPanel() {
+  showCrossings();  // they follow the models, and go with the repair mode
   if (!repairInfo_ || !modes_ || modes_->currentIndex() != kModeRepair) return;
   const std::vector<int> rows = supportTargets();
   if (rows.empty()) {
@@ -4310,6 +4331,7 @@ void MainWindow::refreshRepairPanel() {
   QString html;
   std::map<const rs::Mesh*, bool> shown;
   int listed = 0, hidden = 0;
+  bool crossing = false;
   for (int i : rows) {
     const ModelItem& m = scene_.at(i);
     if (shown[m.base.get()]) continue;  // copies have the same errors
@@ -4337,9 +4359,12 @@ void MainWindow::refreshRepairPanel() {
     row(u8("repair.badEdges"), c.badEdges);
     row(u8("repair.flippedEdges"), c.flippedEdges);
     row(u8("repair.duplicates"), c.duplicates);
+    if (c.selfIntersections >= 0) row(u8("repair.selfIntersections"), c.selfIntersections);
+    crossing |= c.selfIntersections > 0;
     html += "</table>";
   }
   if (hidden) html += "<p>" + u8("repair.more").arg(hidden) + "</p>";
+  if (crossing) html += "<p>" + u8("repair.selfIntersections.note") + "</p>";
   repairInfo_->setText(html);
 }
 
@@ -4497,6 +4522,9 @@ void MainWindow::runMeshJob(MeshAction action, const rs::RepairOptions& options,
       MeshJob::Task& t = j->tasks[k];
       if (j->action == MeshAction::Check) {
         t.check = rs::checkMesh(*t.base);
+        rs::SelfIntersections si = rs::findSelfIntersections(*t.base);
+        t.check.selfIntersections = static_cast<int>(si.pairs);
+        t.crossing = std::move(si.triangles);
       } else if (j->action == MeshAction::Repair) {
         t.result = std::make_shared<rs::Mesh>(rs::repairMesh(*t.base, &t.repair, j->repairOptions));
         if (t.solid) t.resultSolid = std::make_shared<rs::Mesh>(rs::repairMesh(*t.solid, nullptr, j->repairOptions));
@@ -4549,9 +4577,11 @@ void MainWindow::meshTick() {
 
   if (job->action == MeshAction::Check) {
     checks_.clear();
+    crossings_.clear();
     int problems = 0;
     for (const MeshJob::Task& t : job->tasks) {
       checks_[t.base.get()] = {t.base, t.check};
+      if (!t.crossing.empty()) crossings_[t.base.get()] = {t.base, t.crossing};
       problems += t.check.ok() && t.check.excessShells == 0 ? 0 : 1;
     }
     refreshRepairPanel();
@@ -4584,6 +4614,7 @@ void MainWindow::meshTick() {
   bool ok = true;
   if (job->action == MeshAction::Repair) {
     checks_.clear();
+    crossings_.clear();
     rs::RepairReport sum;
     int bad = 0;
     for (const MeshJob::Task& t : job->tasks) {
