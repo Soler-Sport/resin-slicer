@@ -1,7 +1,7 @@
 #!/bin/sh
 # A Linux package of a channel installed into this clean container the way a user would install it, then checked:
 # every library of the program and its Qt plugins is found, and the program starts, draws its window and quits
-# (offscreen, --screenshot). CI job smoke:packages; by hand in a container: sh packaging/linux/smoke.sh <kind> <channel>
+# (under Xvfb, --screenshot). CI job smoke:packages; by hand in a container: sh packaging/linux/smoke.sh <kind> <channel>
 # [file], with a local file, or with CI_API_V4_URL, CI_PROJECT_ID and CI_JOB_TOKEN (or PRIVATE_TOKEN) to download it.
 #   kind     deb (Ubuntu, Debian), rpm (Fedora) or arch
 #   channel  nightly or a tag (v0.1.12): the name of the files in the package registry (packaging/linux/package.sh)
