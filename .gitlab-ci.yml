@@ -7,7 +7,9 @@
 #   build:linux      the whole program on Ubuntu 22.04 (an old glibc, so the result runs on newer systems too) with
 #                    Qt 6.8.3, every test, then an AppImage and .deb, .rpm and Arch packages (packaging/linux/package.sh);
 #                    on a tag or main they go into the package registry; the docker runner with the tag `odesa`
-#   release          on a tag: a release of the project with all of them, the message of the tag as its text
+#   release          on a tag, after build:linux only: a release of the project with the Linux packages and, if the
+#                    registry has it already, the Windows zip (build:windows links it later otherwise); the message
+#                    of the tag as its text
 #   release:nightly  on main: the release `nightly` made again after every build, with links to the nightly files
 
 stages:
@@ -53,9 +55,11 @@ build:windows:
   stage: build
   tags: [windows]
   # the Windows runner is a PC that is often off: by hand outside a tag, so MRs and main pass on the Linux jobs;
-  # a tag still builds it, the release needs its zip
+  # a tag still builds it when the PC is on, but the release does not wait for it: this job links its zip to the
+  # release of the tag when it is done (if the release is not made yet, the release job links the zip itself)
   rules:
     - if: $CI_COMMIT_TAG
+      allow_failure: true
     - when: manual
       allow_failure: true
   variables:
@@ -66,6 +70,26 @@ build:windows:
     # a tag or main: the program alone (no tests, no command-line tools) packed for the registry; main also gets
     # nightly-windows.json for the nightly update channel (the same script publishes it from a PC when this is off)
     - if ($env:CHANNEL) { powershell -NoProfile -ExecutionPolicy Bypass -File packaging\windows\package.ps1 -Channel $env:CHANNEL; if ($LASTEXITCODE) { exit 1 } }
+    # a tag: link the zip to the release, unless the release links it already or is not made yet (GitLab answers 403
+    # then, and the release job links the zip from the registry itself)
+    - |
+      if ($env:CI_COMMIT_TAG) {
+        $api = "$env:CI_API_V4_URL/projects/$env:CI_PROJECT_ID"
+        $auth = @{ 'JOB-TOKEN' = $env:CI_JOB_TOKEN }
+        $tag = [uri]::EscapeDataString($env:CI_COMMIT_TAG)
+        $zip = "resin-slicer-$env:CI_COMMIT_TAG-windows-x64.zip"
+        $release = $true
+        try { $links = @(Invoke-RestMethod -Headers $auth -Uri "$api/releases/$tag/assets/links") }
+        catch { $release = $false; Write-Host "no release $env:CI_COMMIT_TAG yet: the release job links $zip" }
+        if ($release) {
+          if (@($links | Where-Object { $_.name -eq $zip }).Count -gt 0) { Write-Host "the release links $zip already" }
+          else {
+            $body = @{ name = $zip; url = "$api/packages/generic/resin-slicer/$env:CI_COMMIT_TAG/$zip"; link_type = 'package' } | ConvertTo-Json
+            Invoke-RestMethod -Method Post -Headers $auth -ContentType 'application/json' -Body $body -Uri "$api/releases/$tag/assets/links" | Out-Null
+            Write-Host "linked $zip to the release $env:CI_COMMIT_TAG"
+          }
+        }
+      }
   artifacts:
     name: resin-slicer-windows-$CI_COMMIT_SHORT_SHA
     paths:
@@ -130,35 +154,41 @@ build:linux:
     # the packages go to the registry only: as job artifacts the same ~150 MB would leave Odessa a second time
     - bash packaging/linux/package.sh
 
+# The release of a tag after build:linux alone: the Windows runner is a PC that is often off, and the tag pipeline of
+# v0.1.11 waited for build:windows until it was cancelled, with the release skipped (it was made by hand). The Windows
+# zip is linked here if the registry has it already (build:windows was quicker, or the zip came from a PC with
+# package.ps1); otherwise build:windows links it when it is done. A release that is there already is left as it is.
 release:
   stage: release
-  image: registry.gitlab.com/gitlab-org/release-cli:latest
+  image: alpine:3.21
   rules:
     - if: $CI_COMMIT_TAG
-  needs: [build:windows, build:linux]
+  needs: [build:linux]
   script:
-    - echo "Release $CI_COMMIT_TAG"
-  release:
-    tag_name: $CI_COMMIT_TAG
-    name: "Resin Slicer $CI_COMMIT_TAG"
-    description: $CI_COMMIT_TAG_MESSAGE
-    assets:
-      links:
-        - name: resin-slicer-$CI_COMMIT_TAG-windows-x64.zip
-          url: $PACKAGE_BASE/resin-slicer-$CI_COMMIT_TAG-windows-x64.zip
-          link_type: package
-        - name: resin-slicer-$CI_COMMIT_TAG-x86_64.AppImage
-          url: $PACKAGE_BASE/resin-slicer-$CI_COMMIT_TAG-x86_64.AppImage
-          link_type: package
-        - name: resin-slicer-$CI_COMMIT_TAG-amd64.deb (Ubuntu, Debian)
-          url: $PACKAGE_BASE/resin-slicer-$CI_COMMIT_TAG-amd64.deb
-          link_type: package
-        - name: resin-slicer-$CI_COMMIT_TAG-x86_64.rpm (Fedora)
-          url: $PACKAGE_BASE/resin-slicer-$CI_COMMIT_TAG-x86_64.rpm
-          link_type: package
-        - name: resin-slicer-$CI_COMMIT_TAG-x86_64.pkg.tar.zst (Arch)
-          url: $PACKAGE_BASE/resin-slicer-$CI_COMMIT_TAG-x86_64.pkg.tar.zst
-          link_type: package
+    - apk add --no-cache -q curl jq
+    - |
+      set -eu
+      api="$CI_API_V4_URL/projects/$CI_PROJECT_ID"
+      auth="JOB-TOKEN: $CI_JOB_TOKEN"
+      tag="$CI_COMMIT_TAG"
+      tag_url=$(jq -rn --arg t "$tag" '$t | @uri')
+      # GitLab answers 403, not 404, for a release that does not exist yet
+      code=$(curl -sS -o /dev/null -w '%{http_code}' --header "$auth" "$api/releases/$tag_url")
+      if [ "$code" = 200 ]; then echo "the release $tag is there already: left as it is"; exit 0; fi
+      links=$(jq -n --arg b "$PACKAGE_BASE" --arg t "$tag" '[
+        {name: "resin-slicer-\($t)-x86_64.AppImage", url: "\($b)/resin-slicer-\($t)-x86_64.AppImage", link_type: "package"},
+        {name: "resin-slicer-\($t)-amd64.deb (Ubuntu, Debian)", url: "\($b)/resin-slicer-\($t)-amd64.deb", link_type: "package"},
+        {name: "resin-slicer-\($t)-x86_64.rpm (Fedora)", url: "\($b)/resin-slicer-\($t)-x86_64.rpm", link_type: "package"},
+        {name: "resin-slicer-\($t)-x86_64.pkg.tar.zst (Arch)", url: "\($b)/resin-slicer-\($t)-x86_64.pkg.tar.zst", link_type: "package"}]')
+      zip="resin-slicer-$tag-windows-x64.zip"
+      if curl --fail -s -I -o /dev/null --header "$auth" "$PACKAGE_BASE/$zip"; then
+        links=$(echo "$links" | jq --arg b "$PACKAGE_BASE" --arg z "$zip" '[{name: $z, url: "\($b)/\($z)", link_type: "package"}] + .')
+      else
+        echo "no $zip in the registry yet: build:windows links it to the release when it is done"
+      fi
+      jq -n --arg t "$tag" --arg sha "$CI_COMMIT_SHA" --arg d "${CI_COMMIT_TAG_MESSAGE:-}" --argjson links "$links" \
+        '{tag_name: $t, ref: $sha, name: "Resin Slicer \($t)", description: $d, assets: {links: $links}}' > release.json
+      curl --fail -sS --header "$auth" --header "Content-Type: application/json" --data @release.json "$api/releases" | jq -r '"made release \(.name) with \(.assets.links | length) links"'
 
 # The release `nightly` after every build of main: the release is deleted and made again (the job token may do that
 # in the Releases API), so it shows the latest commit and date; its links are the nightly files of the registry, which
