@@ -4,6 +4,7 @@
 
 #include "SupportDiagram.h"
 #include "Lang.h"
+#include "rs/orient.h"
 
 #include <QBuffer>
 #include <QActionGroup>
@@ -1787,6 +1788,55 @@ void MainWindow::buildCommands() {
                               : u8("model.splitNothing");
     showToast({line}, made > 0);
     statusBar()->showMessage(line, 5000);
+  });
+  // Auto-orientation: each selected model turned about its own place the way rs::autoOrient finds best for a resin
+  // print (less to support, a smaller largest layer, a lower print); copies of one mesh share the work.
+  addCmd(mModel, gModel, "model.autoOrient", u8("model.autoOrient"), "", [this, need] {
+    if (!need()) return;
+    rs::OrientOptions o;
+    if (supPreset_)
+      if (const rs::AutoSupportPreset* p = supportCat_.preset(supPreset_->currentData().toString().toStdString()))
+        o.overhangAngle = p->ignoreOverhangUnder;
+    const std::vector<int> rows = scene_.selection();
+    std::map<const rs::Mesh*, rs::OrientResult> found;
+    for (int i : rows)
+      if (scene_.at(i).local) found[scene_.at(i).local.get()];
+    runBusy(u8("model.autoOrient.running"), [&] {
+      for (auto& [mesh, r] : found) r = rs::autoOrient(*mesh, o);
+    });
+    std::vector<std::pair<int, rs::OrientResult>> turns;
+    for (int i : rows) {
+      const auto f = scene_.at(i).local ? found.find(scene_.at(i).local.get()) : found.end();
+      if (f != found.end() && f->second.turned) turns.push_back({i, f->second});
+    }
+    if (turns.empty()) {
+      showToast({u8("model.autoOrient.kept")}, true);
+      statusBar()->showMessage(u8("model.autoOrient.kept"), 5000);
+      return;
+    }
+    scene_.pushUndo();
+    rs::OrientScore before, after;
+    for (const auto& [i, r] : turns) {
+      ModelItem& m = scene_.at(i);
+      Scene::rotateItem(m, r.rotation, m.pl.position);
+      scene_.touch(i);
+      before.supportArea += r.before.supportArea;
+      after.supportArea += r.after.supportArea;
+      before.maxSection += r.before.maxSection;
+      after.maxSection += r.after.maxSection;
+      before.height = std::max(before.height, r.before.height);
+      after.height = std::max(after.height, r.after.height);
+    }
+    const QString line = u8("model.autoOrient.done")
+                              .arg(static_cast<int>(turns.size()))
+                              .arg(before.supportArea, 0, 'f', 0)
+                              .arg(after.supportArea, 0, 'f', 0)
+                              .arg(before.maxSection, 0, 'f', 0)
+                              .arg(after.maxSection, 0, 'f', 0)
+                              .arg(before.height, 0, 'f', 1)
+                              .arg(after.height, 0, 'f', 1);
+    showToast({line}, true);
+    statusBar()->showMessage(line, 8000);
   });
   addCmd(mModel, gModel, "model.replace", u8("model.replaceDots"), "", [this, need] {
     if (!need()) return;
