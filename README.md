@@ -39,11 +39,11 @@ C++17, ядро без зависимостей (`rs_core`), интерфейс 
 
 ## Сборка
 
-Нужны Visual Studio 2022 Build Tools, CMake, Ninja и Qt 6.8.3 `msvc2022_64` в `C:\Qt`
-(без Qt соберутся ядро, `rs_cli` и тесты).
+Подробно, с пакетами для Arch и Ubuntu и упаковкой: [docs/building.md](docs/building.md).
 
 ```bash
-resin_slicer\build_msvc.bat          # конфигурация + сборка + тесты (результат в build\bin)
+cmake --preset linux-release && cmake --build --preset linux-release   # Linux (CMakePresets.json)
+build_msvc.bat                                                         # Windows: конфигурация + сборка + тесты
 ```
 
 ## Что внутри

@@ -1,5 +1,7 @@
 build/
 build_*/
+# your own CMake presets (docs/building.md)
+CMakeUserPresets.json
 # the leftovers of the tool the project was started with (Craft Anything): not part of the program
 build-activity.log
 craft.json
