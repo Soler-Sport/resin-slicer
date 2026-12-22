@@ -11,6 +11,8 @@
 #                    registry has it already, the Windows zip (build:windows links it later otherwise); the message
 #                    of the tag as its text
 #   release:nightly  on main: the release `nightly` made again after every build, with links to the nightly files
+#   smoke:packages   on main and a tag: the .deb, .rpm and Arch packages installed into clean Ubuntu, Debian, Fedora
+#                    and Arch containers, every library found and the program started (packaging/linux/smoke.sh)
 
 stages:
   - test
@@ -155,6 +157,38 @@ build:linux:
     - rm "$QT_DIR/plugins/position/libqtposition_nmea.so"
     # the packages go to the registry only: as job artifacts the same ~150 MB would leave Odessa a second time
     - bash packaging/linux/package.sh
+
+# The Linux packages installed into clean containers the way users install them (packaging/linux/smoke.sh): all the
+# libraries found and the program started, after every build of main and on a tag, from the package registry that
+# build:linux has just filled. Elsewhere (an MR) by hand: it then checks the nightly files, to try a change of the
+# script itself. The release does not wait for it: a failure here shows on the pipeline.
+smoke:packages:
+  stage: release
+  needs: [build:linux]
+  image: $SMOKE_IMAGE
+  interruptible: true
+  rules:
+    - if: $CI_COMMIT_TAG || $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+    - when: manual
+      allow_failure: true
+  parallel:
+    matrix:
+      - SMOKE_IMAGE: ubuntu:24.04
+        SMOKE_KIND: deb
+      - SMOKE_IMAGE: debian:12
+        SMOKE_KIND: deb
+      - SMOKE_IMAGE: fedora:41
+        SMOKE_KIND: rpm
+      - SMOKE_IMAGE: archlinux:latest
+        SMOKE_KIND: arch
+  script:
+    - sh packaging/linux/smoke.sh "$SMOKE_KIND" "${CHANNEL:-nightly}"
+  artifacts:
+    when: always
+    name: smoke-$SMOKE_KIND
+    paths:
+      - smoke.png
+    expire_in: 7 days
 
 # The release of a tag after build:linux alone: the Windows runner is a PC that is often off, and the tag pipeline of
 # v0.1.11 waited for build:windows until it was cancelled, with the release skipped (it was made by hand). The Windows
