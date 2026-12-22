@@ -1869,12 +1869,16 @@ TEST(damaged_slice_files_are_refused) {
   CHECK(!readCtbInfo(ctb, info, err));
 }
 
+// The golden file: a 20 mm cube for the Saturn 4 Ultra (12K) that printed right (tests/data/golden/README.md).
+// RS_CTB_SAMPLE points the test at another file of the same cube; without the golden file the test fails, it is
+// not skipped, so a lost file cannot pass unnoticed.
 TEST(ctb_vendor_sample_regression) {
   const char* env = std::getenv("RS_CTB_SAMPLE");
-  const std::string path = env ? env : "";
+  const std::string path = env && *env ? std::string(env) : std::string(RS_GOLDEN_DIR) + "/saturn4ultra-12k-cube20.ctb";
   std::ifstream probe(path, std::ios::binary);
-  if (path.empty() || !probe) {
-    std::printf("    (skipped: set RS_CTB_SAMPLE to a vendor-written Saturn 4 Ultra .ctb)\n");
+  if (!probe) {
+    std::printf("    the golden file is missing: %s\n", path.c_str());
+    CHECK(false);
     return;
   }
   probe.close();
@@ -1884,6 +1888,20 @@ TEST(ctb_vendor_sample_regression) {
   CHECK(info.crcOk && info.signatureOk);  // our checks agree with the vendor's file
   CHECK(info.layerCount == 667 && info.xres == 11520 && info.yres == 5120);
   CHECK(info.machineName == "ELEGOO Saturn 4 Ultra");
+  // What the reader takes from the golden file: a change of the reader that moves a field shows here.
+  CHECK(info.version == 5 && info.bottomLayers == 3 && info.transition == 12 && info.printSeconds == 9460);
+  CHECK(std::fabs(info.layerHeight - 0.03f) < 1e-6f && std::fabs(info.exposure - 2.9f) < 1e-5f &&
+        std::fabs(info.bottomExposure - 29.f) < 1e-5f);
+  CHECK(std::fabs(info.displayW - 218.88f) < 1e-3f && std::fabs(info.displayH - 122.88f) < 1e-3f &&
+        std::fabs(info.machineZ - 220.f) < 1e-3f);
+  CHECK(std::fabs(info.milliliters - 8.058f) < 1e-3f);
+  CHECK(info.layers.size() == 667);
+  if (info.layers.size() == 667) {
+    CHECK(std::fabs(info.layers[0].z - 0.03f) < 1e-5f && std::fabs(info.layers[666].z - 20.01f) < 1e-3f);
+    CHECK(std::fabs(info.layers[2].exposure - 29.f) < 1e-4f && std::fabs(info.layers[15].exposure - 2.9f) < 1e-4f);
+    // the ramp over the 12 transition layers ends one step short of the normal exposure, k/(T+1)
+    CHECK(std::fabs(info.layers[3].exposure - 26.9923f) < 1e-3f && std::fabs(info.layers[14].exposure - 4.9077f) < 1e-3f);
+  }
 
   // Decode vendor layer 0, then re-encode its pixels: the stream must be byte-identical.
   std::vector<uint8_t> vendor;

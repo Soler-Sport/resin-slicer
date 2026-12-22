@@ -7,6 +7,8 @@ if(RS_WITH_OCCT AND OpenCASCADE_FOUND)  # the STEP test writes its own file with
 endif()
 # The native-slicer sample used for byte-level regression lives next to the Python tools.
 target_compile_definitions(rs_tests PRIVATE RS_SAMPLE_DIR="${CMAKE_SOURCE_DIR}/.." RS_DATA_DIR="${CMAKE_SOURCE_DIR}/data")
+# Slice files that printed right on the printer (tests/data/golden/README.md): the format tests compare with them.
+target_compile_definitions(rs_tests PRIVATE RS_GOLDEN_DIR="${CMAKE_CURRENT_SOURCE_DIR}/data/golden")
 # One binary, several ctest entries (parallel under ctest -j); rs_tests_groups fails if a group is missing or empty.
 set(RS_TEST_GROUPS supports mesh slicing io)
 foreach(g ${RS_TEST_GROUPS})
