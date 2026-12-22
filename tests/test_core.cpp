@@ -16,6 +16,7 @@
 #include "rs/catalog.h"
 #include "rs/crypto.h"
 #include "rs/ctb.h"
+#include "rs/islands.h"
 #include "rs/job.h"
 #include "rs/md5.h"
 #include "rs/mesh_io.h"
@@ -3350,6 +3351,97 @@ TEST(split_shells_takes_a_mesh_apart) {
   CHECK(splitShells(Mesh{}).empty());
 }
 
+// The island search of the slice page, on the runs of two layers: parts join through diagonals and through the row
+// above, and a part rests on the layer below once enough of its pixels lie over it.
+TEST(layer_islands_of_runs_join_diagonals_and_count_what_rests) {
+  const std::vector<PixelRun> below = {{0, 0, 3}};
+  const std::vector<PixelRun> layer = {{0, 2, 5}, {0, 8, 9}, {1, 10, 11}, {3, 0, 0}};
+  const std::vector<RunIsland> is = islandsOfRuns(below, layer);
+  CHECK(is.size() == 2);
+  if (is.size() == 2) {
+    CHECK(is[0].runs == std::vector<size_t>({1, 2}) && is[0].pixels == 4 && is[0].resting == 0);
+    CHECK(is[1].runs == std::vector<size_t>({3}) && is[1].pixels == 1);
+  }
+  CHECK(islandsOfRuns(below, {{0, 2, 5}}, 2).empty());      // 2 pixels over the layer below: enough for 2
+  CHECK(islandsOfRuns(below, {{0, 2, 5}}, 3).size() == 1);  // not for 3
+  CHECK(islandsOfRuns({{0, 0, 0}}, {{0, 0, 0}, {0, 5, 5}, {1, 0, 5}}).empty());  // joined through the next row
+  CHECK(islandsOfRuns({}, {}).empty());
+}
+
+// A box hanging in the air is an island on its first layer; a cap on a column and a box on the plate are not, unless
+// more must rest below than the column gives.
+TEST(layer_islands_are_found_where_nothing_holds_a_part) {
+  Mesh plate = Mesh::makeBox(2, 2, 10);
+  Mesh cap = Mesh::makeBox(6, 6, 2);
+  cap.translate({0, 0, 10});
+  plate.append(cap);
+  Mesh floating = Mesh::makeBox(6, 6, 2);
+  floating.translate({15, 5, 5});
+  plate.append(floating);
+  Mesh low = Mesh::makeBox(4, 4, 3);
+  low.translate({-15, 0, 0});
+  plate.append(low);
+  IslandSearch o;
+  o.pixel = 0.05;
+  o.threads = 3;
+  const std::vector<LayerIsland> is = findLayerIslands(plate, 0.05, o);
+  CHECK(is.size() == 1);
+  if (is.size() == 1) {
+    CHECK(is[0].layer == 100);  // cut at 5.025 mm, the first layer above the bottom of the box
+    CHECK(std::fabs(is[0].area - 36) < 0.7);
+    CHECK(std::fabs(is[0].center.x - 15) < 0.05 && std::fabs(is[0].center.y - 5) < 0.05);
+    CHECK(is[0].mn.x > 11.9 && is[0].mn.x < 12.1 && is[0].mx.y > 7.9 && is[0].mx.y < 8.1);
+    CHECK(is[0].resting == 0);
+  }
+  // the cap lies on 4 mm² of the column (and so does every layer of the column on the one below)
+  o.minRest = 5;
+  const std::vector<LayerIsland> strict = findLayerIslands(plate, 0.05, o);
+  bool capFound = false;
+  for (const LayerIsland& s : strict) {
+    CHECK(s.resting < 5);
+    capFound = capFound || (s.layer == 200 && std::fabs(s.resting - 4) < 0.3);
+  }
+  CHECK(capFound && strict.size() > is.size());
+  o.minRest = 0;
+  o.minArea = 40;
+  CHECK(findLayerIslands(plate, 0.05, o).empty());
+  IslandControl ctl;
+  ctl.cancel = true;
+  CHECK(findLayerIslands(plate, 0.05, IslandSearch{}, &ctl).empty());
+}
+
+// The layers as the callback gives them: what is cut out of a layer is not part of the island, the first layer rests
+// on the plate, and threads split the layers without losing or reordering any.
+TEST(layer_islands_follow_the_layers_as_exposed) {
+  auto rect = [](double x0, double y0, double x1, double y1) {
+    return Contour{{x0, y0}, {x1, y0}, {x1, y1}, {x0, y1}};
+  };
+  Box b;
+  b.add(Vec3{-10, -10, 0});
+  b.add(Vec3{10, 10, 5});
+  auto layers = [&](int l, std::vector<Contour>& solid, std::vector<Contour>& cut) {
+    if (l < 20) solid.push_back(rect(-1, -1, 1, 1));
+    if (l >= 30) {
+      solid.push_back(rect(2, 2, 6, 4));
+      cut.push_back(rect(3, 2.5, 4, 3.5));
+    }
+    if (l >= 40) solid.push_back(rect(-6, -6, -5, -5));
+  };
+  IslandSearch o;
+  o.pixel = 0.1;
+  o.threads = 4;
+  const std::vector<LayerIsland> is = findLayerIslands(layers, 50, b, o);
+  CHECK(is.size() == 2);
+  if (is.size() == 2) {
+    CHECK(is[0].layer == 30 && std::fabs(is[0].area - 7) < 0.1);
+    CHECK(std::fabs(is[0].mn.x - 2) < 0.11 && std::fabs(is[0].mx.y - 4) < 0.11);
+    CHECK(is[1].layer == 40 && std::fabs(is[1].area - 1) < 0.1 && std::fabs(is[1].center.x + 5.5) < 0.06);
+  }
+  CHECK(findLayerIslands([&](int, std::vector<Contour>& s, std::vector<Contour>&) { s.push_back(rect(0, 0, 1, 1)); },
+                         10, b, o)
+            .empty());
+}
+
 // Test groups let ctest run the one binary as several parallel tests. A test goes to the group of the first fragment
 // found in its name; a name with none lands in "io", so no test can fall out of every group.
 const char* const kGroups[] = {"supports", "mesh", "slicing", "io"};
@@ -3361,7 +3453,7 @@ const struct { const char* group; const char* frag; } kRules[] = {
     {"mesh", "parallel"}, {"mesh", "preview"},
     {"slicing", "slice_vertex"}, {"slicing", "slice_box"}, {"slicing", "contour"}, {"slicing", "compensation"},
     {"slicing", "exposure"}, {"slicing", "hole_"}, {"slicing", "copies"}, {"slicing", "gray"},
-    {"slicing", "build_area"}, {"slicing", "native_sample"}};
+    {"slicing", "build_area"}, {"slicing", "native_sample"}, {"slicing", "layer_islands"}};
 
 const char* groupOf(const char* name) {
   for (const auto& r : kRules)

@@ -7,6 +7,7 @@
 #include <QHash>
 #include <QLabel>
 #include <QLineEdit>
+#include <QListWidget>
 #include <QProgressBar>
 #include <QPushButton>
 #include <QScrollArea>
@@ -19,6 +20,7 @@
 #include "AppState.h"
 #include "LayerView.h"
 #include "Scene.h"
+#include "rs/islands.h"
 #include "rs/job.h"
 #include "rs/slicer.h"
 
@@ -48,6 +50,7 @@ class SlicePage : public QWidget {
   // The scene or the profile changed outside this page: the saved file (if any) is out of date.
   void markStale() {
     stale_ = true;
+    dropIslands();
     updateButtons();
   }
   QString outputPathNow() const { return outputFile(); }
@@ -107,6 +110,13 @@ class SlicePage : public QWidget {
   void fillPlateBox();
   void sliceAllPlates();
   void nextPlateJob();
+  // The island search over the plate as it will be exposed: started and stopped by its button, in the background.
+  void findIslands();
+  void stopIslands();
+  // The plate or the profile changed: the islands found are no longer those of the file (`stale`: say so).
+  void dropIslands(bool stale = true);
+  void islandsDone(int run, std::vector<rs::LayerIsland> found, bool cancelled);
+  void showIslands();  // the summary and the list of the last search
 
   Scene* scene_;
   AppState* state_;
@@ -162,4 +172,14 @@ class SlicePage : public QWidget {
   bool running_ = false;
   std::thread worker_;
   std::unique_ptr<rs::JobControl> ctl_;
+
+  QPushButton* islandsBtn_ = nullptr;
+  QLabel* islandsInfo_ = nullptr;
+  QListWidget* islandsList_ = nullptr;
+  std::vector<rs::LayerIsland> islands_;  // of the last search, by layer
+  bool islandsSearched_ = false;
+  int pickedIsland_ = -1;  // the one picked in the list
+  std::thread islandWorker_;
+  std::unique_ptr<rs::IslandControl> islandCtl_;
+  int islandRun_ = 0;  // what a search stopped or overtaken still posts carries an older number and is dropped
 };
