@@ -1,13 +1,14 @@
 # Resin Slicer pipeline.
-#   test:linux     the portable core (slicer, Goo/CTB writers, catalog) and its tests, no Qt needed; docker runner
-#   build:windows  the whole program with Qt 6.8.3 and MSVC, every test, and the ready-to-run folder as an artifact;
-#                  needs a Windows runner with the tag `windows`, Visual Studio 2022 Build Tools, CMake, Ninja and
-#                  Qt in C:\Qt\6.8.3\msvc2022_64 (see build_msvc.bat); on a tag or main it also packs the program into
-#                  resin-slicer-<CHANNEL>-windows-x64.zip and puts it into the package registry of the project
-#   build:linux    the whole program on Ubuntu 22.04 (an old glibc, so the result runs on newer systems too) with
-#                  Qt 6.8.3, every test, then an AppImage and .deb, .rpm and Arch packages (packaging/linux/package.sh);
-#                  on a tag or main they go into the package registry; the docker runner with the tag `odesa`
-#   release        on a tag: a release of the project with all of them, the message of the tag as its text
+#   test:linux       the portable core (slicer, Goo/CTB writers, catalog) and its tests, no Qt needed; docker runner
+#   build:windows    the whole program with Qt 6.8.3 and MSVC, every test, and the ready-to-run folder as an artifact;
+#                    needs a Windows runner with the tag `windows`, Visual Studio 2022 Build Tools, CMake, Ninja and
+#                    Qt in C:\Qt\6.8.3\msvc2022_64 (see build_msvc.bat); on a tag or main it also packs the program into
+#                    resin-slicer-<CHANNEL>-windows-x64.zip and puts it into the package registry of the project
+#   build:linux      the whole program on Ubuntu 22.04 (an old glibc, so the result runs on newer systems too) with
+#                    Qt 6.8.3, every test, then an AppImage and .deb, .rpm and Arch packages (packaging/linux/package.sh);
+#                    on a tag or main they go into the package registry; the docker runner with the tag `odesa`
+#   release          on a tag: a release of the project with all of them, the message of the tag as its text
+#   release:nightly  on main: the release `nightly` made again after every build, with links to the nightly files
 
 stages:
   - test
@@ -21,6 +22,9 @@ variables:
 # whose files keep their names, so each push replaces them and the links stay. Other branches: nowhere.
 workflow:
   rules:
+    # the tag of the nightly release (release:nightly makes it): no pipeline of its own
+    - if: $CI_COMMIT_TAG == "nightly"
+      when: never
     - if: $CI_PIPELINE_SOURCE == "merge_request_event"
     - if: $CI_COMMIT_BRANCH && $CI_OPEN_MERGE_REQUESTS
       when: never
@@ -35,6 +39,8 @@ workflow:
 test:linux:
   stage: test
   image: ubuntu:24.04
+  # a newer push to the same branch or MR cancels this one (the project's "auto-cancel redundant pipelines")
+  interruptible: true
   before_script:
     # a shell runner may have the tools already; the docker image gets them here
     - command -v cmake >/dev/null && command -v ninja >/dev/null && command -v g++ >/dev/null || (apt-get update -qq && apt-get install -y -qq --no-install-recommends cmake ninja-build g++ ca-certificates)
@@ -76,10 +82,16 @@ build:linux:
   image: ubuntu:22.04
   # the Odessa runner: download.qt.io (the Qt checksums are only there) and GitHub do not answer from Russia
   tags: [odesa]
-  # a hung Qt download or a lost runner: one more go on its own
+  # one at a time: the Odessa host shares its memory between jobs, and each one counts its compilers from the free
+  # memory it sees at the start; two or three of them at once (pushes to several MRs) had cc1plus and nfpm killed.
+  # A job waiting for its turn does not count against the job timeout
+  resource_group: odesa-linux-build
+  interruptible: true
+  # a hung Qt download, a lost runner, or a process killed for memory (exit 137) anyway: one more go on its own
   retry:
     max: 1
     when: [job_execution_timeout, runner_system_failure, stuck_or_timeout_failure]
+    exit_codes: [137]
   variables:
     DEBIAN_FRONTEND: noninteractive
     QT_VERSION: "6.8.3"
@@ -93,13 +105,14 @@ build:linux:
       libxkbcommon0 libxkbcommon-x11-0 libx11-xcb1 libxcb-cursor0 libxcb-icccm4 libxcb-image0 libxcb-keysyms1
       libxcb-randr0 libxcb-render-util0 libxcb-shape0 libxcb-xinerama0 libxcb-xkb1
       libnss3 libasound2 libcups2 libgbm1 libxi6 libxshmfence1 libxcomposite1 libxdamage1 libxrandr2 libxtst6 libxkbfile1
-    - pip3 install -q aqtinstall
+    - pip3 install -q aqtinstall==3.3.0
     # a mirror by name: download.qt.io sends Odessa to ftp.icm.edu.pl, which answers aqt with 403 ("corrupted" archives)
-    # aqt can hang after the downloads (EOFError in its logging thread) until the job timeout: cut each try at
-    # 20 minutes and judge it by the files, not by its exit code, since a hang after a full install is still a hang
+    # aqt can hang after the downloads (EOFError in its logging thread) until the job timeout: a full install takes
+    # 30 s to 2 min, so cut each try at 10 minutes (KILL 30 s later if TERM is not enough) and judge it by the files,
+    # not by its exit code, since a hang after a full install is still a hang; 3 tries stay well inside the hour
     - |
       for i in 1 2 3; do
-        timeout 20m python3 -m aqt install-qt linux desktop "$QT_VERSION" linux_gcc_64 -m qtwebengine qtwebchannel qtpositioning -b https://mirrors.dotsrc.org/qtproject -O /opt/qt || echo "aqt try $i: exit $?"
+        timeout -k 30s 10m python3 -m aqt install-qt linux desktop "$QT_VERSION" linux_gcc_64 -m qtwebengine qtwebchannel qtpositioning -b https://mirrors.dotsrc.org/qtproject -O /opt/qt || echo "aqt try $i: exit $?"
         [ -x "$QT_DIR/bin/qmake" ] && [ -e "$QT_DIR/lib/libQt6WebEngineCore.so.6" ] && break
         [ "$i" = 3 ] && { echo "Qt install failed 3 times"; exit 1; }
         rm -rf /opt/qt
@@ -108,7 +121,7 @@ build:linux:
     - cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH="$QT_DIR"
     # one compiler per 1.5 GB of free memory, at most one per core: with more the machine kills cc1plus
     - jobs=$(awk -v n="$(nproc)" '/MemAvailable/ {j = int($2 / 1500000); if (j < 1) j = 1; if (j > n) j = n; print j}' /proc/meminfo)
-    - echo "$(nproc) cores, $jobs compile jobs"
+    - echo "$(nproc) cores, $jobs compile jobs, $(awk '/MemAvailable/ {print int($2 / 1024)}' /proc/meminfo) MB free"
     # the free memory is the host's and other jobs share it: if a compiler is killed anyway, finish one file at a time
     - cmake --build build -j "$jobs" || cmake --build build -j 1
     - ctest --test-dir build --output-on-failure
@@ -146,3 +159,46 @@ release:
         - name: resin-slicer-$CI_COMMIT_TAG-x86_64.pkg.tar.zst (Arch)
           url: $PACKAGE_BASE/resin-slicer-$CI_COMMIT_TAG-x86_64.pkg.tar.zst
           link_type: package
+
+# The release `nightly` after every build of main: the release is deleted and made again (the job token may do that
+# in the Releases API), so it shows the latest commit and date; its links are the nightly files of the registry, which
+# build:linux has just replaced. The Windows zip is linked only if the registry has it (build:windows is by hand on
+# main, so it may be older). The job token may not move a tag: the tag `nightly` stays on the commit of the first
+# nightly release, unless the CI/CD variable NIGHTLY_TAG_TOKEN (a project access token, scope api, role Maintainer)
+# is set; then the old tag is deleted first and the new one is made on this commit.
+release:nightly:
+  stage: release
+  image: alpine:3.21
+  rules:
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+  needs: [build:linux]
+  # two pushes to main close together must not delete and make the release at the same time
+  resource_group: nightly-release
+  script:
+    - apk add --no-cache -q curl jq
+    - |
+      set -eu
+      api="$CI_API_V4_URL/projects/$CI_PROJECT_ID"
+      auth="JOB-TOKEN: $CI_JOB_TOKEN"
+      version=$(curl --fail -sS --header "$auth" "$PACKAGE_BASE/nightly-linux.json" | jq -r '.version // empty') || true
+      [ -n "$version" ] || version="$CI_COMMIT_SHORT_SHA"
+      links=$(jq -n --arg b "$PACKAGE_BASE" '[
+        {name: "resin-slicer-nightly-x86_64.AppImage", url: "\($b)/resin-slicer-nightly-x86_64.AppImage", link_type: "package"},
+        {name: "resin-slicer-nightly-amd64.deb (Ubuntu, Debian)", url: "\($b)/resin-slicer-nightly-amd64.deb", link_type: "package"},
+        {name: "resin-slicer-nightly-x86_64.rpm (Fedora)", url: "\($b)/resin-slicer-nightly-x86_64.rpm", link_type: "package"},
+        {name: "resin-slicer-nightly-x86_64.pkg.tar.zst (Arch)", url: "\($b)/resin-slicer-nightly-x86_64.pkg.tar.zst", link_type: "package"}]')
+      if curl --fail -s -I -o /dev/null --header "$auth" "$PACKAGE_BASE/resin-slicer-nightly-windows-x64.zip"; then
+        links=$(echo "$links" | jq --arg b "$PACKAGE_BASE" '. + [{name: "resin-slicer-nightly-windows-x64.zip (may be older: built by hand)", url: "\($b)/resin-slicer-nightly-windows-x64.zip", link_type: "package"}]')
+      fi
+      code=$(curl -sS -o /dev/null -w '%{http_code}' -X DELETE --header "$auth" "$api/releases/nightly")
+      case "$code" in 200|204|404) ;; *) echo "deleting the old nightly release: HTTP $code"; exit 1 ;; esac
+      if [ -n "${NIGHTLY_TAG_TOKEN:-}" ]; then
+        code=$(curl -sS -o /dev/null -w '%{http_code}' -X DELETE --header "PRIVATE-TOKEN: $NIGHTLY_TAG_TOKEN" "$api/repository/tags/nightly")
+        case "$code" in 200|204|404) ;; *) echo "deleting the tag nightly: HTTP $code"; exit 1 ;; esac
+      fi
+      jq -n --arg sha "$CI_COMMIT_SHA" --arg v "$version" --arg short "$CI_COMMIT_SHORT_SHA" \
+        --arg title "$CI_COMMIT_TITLE" --arg date "$CI_COMMIT_TIMESTAMP" --argjson links "$links" '{
+          tag_name: "nightly", ref: $sha, name: "Resin Slicer nightly \($v)",
+          description: "Nightly build \($v) of main, commit \($short) (\($date)): \($title)\n\nThe files are replaced by every push to main; the links stay the same.",
+          assets: {links: $links}}' > release.json
+      curl --fail -sS --header "$auth" --header "Content-Type: application/json" --data @release.json "$api/releases" | jq -r '"made release \(.name) on \(.commit.short_id)"'
