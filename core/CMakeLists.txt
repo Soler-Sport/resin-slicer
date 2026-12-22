@@ -5,6 +5,7 @@ add_library(rs_core STATIC
   src/inflate.cpp
   src/mesh_io_3mf.cpp
   src/slicer.cpp
+  src/orient.cpp
   src/raster.cpp
   src/vuf.cpp
   src/md5.cpp

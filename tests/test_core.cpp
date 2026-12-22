@@ -33,6 +33,7 @@
 #include "rs/lychee_project.h"
 #include "rs/boolean.h"
 #include "rs/meshcut.h"
+#include "rs/orient.h"
 #include "rs/vuf.h"
 #include "test_main.h"
 
@@ -2307,6 +2308,34 @@ TEST(near_supports_join_onto_a_lower_column) {
   wall.translate({0.4, 0, 0.5});
   std::vector<Support> blocked = {testPillar(0, 0, 10), testPillar(0.8, 0, 10.3)};
   CHECK(joinNearSupports(wall, blocked, kOlegJoinTips, kOlegJoinAngle) == 0);
+}
+
+// Auto-orientation: the measures of a box, the turn between two directions, a rod that stands best as it stands and a
+// plate lying flat that is better turned (and, turned, stays).
+TEST(mesh_auto_orientation_turns_a_flat_plate) {
+  const OrientScore s = orientScore(Mesh::makeBox(10, 10, 10), {0, 0, 1}, 40);
+  CHECK(std::fabs(s.supportArea - 100) < 1e-6 && std::fabs(s.maxSection - 100) < 1e-6 && std::fabs(s.height - 10) < 1e-9);
+  const OrientScore corner = orientScore(Mesh::makeBox(10, 10, 10), {1, 1, 1}, 40);
+  CHECK(std::fabs(corner.height - std::sqrt(300.0)) < 1e-9 && corner.supportArea > 4);
+  for (Vec3 f : {Vec3{0, 0, 1}, Vec3{0, 0, -1}, Vec3{1, 2, 3}, Vec3{0.3, -0.2, -0.9}}) {
+    f = f * (1 / length(f));
+    const Mat3 r = rotationBetween(f, {0, 0, 1});
+    const Vec3 g = r.apply(f), q = r.apply({0.5, -1, 2});
+    CHECK(std::fabs(g.x) < 1e-9 && std::fabs(g.y) < 1e-9 && std::fabs(g.z - 1) < 1e-9);
+    CHECK(std::fabs(length(q) - length(Vec3{0.5, -1, 2})) < 1e-9);
+    CHECK(std::fabs(r.determinant() - 1) < 1e-9);
+  }
+  CHECK(!autoOrient(Mesh::makeBox(2, 2, 30)).turned);
+  const Mesh plate = Mesh::makeBox(40, 40, 1);
+  const OrientResult r = autoOrient(plate);
+  CHECK(r.turned && r.after.maxSection < r.before.maxSection / 4 && r.after.supportArea < r.before.supportArea / 4);
+  Mesh turned = plate;
+  turned.transform(r.rotation);
+  const OrientScore t = orientScore(turned, {0, 0, 1}, 40);
+  CHECK(std::fabs(t.height - r.after.height) < 1e-6 && std::fabs(t.maxSection - r.after.maxSection) < 1e-6);
+  CHECK(!autoOrient(turned).turned);
+  std::atomic<bool> stop{true};
+  CHECK(!autoOrient(plate, {}, &stop).turned);
 }
 
 TEST(raft_covers_the_bases_and_the_footprint) {
