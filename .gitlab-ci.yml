@@ -47,9 +47,10 @@ test:linux:
     # a shell runner may have the tools already; the docker image gets them here
     - command -v cmake >/dev/null && command -v ninja >/dev/null && command -v g++ >/dev/null || (apt-get update -qq && apt-get install -y -qq --no-install-recommends cmake ninja-build g++ ca-certificates)
   script:
-    - cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DRS_BUILD_APP=OFF
-    - cmake --build build
-    - ctest --test-dir build --output-on-failure
+    # the preset `core` of CMakePresets.json (build_core/, no Qt): so the presets are checked on every pipeline
+    - cmake --preset core
+    - cmake --build --preset core
+    - ctest --preset core
 
 build:windows:
   stage: build
@@ -142,7 +143,8 @@ build:linux:
         rm -rf /opt/qt
       done
   script:
-    - cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH="$QT_DIR"
+    # the preset `linux-release` (build/, which package.sh packs) with the Qt of aqt
+    - cmake --preset linux-release -DCMAKE_PREFIX_PATH="$QT_DIR"
     # one compiler per 1.5 GB of free memory, at most one per core: with more the machine kills cc1plus
     - jobs=$(awk -v n="$(nproc)" '/MemAvailable/ {j = int($2 / 1500000); if (j < 1) j = 1; if (j > n) j = n; print j}' /proc/meminfo)
     - echo "$(nproc) cores, $jobs compile jobs, $(awk '/MemAvailable/ {print int($2 / 1024)}' /proc/meminfo) MB free"
