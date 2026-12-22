@@ -1360,7 +1360,7 @@ void Viewport::paintLabels(QPainter& p) const {
 
   // the letters of the origin axes, beyond the arrow tips
   QFont small(theme::uiFamily());
-  small.setPixelSize(11);
+  small.setPixelSize(static_cast<int>(std::lround(11 * theme::fontScale())));
   small.setBold(true);
   p.setFont(small);
   static const char* names[3] = {"X", "Y", "Z"};
@@ -1382,9 +1382,9 @@ void Viewport::paintLabels(QPainter& p) const {
   std::vector<QRectF> placed;  // the tags drawn so far: a new one must not lie on them
   auto tag = [&](const QPointF& c, const QStringList& lines, const QColor& accent) {
     QFont big(theme::uiFamily()), sm(theme::uiFamily());
-    big.setPixelSize(13);
+    big.setPixelSize(static_cast<int>(std::lround(13 * theme::fontScale())));
     big.setBold(true);
-    sm.setPixelSize(11);
+    sm.setPixelSize(static_cast<int>(std::lround(11 * theme::fontScale())));
     double w = 0, h = 6;
     for (int i = 0; i < lines.size(); ++i) {
       const QFontMetricsF fm(i == 0 ? big : sm);

@@ -3,12 +3,16 @@
 #pragma once
 
 #include <QApplication>
+#include <QDir>
 #include <QFontDatabase>
 #include <QFontInfo>
+#include <QRegularExpression>
 #include <QPalette>
 #include <QStandardPaths>
 #include <QStyleHints>
 #include <QWidget>
+#include <algorithm>
+#include <cmath>
 #include <utility>
 
 #include "ThemeColors.h"
@@ -29,8 +33,8 @@ QFrame#hsep { background: #2e2e2e; max-height: 1px; min-height: 1px; }
 QLabel#muted { color: #8a8f98; }
 QLabel#caption { color: #8a8f98; font-size: 11px; letter-spacing: 1px; }
 QLabel#section { color: #e6e8eb; font-weight: 600; font-size: 12px; }
-QLabel#hud { color: #9aa0a8; font-size: 11px; }
-QLabel#hudValue { color: #9aa0a8; font-size: 11px; }
+QLabel#hud { color: #aeb3ba; font-size: 11px; }
+QLabel#hudValue { color: #e6e8eb; font-size: 11px; }
 QLabel#hudBanner { background: rgba(24, 24, 24, 200); border: 1px solid #3a3a3a; border-radius: 4px; padding: 3px 10px; }
 QLabel#value { font-family: "JetBrains Mono", "Consolas", monospace; }
 QLabel#card { background: #2a2a2a; border: 1px solid #383838; border-radius: 6px; padding: 10px 12px;
@@ -118,7 +122,8 @@ QListView::indicator { width: 16px; height: 16px; border: 1px solid #55555b; bor
 QListView::indicator:checked { background: @accent; border-color: @accent; }
 QListView::indicator:unchecked:selected { background: rgba(255, 255, 255, 45); border-color: @onAccent; }
 QToolButton#iconBtn::menu-indicator, QToolButton#rowBtn::menu-indicator { image: none; }
-QGroupBox { border: 1px solid #333333; border-radius: 6px; margin-top: 6px; padding: 8px; }
+QGroupBox { border: 1px solid #333333; border-radius: 6px; margin-top: 0.9em; padding: 8px; padding-top: 0.8em; }
+QGroupBox::title { subcontrol-origin: margin; subcontrol-position: top center; padding: 0 4px; }
 QPushButton#menuBtn::menu-indicator { image: none; width: 0; }
 QToolButton#iconBtn::menu-indicator { image: none; width: 0; }
 QWidget#dlgStrip { background: #181818; border-bottom: 1px solid #2a2a2a; }
@@ -195,21 +200,61 @@ inline QString lineImage(const QString& name, const QColor& color, double width,
   return QDir::fromNativeSeparators(path);
 }
 
-// The family of the interface: Segoe UI on Windows, where the layout was drawn; the system's own font elsewhere,
-// since Segoe UI is rarely installed there and a stand-in picked by fontconfig looks out of place.
+// The font of the interface outside Windows: IBM Plex Sans (SIL OFL, data/fonts/IBMPlexSans), which ships next to the
+// program like printers/ and lang/. Called once at start, before the first sheet is set.
+inline constexpr const char* kPlexFamily = "IBM Plex Sans";
+inline void loadUiFonts() {
+#ifndef Q_OS_WIN
+  const QDir dir(QDir(QCoreApplication::applicationDirPath()).filePath("fonts/IBMPlexSans"));
+  for (const char* style : {"Regular", "Medium", "SemiBold"})
+    if (QFontDatabase::addApplicationFont(dir.filePath(QString("IBMPlexSans-%1.ttf").arg(style))) < 0)
+      qWarning("cannot load %s", qPrintable(dir.filePath(QString("IBMPlexSans-%1.ttf").arg(style))));
+#endif
+}
+
+// The family of the interface: Segoe UI on Windows, where the layout was drawn; IBM Plex Sans elsewhere, and if it
+// could not be loaded the system's own font, as every other Qt program shows it, even a monospace one.
 inline QString uiFamily() {
 #ifdef Q_OS_WIN
   return QStringLiteral("Segoe UI");
 #else
-  // the user's own choice, as every other Qt program shows it, even a monospace one
+  if (QFontDatabase::hasFamily(kPlexFamily)) return QString::fromLatin1(kPlexFamily);
   return QFontDatabase::systemFont(QFontDatabase::GeneralFont).family();
 #endif
 }
 
+// How much larger the sheet's text should be: 1 on Windows, where its 12 px were drawn for Segoe UI; elsewhere the
+// pixel size of the system font over those 12 px (10 pt is about 13 px at 96 dpi), never below 13/12 (Plex Sans is
+// drawn small for its size) and at most 1.5, as the paddings and widths of the sheet stay in px.
+inline double fontScale() {
+#ifdef Q_OS_WIN
+  return 1.0;
+#else
+  const int px = QFontInfo(QFontDatabase::systemFont(QFontDatabase::GeneralFont)).pixelSize();
+  return std::clamp(px / 12.0, 13.0 / 12.0, 1.5);
+#endif
+}
+
+// Every "font-size: N px" of the sheet times k, rounded.
+inline QString scaleFontSizes(const QString& sheet, double k) {
+  if (k == 1.0) return sheet;
+  static const QRegularExpression re(QStringLiteral("font-size:\\s*(\\d+)px"));
+  QString out;
+  qsizetype last = 0;
+  for (auto it = re.globalMatch(sheet); it.hasNext();) {
+    const QRegularExpressionMatch m = it.next();
+    out += sheet.mid(last, m.capturedStart() - last);
+    out += QString("font-size: %1px").arg(std::lround(m.captured(1).toInt() * k));
+    last = m.capturedEnd();
+  }
+  return out + sheet.mid(last);
+}
+
 // The sheet of the current theme.
 inline QString styleSheet() {
-  QString sheet = fill(kStyleSheet).replace(QStringLiteral("\"Segoe UI\", \"Inter\", sans-serif"),
-                                            QString("\"%1\", sans-serif").arg(uiFamily())) + QString("QCheckBox::indicator:checked, QListView::indicator:checked { image: url(\"%1\"); }")
+  QString sheet = scaleFontSizes(fill(kStyleSheet).replace(QStringLiteral("\"Segoe UI\", \"Inter\", sans-serif"),
+                                                           QString("\"%1\", sans-serif").arg(uiFamily())),
+                                 fontScale()) + QString("QCheckBox::indicator:checked, QListView::indicator:checked { image: url(\"%1\"); }")
                                           .arg(lineImage("check", onAccent(), 3.4, "5 12.5 10 17.5 19 7"));
   if (isLight())  // Qt draws a dark bevel around the arrow of a drop-down list, which only a dark field hides
     sheet += QString("QComboBox::drop-down { border: none; width: 18px; } QComboBox::down-arrow { image: url(\"%1\"); width: 12px; height: 12px; }")

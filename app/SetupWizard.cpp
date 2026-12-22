@@ -620,7 +620,7 @@ void GeneralSettingsDialog::pickAccent() {
 
 GeneralSettingsDialog::GeneralSettingsDialog(const AppState& state, QWidget* parent) : QDialog(parent) {
   setWindowTitle(u8("setup.general"));
-  setMinimumWidth(kSettingsWidth);
+  setMinimumWidth(static_cast<int>(std::lround(kSettingsWidth * theme::fontScale())));
   const QSettings s = appSettings();
 
   // the name is the ticked parts joined by "_", in this order (kept as the template AppState::outputName fills)
