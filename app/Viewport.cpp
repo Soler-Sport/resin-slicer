@@ -1,5 +1,6 @@
 #include "Viewport.h"
 #include "Profile.h"
+#include "Theme.h"
 #include "ThemeColors.h"
 
 #include <QApplication>
@@ -1282,7 +1283,7 @@ void Viewport::paintLabels(QPainter& p) const {
 
   // "Перед" lies on the front strip of the table, so it is seen in perspective like the table itself and is
   // hidden when the table is looked at from below.
-  QFont font("Segoe UI");
+  QFont font(theme::uiFamily());
   font.setPixelSize(100);
   font.setWeight(QFont::DemiBold);
   QPainterPath path;
@@ -1358,8 +1359,8 @@ void Viewport::paintLabels(QPainter& p) const {
   }
 
   // the letters of the origin axes, beyond the arrow tips
-  QFont small("Segoe UI");
-  small.setPixelSize(11);
+  QFont small(theme::uiFamily());
+  small.setPixelSize(static_cast<int>(std::lround(11 * theme::fontScale())));
   small.setBold(true);
   p.setFont(small);
   static const char* names[3] = {"X", "Y", "Z"};
@@ -1380,10 +1381,10 @@ void Viewport::paintLabels(QPainter& p) const {
   // a tag: the first line large, the others small, on a dark plate with a coloured edge
   std::vector<QRectF> placed;  // the tags drawn so far: a new one must not lie on them
   auto tag = [&](const QPointF& c, const QStringList& lines, const QColor& accent) {
-    QFont big("Segoe UI"), sm("Segoe UI");
-    big.setPixelSize(13);
+    QFont big(theme::uiFamily()), sm(theme::uiFamily());
+    big.setPixelSize(static_cast<int>(std::lround(13 * theme::fontScale())));
     big.setBold(true);
-    sm.setPixelSize(11);
+    sm.setPixelSize(static_cast<int>(std::lround(11 * theme::fontScale())));
     double w = 0, h = 6;
     for (int i = 0; i < lines.size(); ++i) {
       const QFontMetricsF fm(i == 0 ? big : sm);

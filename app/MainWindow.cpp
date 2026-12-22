@@ -78,6 +78,7 @@
 #include "ScaleXSendWindow.h"
 #include "SetupWizard.h"
 #include "Settings.h"
+#include "Theme.h"
 #include "ShortcutsDialog.h"
 #include "Updater.h"
 #include "rs/calibration.h"
@@ -943,7 +944,7 @@ void MainWindow::buildOverlays() {
 
   // layer slider: drag down to see the model as it will be at that layer
   layerPanel_ = new QWidget(view_);
-  layerPanel_->setFixedWidth(46);
+  layerPanel_->setFixedWidth(static_cast<int>(std::lround(46 * theme::fontScale())) + 6);  // "20.00 mm" in the larger font
   auto* lp = new QVBoxLayout(layerPanel_);
   lp->setContentsMargins(0, 0, 0, 0);
   lp->setSpacing(4);

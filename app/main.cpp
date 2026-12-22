@@ -68,6 +68,7 @@ int main(int argc, char** argv) {
     if (!lang::load(language, QDir(QCoreApplication::applicationDirPath()).filePath("lang")))
       qWarning("no translation for language %s", qPrintable(language));
   }
+  theme::loadUiFonts();  // before the first style sheet
   QString themeError;
   theme::set(theme::saved(&themeError));
   if (!themeError.isEmpty()) qWarning("%s", qPrintable(themeError));
