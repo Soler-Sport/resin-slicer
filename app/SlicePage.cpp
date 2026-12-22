@@ -9,6 +9,7 @@
 #include <QGridLayout>
 #include <QHBoxLayout>
 #include <QKeyEvent>
+#include <QListWidget>
 #include <QMap>
 #include <QMessageBox>
 #include <QScrollArea>
@@ -162,6 +163,8 @@ SlicePage::SlicePage(Scene* scene, AppState* state, QWidget* parent) : QWidget(p
 SlicePage::~SlicePage() {
   if (ctl_) ctl_->cancel = true;
   if (worker_.joinable()) worker_.join();
+  if (islandCtl_) islandCtl_->cancel = true;
+  if (islandWorker_.joinable()) islandWorker_.join();
   // the slices made only for sending go with the program (a file still being uploaded stays until the next start)
   QStringList dirs = tempUsers_.keys();
   if (!tempFolder_.isEmpty()) dirs << tempFolder_;
@@ -255,6 +258,7 @@ void SlicePage::buildUi() {
     PrinterDialog dlg(*state_, this);
     if (dlg.exec() == QDialog::Accepted) {
       stale_ = true;
+      dropIslands();
       emit profileChanged();
       refresh();
     }
@@ -314,6 +318,19 @@ void SlicePage::buildUi() {
   rv->addWidget(loadInfo_);
   loadChart_ = new FilmLoadChart;
   rv->addWidget(loadChart_);
+  rv->addWidget(caption(lang::tr("slice.islands")));
+  islandsBtn_ = new QPushButton(lang::tr("slice.islands.find"));
+  islandsBtn_->setToolTip(lang::tr("slice.islands.find.tip"));
+  rv->addWidget(islandsBtn_);
+  islandsInfo_ = new QLabel;
+  islandsInfo_->setObjectName("muted");
+  islandsInfo_->setWordWrap(true);
+  islandsInfo_->hide();
+  rv->addWidget(islandsInfo_);
+  islandsList_ = new QListWidget;
+  islandsList_->setMaximumHeight(150);
+  islandsList_->hide();
+  rv->addWidget(islandsList_);
   modelsCap_ = caption(lang::tr("slice.models"));
   rv->addWidget(modelsCap_);
   warnCap_ = caption(lang::tr("slice.warnings"));
@@ -373,6 +390,19 @@ void SlicePage::buildUi() {
   grayBar_->changed = touched;
   connect(aa_, qOverload<int>(&QComboBox::currentIndexChanged), this, touched);
   connect(slider_, &QSlider::valueChanged, this, &SlicePage::renderLayer);
+  connect(islandsBtn_, &QPushButton::clicked, this, &SlicePage::findIslands);
+  // an island picked in the list (by mouse or keys, or clicked again after the slider moved): its layer is shown
+  auto pickIsland = [this](QListWidgetItem* item) {
+    if (!item || !item->data(Qt::UserRole).isValid()) return;
+    const int i = item->data(Qt::UserRole).toInt();
+    if (i < 0 || static_cast<size_t>(i) >= islands_.size()) return;
+    pickedIsland_ = i;
+    const int layer1 = islands_[static_cast<size_t>(i)].layer + 1;
+    if (slider_->value() == layer1) renderLayer(layer1);
+    else slider_->setValue(layer1);
+  };
+  connect(islandsList_, &QListWidget::currentItemChanged, this, pickIsland);
+  connect(islandsList_, &QListWidget::itemClicked, this, pickIsland);
   connect(goBtn_, &QPushButton::clicked, this, [this] {
     if (!running_ && layerCount_ > 0 && chooseOutput()) startSlice();
   });
@@ -384,6 +414,7 @@ void SlicePage::buildUi() {
   });
   connect(scene_, &Scene::platesChanged, this, [this] {
     meshDirty_ = true;  // another plate shown
+    dropIslands();
     fillPlateBox();
     if (isVisible()) refresh();
   });
@@ -414,6 +445,7 @@ void SlicePage::buildUi() {
   connect(scene_, &Scene::changed, this, [this] {
     stale_ = true;
     meshDirty_ = true;
+    dropIslands();
     updateButtons();
   });
   progress_->setObjectName("bigProgress");
@@ -663,6 +695,7 @@ void SlicePage::pullProfile() {
   p.contourOffset = contourOffset_->value();
   p.footShrink = footShrink_->value();
   p.footFade = footFade_->value();
+  dropIslands();
   state_->save();
   stale_ = true;
   emit profileChanged();
@@ -709,6 +742,7 @@ void SlicePage::refresh() {
     }
     meshDirty_ = false;
     builtLayerH_ = p.layerHeight;
+    dropIslands();
   }
   updating_ = true;
   const int cur = slider_->value();
@@ -773,6 +807,7 @@ void SlicePage::renderLayer(int layer1) {
   const rs::PrinterProfile& pr = state_->printer;
   if (!slicer_ || layerCount_ == 0) {
     view_->setImage(QImage());
+    view_->setMarks({}, -1);
     layerInfo_->clear();
     areaInfo_->clear();
     return;
@@ -798,13 +833,152 @@ void SlicePage::renderLayer(int layer1) {
   QImage img(spec.width, spec.height, QImage::Format_Grayscale8);
   for (int y = 0; y < spec.height; ++y) std::memcpy(img.scanLine(y), &bmp[static_cast<size_t>(y) * spec.width], static_cast<size_t>(spec.width));
   view_->setImage(img);
+  // the islands of this layer, when a search found any: framed on the picture, the one picked in the list bolder.
+  // The picture has no flips: x to the right, y up (row 0 at the back).
+  std::vector<QRectF> marks;
+  int picked = -1;
+  for (size_t i = 0; i < islands_.size(); ++i) {
+    const rs::LayerIsland& is = islands_[i];
+    if (is.layer != idx) continue;
+    if (static_cast<int>(i) == pickedIsland_) picked = static_cast<int>(marks.size());
+    marks.emplace_back(QPointF(spec.width * 0.5 + is.mn.x * spec.pxPerMmX, spec.height * 0.5 - is.mx.y * spec.pxPerMmY),
+                       QPointF(spec.width * 0.5 + is.mx.x * spec.pxPerMmX, spec.height * 0.5 - is.mn.y * spec.pxPerMmY));
+  }
+  const int onLayer = static_cast<int>(marks.size());
+  view_->setMarks(std::move(marks), picked);
   const double z = (idx + 1) * state_->print.layerHeight;
   layerInfo_->setText(lang::tr("sliceView.layer").arg(idx + 1).arg(layerCount_).arg(z, 0, 'f', 2));
   const double mm2 = static_cast<double>(area) / 255.0 / (spec.pxPerMmX * spec.pxPerMmY);
   areaInfo_->setText(lang::tr("slice.layerSummary")
                          .arg(mm2, 0, 'f', 0)
                          .arg(cs.size())
-                         .arg(rs::layerParams(state_->print, idx).exposure, 0, 'f', 2));
+                         .arg(rs::layerParams(state_->print, idx).exposure, 0, 'f', 2) +
+                     (onLayer ? lang::tr("slice.islands.onLayer").arg(onLayer) : QString()));
+}
+
+// --- the island search
+
+void SlicePage::findIslands() {
+  if (islandWorker_.joinable()) {  // the button stops a search under way
+    stopIslands();
+    islandsInfo_->setText(lang::tr("slice.islands.stopped"));
+    islandsInfo_->show();
+    return;
+  }
+  if (meshDirty_ || builtLayerH_ != state_->print.layerHeight) refresh();
+  if (!slicer_ || layerCount_ < 2) return;
+  struct Input {
+    rs::Mesh mesh, cuts;
+    rs::PrintProfile print;
+    rs::IslandSearch search;
+    double layerH = 0;
+    int layers = 0;
+  };
+  // the worker has its own copy: the page makes its mesh anew whenever the scene changes
+  auto in = std::make_shared<Input>();
+  in->mesh = mesh_;
+  in->cuts = cuts_;
+  in->print = state_->print;
+  in->layerH = builtLayerH_;
+  in->layers = layerCount_;
+  const rs::PrinterProfile& pr = state_->printer;
+  // the printer's own pixel: what the file will hold
+  in->search.pixel = pr.xres > 0 && pr.sizeX > 0 ? pr.sizeX / pr.xres : 0.05;
+  dropIslands(false);
+  islandCtl_ = std::make_unique<rs::IslandControl>();
+  rs::IslandControl* ctl = islandCtl_.get();
+  const int run = islandRun_;
+  ctl->progress = [this, run](int done, int total) {
+    QMetaObject::invokeMethod(
+        this,
+        [this, run, done, total] {
+          if (run == islandRun_) islandsInfo_->setText(lang::tr("slice.islands.running").arg(done).arg(total));
+        },
+        Qt::QueuedConnection);
+  };
+  islandsInfo_->setText(lang::tr("slice.islands.running").arg(0).arg(layerCount_ - 1));
+  islandsInfo_->show();
+  islandsBtn_->setText(lang::tr("common.abort"));
+  islandWorker_ = std::thread([this, in, ctl, run] {
+    const rs::MeshSlicer slicer(in->mesh, in->layerH, in->layers);
+    std::unique_ptr<rs::MeshSlicer> cutSlicer;
+    if (!in->cuts.empty()) cutSlicer = std::make_unique<rs::MeshSlicer>(in->cuts, in->layerH, in->layers);
+    auto layers = [&](int layer, std::vector<rs::Contour>& solid, std::vector<rs::Contour>& cut) {
+      slicer.slice(layer, solid);
+      rs::offsetContours(solid, rs::layerOffset(in->print, layer));  // as it will be exposed
+      if (cutSlicer) cutSlicer->slice(layer, cut);
+    };
+    auto found = std::make_shared<std::vector<rs::LayerIsland>>(
+        rs::findLayerIslands(layers, in->layers, in->mesh.bounds(), in->search, ctl));
+    const bool cancelled = ctl->cancel;
+    QMetaObject::invokeMethod(
+        this, [this, run, found, cancelled] { islandsDone(run, std::move(*found), cancelled); }, Qt::QueuedConnection);
+  });
+}
+
+void SlicePage::stopIslands() {
+  if (!islandWorker_.joinable()) return;
+  if (islandCtl_) islandCtl_->cancel = true;
+  islandWorker_.join();
+  ++islandRun_;  // what it still posts is dropped
+  islandsBtn_->setText(lang::tr("slice.islands.find"));
+}
+
+void SlicePage::dropIslands(bool stale) {
+  const bool had = islandsSearched_ || islandWorker_.joinable();
+  stopIslands();
+  ++islandRun_;
+  islands_.clear();
+  islandsSearched_ = false;
+  pickedIsland_ = -1;
+  islandsList_->clear();
+  islandsList_->hide();
+  islandsInfo_->setText(stale && had ? lang::tr("slice.islands.stale") : QString());
+  islandsInfo_->setVisible(stale && had);
+  view_->setMarks({}, -1);
+}
+
+void SlicePage::islandsDone(int run, std::vector<rs::LayerIsland> found, bool cancelled) {
+  if (run != islandRun_) return;  // stopped or overtaken meanwhile
+  if (islandWorker_.joinable()) islandWorker_.join();  // posting this was its last step
+  islandsBtn_->setText(lang::tr("slice.islands.find"));
+  if (cancelled) return;
+  islands_ = std::move(found);
+  islandsSearched_ = true;
+  showIslands();
+  renderLayer(slider_->value());
+}
+
+void SlicePage::showIslands() {
+  islandsList_->clear();
+  if (islands_.empty()) {
+    islandsInfo_->setText(lang::tr("slice.islands.none"));
+    islandsInfo_->show();
+    islandsList_->hide();
+    return;
+  }
+  int layers = 0;
+  for (size_t i = 0; i < islands_.size(); ++i) layers += i == 0 || islands_[i].layer != islands_[i - 1].layer;
+  islandsInfo_->setText(lang::tr("slice.islands.found").arg(static_cast<qulonglong>(islands_.size())).arg(layers));
+  islandsInfo_->show();
+  constexpr size_t kListed = 1000;  // the first ones from the bottom: a list of thousands helps nobody
+  const size_t listed = std::min(islands_.size(), kListed);
+  for (size_t i = 0; i < listed; ++i) {
+    const rs::LayerIsland& is = islands_[i];
+    auto* item = new QListWidgetItem(lang::tr("slice.islands.item")
+                                         .arg(is.layer + 1)
+                                         .arg(is.area, 0, 'f', 2)
+                                         .arg(is.center.x, 0, 'f', 1)
+                                         .arg(is.center.y, 0, 'f', 1));
+    item->setData(Qt::UserRole, static_cast<int>(i));
+    islandsList_->addItem(item);
+  }
+  if (islands_.size() > listed) {
+    auto* more = new QListWidgetItem(lang::tr("slice.islands.more").arg(static_cast<qulonglong>(islands_.size() - listed)));
+    more->setFlags(Qt::NoItemFlags);
+    islandsList_->addItem(more);
+  }
+  islandsList_->show();
 }
 
 bool SlicePage::chooseOutput() {

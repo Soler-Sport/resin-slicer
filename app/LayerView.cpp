@@ -47,6 +47,19 @@ void LayerView::paintEvent(QPaintEvent*) {
   // split between the two image sections the file stores
   p.setPen(QPen(QColor("#20252e"), 1, Qt::DashLine));
   p.drawLine(QPointF(r.center().x(), r.top()), QPointF(r.center().x(), r.bottom()));
+  // the islands of the layer: a frame around each, never smaller than a few screen pixels so a tiny one shows
+  const double kx = r.width() / img_.width(), ky = r.height() / img_.height();
+  for (size_t i = 0; i < marks_.size(); ++i) {
+    const QRectF& m = marks_[i];
+    QRectF f(r.left() + m.left() * kx, r.top() + m.top() * ky, m.width() * kx, m.height() * ky);
+    constexpr double kMinSide = 12, kRoom = 3;
+    const double gx = std::max(0.0, kMinSide - f.width()) / 2 + kRoom, gy = std::max(0.0, kMinSide - f.height()) / 2 + kRoom;
+    f.adjust(-gx, -gy, gx, gy);
+    const bool current = static_cast<int>(i) == currentMark_;
+    p.setPen(QPen(QColor(current ? "#ff4d4f" : "#e5534b"), current ? 2.5 : 1.5));
+    p.setBrush(Qt::NoBrush);
+    p.drawRect(f);
+  }
   p.setClipping(false);
   if (!caption_.isEmpty()) {
     p.setPen(QColor("#8791a1"));
