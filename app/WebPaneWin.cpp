@@ -10,6 +10,7 @@
 #include <QFileInfo>
 #include <QPointer>
 #include <QStandardPaths>
+#include <QtMath>
 
 #include "Lang.h"
 #include "webview2/WebView2.h"
@@ -38,9 +39,13 @@ struct WebPane::Impl {
     if (pane && pane->failed)
       pane->failed(lang::tr("manager.page.noEngine").arg(static_cast<quint32>(code), 8, 16, QLatin1Char('0')));
   }
-  void fit(WId window) const {
-    RECT area{};
-    if (controller && GetClientRect(reinterpret_cast<HWND>(window), &area)) controller->put_Bounds(area);
+  // From the size Qt gives the pane, not from its native window: a pane laid out while hidden gets its Resize event
+  // before Qt resizes the native window, which then still has the 640x480 the pane was made with.
+  void fit() const {
+    if (!controller) return;
+    const qreal r = pane->devicePixelRatioF();
+    controller->put_Bounds(
+        RECT{0, 0, static_cast<LONG>(qCeil(pane->width() * r)), static_cast<LONG>(qCeil(pane->height() * r))});
   }
   HRESULT show();
   HRESULT answerFile(ICoreWebView2WebResourceRequestedEventArgs* args);
@@ -59,8 +64,11 @@ WebPane::~WebPane() {
 }
 
 bool WebPane::event(QEvent* e) {
-  if (e->type() == QEvent::Resize) d_->fit(winId());
-  if (e->type() == QEvent::Show && d_->controller) d_->controller->put_IsVisible(TRUE);
+  if (e->type() == QEvent::Resize) d_->fit();
+  if (e->type() == QEvent::Show && d_->controller) {
+    d_->fit();
+    d_->controller->put_IsVisible(TRUE);
+  }
   if (e->type() == QEvent::Hide) {
     if (d_->controller) d_->controller->put_IsVisible(FALSE);  // a page nobody sees draws nothing
     // the keyboard was in the page: without this the shortcuts of the program stay dead
@@ -107,7 +115,7 @@ void WebPane::open(const QUrl& url, const QList<QNetworkCookie>& cookies) {
     }
     if (SUCCEEDED(result)) {
       self->d_->controller = controller;
-      self->d_->fit(self->winId());
+      self->d_->fit();
       controller->put_IsVisible(self->isVisible());
       result = self->d_->show();
     }
