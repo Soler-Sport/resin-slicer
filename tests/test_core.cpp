@@ -1952,12 +1952,16 @@ TEST(ctb_vendor_sample_regression) {
   CHECK(std::fabs(mine.milliliters - info.milliliters) < 0.05f);
 }
 
+// The 16K golden file: a 20x20x5 mm box for the Saturn 4 Ultra 16K (tests/data/golden/README.md).
+// RS_CTB_SAMPLE_16K points the test at another file of the same box; without the golden file the test fails.
 TEST(ctb_vendor_sample_regression_16k) {
   const char* env = std::getenv("RS_CTB_SAMPLE_16K");
-  const std::string path = env ? env : "";
+  const std::string path =
+      env && *env ? std::string(env) : std::string(RS_GOLDEN_DIR) + "/saturn4ultra-16k-cube20x5.ctb";
   std::ifstream probe(path, std::ios::binary);
-  if (path.empty() || !probe) {
-    std::printf("    (skipped: set RS_CTB_SAMPLE_16K to a vendor-written Saturn 4 Ultra 16K .ctb)\n");
+  if (!probe) {
+    std::printf("    the golden file is missing: %s\n", path.c_str());
+    CHECK(false);
     return;
   }
   probe.close();
@@ -1966,13 +1970,26 @@ TEST(ctb_vendor_sample_regression_16k) {
   CHECK(readCtbInfo(path, info, err));
   CHECK(info.crcOk && info.signatureOk);
   CHECK(info.machineName == "ELEGOO Saturn 4 Ultra 16K" && info.xres == 15120 && info.yres == 6230);
+  CHECK(info.version == 5 && info.layerCount == 167 && info.bottomLayers == 4 && info.transition == 12 &&
+        info.printSeconds == 3020);
+  CHECK(std::fabs(info.layerHeight - 0.03f) < 1e-6f && std::fabs(info.exposure - 2.8f) < 1e-5f &&
+        std::fabs(info.bottomExposure - 27.f) < 1e-5f);
+  CHECK(std::fabs(info.displayW - 211.68f) < 1e-3f && std::fabs(info.displayH - 118.37f) < 1e-3f &&
+        std::fabs(info.machineZ - 220.f) < 1e-3f);
+  CHECK(std::fabs(info.milliliters - 2.0047f) < 1e-3f);
+  CHECK(info.layers.size() == 167);
+  if (info.layers.size() != 167) return;
+  CHECK(std::fabs(info.layers[0].z - 0.03f) < 1e-5f && std::fabs(info.layers[166].z - 5.01f) < 1e-3f);
+  CHECK(std::fabs(info.layers[3].exposure - 27.f) < 1e-4f && std::fabs(info.layers[16].exposure - 2.8f) < 1e-4f);
+  // 12 transition layers after 4 bottom ones, step (27 - 2.8) / 13
+  CHECK(std::fabs(info.layers[4].exposure - 25.1385f) < 1e-3f && std::fabs(info.layers[15].exposure - 4.6615f) < 1e-3f);
 
   Catalog cat = shippedCatalog();
   const CatalogEntry* e = cat.find("elegoo-saturn-4-ultra-16k");
   CHECK(e != nullptr);
   if (!e) return;
   SliceJobInput in;
-  in.mesh = Mesh::makeBox(20, 20, 20);
+  in.mesh = Mesh::makeBox(20, 20, 5);
   in.printer = e->printer;
   in.print = e->print;
   in.resin = e->resin;
