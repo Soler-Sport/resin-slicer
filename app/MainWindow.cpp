@@ -1494,27 +1494,30 @@ bool MainWindow::nativeEvent(const QByteArray& type, void* message, qintptr* res
   if (msg->message != WM_NCHITTEST) return false;
   const qreal dpr = devicePixelRatioF();
   const QPoint p = mapFromGlobal(QPoint(qRound(GET_X_LPARAM(msg->lParam) / dpr), qRound(GET_Y_LPARAM(msg->lParam) / dpr)));
-  if (!filled_) {
-    const int b = 6;
-    const bool l = p.x() < b, r = p.x() >= width() - b, t = p.y() < b, d = p.y() >= height() - b;
-    const long hit = t && l ? HTTOPLEFT : t && r ? HTTOPRIGHT : d && l ? HTBOTTOMLEFT : d && r ? HTBOTTOMRIGHT
-                     : l ? HTLEFT : r ? HTRIGHT : t ? HTTOP : d ? HTBOTTOM : 0;
-    if (hit) {
-      *result = hit;
-      return true;
-    }
-  }
-  if (topBar_ && !filled_) {
-    const QPoint q = topBar_->mapFrom(this, p);
-    if (topBar_->rect().contains(q)) {
-      QWidget* w = topBar_->childAt(q);
-      if (!w || qobject_cast<QLabel*>(w)) {  // empty parts of the bar and the title drag the window
-        *result = HTCAPTION;
-        return true;
-      }
-    }
+  if (const int hit = frameHit(p)) {
+    *result = hit;
+    return true;
   }
   return false;
+}
+
+// What the point `p` of the window is for the system: a side or corner of the resize border, the caption (the empty
+// parts of the top bar and the title drag the window), or 0 for the rest. A window that fills the screen has neither.
+int MainWindow::frameHit(const QPoint& p) const {
+  if (filled_) return 0;
+  const int b = 6;
+  const bool l = p.x() < b, r = p.x() >= width() - b, t = p.y() < b, d = p.y() >= height() - b;
+  const int hit = t && l ? HTTOPLEFT : t && r ? HTTOPRIGHT : d && l ? HTBOTTOMLEFT : d && r ? HTBOTTOMRIGHT
+                  : l ? HTLEFT : r ? HTRIGHT : t ? HTTOP : d ? HTBOTTOM : 0;
+  if (hit) return hit;
+  if (topBar_) {
+    const QPoint q = topBar_->mapFrom(this, p);
+    if (topBar_->rect().contains(q)) {
+      const QWidget* w = topBar_->childAt(q);
+      if (!w || qobject_cast<const QLabel*>(w)) return HTCAPTION;
+    }
+  }
+  return 0;
 }
 
 // A frameless Qt window has no sizing border style; without it Windows ignores resize hit-test results.
@@ -1591,6 +1594,20 @@ bool MainWindow::eventFilter(QObject* o, QEvent* e) {
     toggleMaximize();
     return true;
   }
+#ifdef _WIN32
+  // A left press on the resize border or the free top bar is answered by the hit test (nativeEvent) and never comes
+  // here. One that does was let through as a plain click (as after the web view of the manager tab appeared, until
+  // the window was minimised or maximised): the system move or size starts from here then.
+  if (e->type() == QEvent::MouseButtonPress && o->isWidgetType() && static_cast<QWidget*>(o)->window() == this &&
+      static_cast<QMouseEvent*>(e)->button() == Qt::LeftButton)
+    if (const int hit = frameHit(mapFromGlobal(static_cast<QMouseEvent*>(e)->globalPosition().toPoint()))) {
+      ReleaseCapture();
+      // SC_SIZE takes the side as WMSZ_LEFT..WMSZ_BOTTOMRIGHT, in the order of HTLEFT..HTBOTTOMRIGHT
+      const WPARAM cmd = hit == HTCAPTION ? SC_MOVE | HTCAPTION : SC_SIZE | static_cast<WPARAM>(hit - HTLEFT + WMSZ_LEFT);
+      SendMessageW(reinterpret_cast<HWND>(winId()), WM_SYSCOMMAND, cmd, 0);
+      return true;
+    }
+#endif
 #ifndef _WIN32
   if (o == topBar_ && e->type() == QEvent::MouseButtonPress && static_cast<QMouseEvent*>(e)->button() == Qt::LeftButton &&
       !filled_ && !topBar_->childAt(static_cast<QMouseEvent*>(e)->position().toPoint())) {

@@ -140,6 +140,7 @@ class MainWindow : public QMainWindow {
 
  private:
   bool styled_ = false;
+  int frameHit(const QPoint& p) const;  // HTLEFT..HTBOTTOMRIGHT, HTCAPTION or 0
  protected:
 #endif
 
