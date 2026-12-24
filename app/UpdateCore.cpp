@@ -4,7 +4,15 @@
 #include <QRegularExpression>
 #include <QStringList>
 
+#include "Settings.h"
+
 namespace upd {
+
+Channel savedChannel() {
+  return appSettings().value("update/channel").toString() == "nightly" ? Channel::Nightly : Channel::Release;
+}
+
+void saveChannel(Channel ch) { appSettings().setValue("update/channel", ch == Channel::Nightly ? "nightly" : "release"); }
 
 int compareVersions(const QString& a, const QString& b) {
   const auto split = [](QString v) {
@@ -57,7 +65,7 @@ std::optional<Update> newerNightly(const QJsonObject& manifest, const QString& c
   if (commit.isEmpty() || (!currentRev.isEmpty() && commit.startsWith(currentRev))) return std::nullopt;
   Update u{manifest["version"].toString(),
            QString("%1 (%2)\n\n%3").arg(manifest["date"].toString(), commit.left(8), manifest["title"].toString()),
-           {}, kPackagesPage};
+           {}, kPackagesPage, Channel::Nightly};
   const QString suffix = fileSuffix(p);
   if (!suffix.isEmpty())
     for (const QJsonValue& f : manifest["files"].toArray())

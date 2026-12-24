@@ -16,8 +16,7 @@ class QWidget;
 
 namespace upd {
 
-Channel savedChannel();
-bool checkOnStart();
+bool checkOnStart();  // savedChannel() is in UpdateCore.h
 Package thisPackage();
 
 // Asks GitLab (RS_UPDATE_API instead of kApi: a test against saved answers, a file:// folder works) for a build of
