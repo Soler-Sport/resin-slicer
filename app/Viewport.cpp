@@ -31,6 +31,7 @@ namespace {
 constexpr float kDeg = 3.14159265f / 180.f;
 constexpr float kFov = 24.f;  // narrow field of view keeps verticals nearly parallel
 constexpr double kPi = 3.14159265358979323846;
+constexpr int kViewSamples = 4;  // MSAA of the 3D view's framebuffer
 const QVector4D kHoleColor(0.95f, 0.55f, 0.15f, 1.f);  // drain holes are cut when slicing: the view marks them
 
 using V3 = QVector3D;
@@ -314,6 +315,11 @@ class LabelLayer : public QWidget {
 }  // namespace
 
 Viewport::Viewport(Scene* scene, QWidget* parent) : QOpenGLWidget(parent), scene_(scene) {
+  {  // 4x MSAA for the view's framebuffer only; the window's surface stays single-sampled (see main.cpp)
+    QSurfaceFormat f = format();
+    f.setSamples(kViewSamples);
+    setFormat(f);
+  }
   setAngles(-55.f, 32.f);
   setMinimumSize(320, 240);
   setFocusPolicy(Qt::StrongFocus);
