@@ -181,6 +181,9 @@ void offer(QWidget* parent, const Update& u) {
   QObject::connect(buttons, &QDialogButtonBox::rejected, &d, &QDialog::reject);
   v->addWidget(buttons);
   if (d.exec() != QDialog::Accepted) return;
+  // The channel of the update taken is the one to check from now on. "Check now" in the general settings checks
+  // the channel shown there, saved or not, and installing closes every window, that dialog too, without "Apply".
+  saveChannel(u.channel);
   if (byHand) {
     QDesktopServices::openUrl(QUrl(u.page));
   } else if (!canReplace(p)) {
@@ -193,10 +196,6 @@ void offer(QWidget* parent, const Update& u) {
 }
 
 }  // namespace
-
-Channel savedChannel() {
-  return appSettings().value("update/channel").toString() == "nightly" ? Channel::Nightly : Channel::Release;
-}
 
 bool checkOnStart() { return appSettings().value("update/onStart", true).toBool(); }
 

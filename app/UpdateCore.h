@@ -24,7 +24,12 @@ struct Update {
   QString notes;  // Markdown
   QString url;    // the file for this package; empty for a system package
   QString page;   // where a person downloads it by hand
+  Channel channel = Channel::Release;  // the channel it was found in
 };
+
+// The update channel kept in the settings, "update/channel": "release" or "nightly" (anything else reads Release).
+Channel savedChannel();
+void saveChannel(Channel ch);
 
 // -1, 0, 1 as a < b, a == b, a > b: "v0.1.10" > "0.1.9"; a prerelease ("0.1.6-nightly.…") is older than "0.1.6".
 int compareVersions(const QString& a, const QString& b);

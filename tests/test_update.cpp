@@ -3,8 +3,10 @@
 #include <QCoreApplication>
 #include <QFile>
 #include <QJsonDocument>
+#include <QTemporaryDir>
 #include <cstdio>
 
+#include "Settings.h"
 #include "UpdateCore.h"
 #include "test_main.h"
 
@@ -48,6 +50,7 @@ TEST(release_found_for_each_package) {
   CHECK(win && win->url.endsWith("/packages/generic/resin-slicer/v0.1.6/resin-slicer-v0.1.6-windows-x64.zip"));
   CHECK(win && win->page == "https://gitlab.vorten.ru/so1er/resin-slicer/-/releases/v0.1.6");
   CHECK(win && win->notes.startsWith("Resin Slicer 0.1.6"));
+  CHECK(win && win->channel == upd::Channel::Release);
   const auto image = upd::newerRelease(r, "0.1.5", Package::AppImage);
   CHECK(image && image->url.endsWith("resin-slicer-v0.1.6-x86_64.AppImage"));
   const auto deb = upd::newerRelease(r, "0.1.5", Package::System);  // a system package: the page only
@@ -79,6 +82,7 @@ TEST(nightly_manifest) {
   CHECK(u && u->version == "0.1.6-nightly.202612031530.gc4e9455a");
   CHECK(u && u->url == base + "/resin-slicer-nightly-windows-x64.zip");
   CHECK(u && u->notes.contains("c4e9455a") && u->notes.contains("stl-export-modes"));
+  CHECK(u && u->channel == upd::Channel::Nightly);  // taking it keeps the nightly channel
   const auto image = upd::newerNightly(manifest(), "3c11702", Package::AppImage, base);
   CHECK(image && image->url.endsWith("-x86_64.AppImage"));
   const auto deb = upd::newerNightly(manifest(), "3c11702", Package::System, base);
@@ -87,6 +91,18 @@ TEST(nightly_manifest) {
   CHECK(!upd::newerNightly(QJsonObject{}, "c4e9455", Package::WindowsZip, base));  // no commit: nothing to offer
   CHECK(upd::nightlyManifest(Package::WindowsZip) == "nightly-windows.json");
   CHECK(upd::nightlyManifest(Package::AppImage) == "nightly-linux.json");
+}
+
+TEST(channel_kept_in_settings) {
+  QTemporaryDir dir;
+  qputenv("RS_SETTINGS_FILE", (dir.path() + "/settings.ini").toLocal8Bit());  // never the user's registry
+  CHECK(upd::savedChannel() == upd::Channel::Release);  // nothing saved yet
+  upd::saveChannel(upd::Channel::Nightly);
+  CHECK(upd::savedChannel() == upd::Channel::Nightly);
+  CHECK(appSettings().value("update/channel").toString() == "nightly");  // the value the settings dialog writes
+  upd::saveChannel(upd::Channel::Release);
+  CHECK(upd::savedChannel() == upd::Channel::Release);
+  qunsetenv("RS_SETTINGS_FILE");
 }
 
 TEST(notes_in_interface_language) {
