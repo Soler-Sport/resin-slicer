@@ -13,29 +13,27 @@
 
 C++17, ядро без зависимостей (`rs_core`), интерфейс на Qt 6.8 (Widgets + OpenGL).
 
-## Скачать: 0.1.11
+## Скачать: 0.1.12
 
-[Релиз v0.1.11](https://gitlab.vorten.ru/so1er/resin-slicer/-/releases/v0.1.11) · [история изменений](CHANGELOG.md)
+[Релиз v0.1.12](https://gitlab.vorten.ru/so1er/resin-slicer/-/releases/v0.1.12) · [история изменений](CHANGELOG.md)
 
 | Система | Файл |
 |---|---|
-| Windows x64 | [zip](https://gitlab.vorten.ru/api/v4/projects/so1er%2Fresin-slicer/packages/generic/resin-slicer/v0.1.11/resin-slicer-v0.1.11-windows-x64.zip): распаковать и запустить `resin_slicer.exe`; если Windows попросит, сначала поставить `vc_redist.x64.exe` из той же папки |
-| Любой Linux x86_64 | [AppImage](https://gitlab.vorten.ru/api/v4/projects/so1er%2Fresin-slicer/packages/generic/resin-slicer/v0.1.11/resin-slicer-v0.1.11-x86_64.AppImage): `chmod +x` и запустить |
-| Ubuntu, Debian | [deb](https://gitlab.vorten.ru/api/v4/projects/so1er%2Fresin-slicer/packages/generic/resin-slicer/v0.1.11/resin-slicer-v0.1.11-amd64.deb) |
-| Fedora | [rpm](https://gitlab.vorten.ru/api/v4/projects/so1er%2Fresin-slicer/packages/generic/resin-slicer/v0.1.11/resin-slicer-v0.1.11-x86_64.rpm) |
-| Arch | [pkg.tar.zst](https://gitlab.vorten.ru/api/v4/projects/so1er%2Fresin-slicer/packages/generic/resin-slicer/v0.1.11/resin-slicer-v0.1.11-x86_64.pkg.tar.zst) |
+| Windows x64 | [zip](https://gitlab.vorten.ru/api/v4/projects/so1er%2Fresin-slicer/packages/generic/resin-slicer/v0.1.12/resin-slicer-v0.1.12-windows-x64.zip): распаковать и запустить `resin_slicer.exe`; если Windows попросит, сначала поставить `vc_redist.x64.exe` из той же папки |
+| Любой Linux x86_64 | [AppImage](https://gitlab.vorten.ru/api/v4/projects/so1er%2Fresin-slicer/packages/generic/resin-slicer/v0.1.12/resin-slicer-v0.1.12-x86_64.AppImage): `chmod +x` и запустить |
+| Ubuntu, Debian | [deb](https://gitlab.vorten.ru/api/v4/projects/so1er%2Fresin-slicer/packages/generic/resin-slicer/v0.1.12/resin-slicer-v0.1.12-amd64.deb) |
+| Fedora | [rpm](https://gitlab.vorten.ru/api/v4/projects/so1er%2Fresin-slicer/packages/generic/resin-slicer/v0.1.12/resin-slicer-v0.1.12-x86_64.rpm) |
+| Arch | [pkg.tar.zst](https://gitlab.vorten.ru/api/v4/projects/so1er%2Fresin-slicer/packages/generic/resin-slicer/v0.1.12/resin-slicer-v0.1.12-x86_64.pkg.tar.zst) |
 
-Что вошло в 0.1.11:
+Windows zip собирается отдельно от Linux-пакетов и появляется в релизе, когда собран.
 
-* «Сохранить как» предлагает и проект Lychee (`*.lys`).
-* При отправке в менеджер больше нет чёрного экрана: прогресс виден, пока страница менеджера не заберёт файл.
-* Вне Windows интерфейс набран поставляемым шрифтом IBM Plex Sans (без него — системным), размеры шрифтов растут
-  вместе с системными; группы и окно общих настроек не обрезают крупный текст.
-* На Linux ищутся фото принтеров из своего CHITUBOX (`RS_CHITUBOX_DIR`,
-  `~/.local/share/resin-slicer/machinecfg`, CHITUBOX под Wine); сами фото не поставляются.
-* Сборка из исходников на Linux с импортом STEP (OpenCASCADE 7.9) снова проходит. В готовые Linux-пакеты
-  OpenCASCADE не входит.
-* При первом запуске во вкладках только выбранный принтер, остальные добавляются через «+».
+Что вошло в 0.1.12:
+
+* Поиск островов на вкладке «Нарезка», поиск самопересечений на вкладке «Ремонт», авто-ориентация моделей.
+* Канал обновлений больше не сбрасывается после установки найденного обновления.
+* Windows: вкладка менеджера сразу на всё окно, окно снова тянется за край и перетаскивается.
+* Вне Windows шрифты не портятся при `QT_WAYLAND_DISABLE_WINDOWDECORATION=1`.
+* Документация разбита на `docs/`, есть [история изменений](CHANGELOG.md).
 
 ## Сборка
 
