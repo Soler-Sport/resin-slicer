@@ -54,7 +54,10 @@ int main(int argc, char** argv) {
   fmt.setRenderableType(QSurfaceFormat::OpenGL);
   fmt.setDepthBufferSize(24);
   fmt.setStencilBufferSize(8);  // the layer slider fills the section through the stencil buffer
-  fmt.setSamples(4);
+  // No samples here: the default format is also the format of the window's own surface. Without Qt's decorations on
+  // Wayland (QT_WAYLAND_DISABLE_WINDOWDECORATION=1, which Hyprland sets for its launcher) the widgets are composited
+  // straight into that surface, and a multisampled one loses glyphs of the interface text on NVIDIA. The 3D view asks
+  // for its 4 samples itself (Viewport), which only changes its own framebuffer.
   QSurfaceFormat::setDefaultFormat(fmt);
 
   QApplication app(argc, argv);
