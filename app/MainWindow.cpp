@@ -4263,6 +4263,45 @@ QWidget* MainWindow::buildHollowPage() {
   hollowDetail_->setToolTip(u8("hollow.accuracy.tip"));
   dr->addWidget(hollowDetail_, 1);
   f->addLayout(dr);
+  auto* ir = new QHBoxLayout;
+  ir->addWidget(new QLabel(u8("hollow.infill")));
+  hollowInfill_ = new QComboBox;
+  hollowInfill_->addItem(u8("hollow.infill.none"), static_cast<int>(rs::InfillKind::None));
+  hollowInfill_->addItem(u8("hollow.infill.braced"), static_cast<int>(rs::InfillKind::Braced));
+  hollowInfill_->addItem(u8("hollow.infill.cubic"), static_cast<int>(rs::InfillKind::Cubic));
+  hollowInfill_->setCurrentIndex(std::max(
+      0, hollowInfill_->findData(appSettings().value("hollow/infill", static_cast<int>(rs::InfillKind::Braced)).toInt())));
+  hollowInfill_->setToolTip(u8("hollow.infill.tip"));
+  ir->addWidget(hollowInfill_, 1);
+  f->addLayout(ir);
+  auto* cr = new QHBoxLayout;
+  cr->addWidget(new QLabel(u8("hollow.infillCell")));
+  hollowInfillCell_ = dspin(3, 50, 0.5, 1, u8("unit.mm"));
+  hollowInfillCell_->setValue(appSettings().value("hollow/infillCell", 8.0).toDouble());
+  hollowInfillCell_->setToolTip(u8("hollow.infillCell.tip"));
+  cr->addWidget(hollowInfillCell_, 1);
+  f->addLayout(cr);
+  auto* tr = new QHBoxLayout;
+  tr->addWidget(new QLabel(u8("hollow.infillThickness")));
+  hollowInfillThickness_ = dspin(0.5, 10, 0.1, 1, u8("unit.mm"));
+  hollowInfillThickness_->setValue(appSettings().value("hollow/infillThickness", 1.2).toDouble());
+  hollowInfillThickness_->setToolTip(u8("hollow.infillThickness.tip"));
+  tr->addWidget(hollowInfillThickness_, 1);
+  f->addLayout(tr);
+  auto syncInfill = [this] {
+    const bool on = hollowInfill_->currentData().toInt() != static_cast<int>(rs::InfillKind::None);
+    hollowInfillCell_->setEnabled(on);
+    hollowInfillThickness_->setEnabled(on);
+  };
+  syncInfill();
+  connect(hollowInfill_, qOverload<int>(&QComboBox::currentIndexChanged), this, [this, syncInfill](int) {
+    appSettings().setValue("hollow/infill", hollowInfill_->currentData().toInt());
+    syncInfill();
+  });
+  connect(hollowInfillCell_, qOverload<double>(&QDoubleSpinBox::valueChanged), this,
+          [](double v) { appSettings().setValue("hollow/infillCell", v); });
+  connect(hollowInfillThickness_, qOverload<double>(&QDoubleSpinBox::valueChanged), this,
+          [](double v) { appSettings().setValue("hollow/infillThickness", v); });
   auto* run = new QPushButton(u8("hollow.makeButton"));
   run->setObjectName("primary");
   run->setMinimumHeight(30);
@@ -4563,6 +4602,9 @@ void MainWindow::runMeshJob(MeshAction action, const rs::RepairOptions& options,
     } else {
       job->hollowOptions.wall = hollowWall_->value();
       job->hollowOptions.voxel = hollowWall_->value() / hollowDetail_->currentData().toDouble();
+      job->hollowOptions.infill = static_cast<rs::InfillKind>(hollowInfill_->currentData().toInt());
+      job->hollowOptions.infillCell = hollowInfillCell_->value();
+      job->hollowOptions.infillThickness = hollowInfillThickness_->value();
     }
   }
   for (int i : rows) {
@@ -4705,15 +4747,21 @@ void MainWindow::meshTick() {
     }
     refreshRepairPanel();
   } else {
-    int made = 0, failed = 0, repaired = 0;
-    double cavity = 0;
+    int made = 0, failed = 0, repaired = 0, pockets = 0;
+    double cavity = 0, thicker = 0;
     for (const MeshJob::Task& t : job->tasks) {
       made += t.result ? 1 : 0;
       failed += t.result ? 0 : 1;
       cavity += t.hollow.cavityVolume;
       repaired += t.repair.holesFilled + t.repair.facesFlipped + t.repair.shellsTurned > 0 ? 1 : 0;
+      if (!t.result) continue;
+      pockets += t.hollow.infillPockets;
+      if (t.hollow.infillThickness > job->hollowOptions.infillThickness + 1e-6)
+        thicker = std::max(thicker, t.hollow.infillThickness);
     }
     if (made) lines << u8("hollow.done").arg(cavity / 1000.0, 0, 'f', 1);
+    if (thicker > 0) lines << u8("hollow.infillThicker").arg(thicker, 0, 'f', 1);
+    if (pockets) lines << u8("hollow.infillPockets").arg(pockets);
     if (repaired) lines << u8("hollow.repairedFirst").arg(repaired);
     if (failed) {
       lines << u8("hollow.wallTooThick").arg(failed);

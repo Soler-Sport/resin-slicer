@@ -2671,6 +2671,60 @@ TEST(hollow_grid_stays_within_its_limit) {
   CHECK(rep.cavities == 1);
 }
 
+TEST(infill_stands_in_the_cavity_and_grows_into_the_wall) {
+  const Mesh box = Mesh::makeBox(30, 30, 30);
+  HollowOptions o;
+  o.wall = 2;
+  HollowReport plain;
+  hollowShell(box, o, &plain);
+  CHECK(plain.cavities == 1 && plain.infillThickness == 0);
+  const double ring = 900 - 26 * 26;
+  for (InfillKind kind : {InfillKind::Braced, InfillKind::Cubic}) {
+    o.infill = kind;
+    o.infillCell = 8;
+    o.infillThickness = 1.2;
+    HollowReport rep;
+    const Mesh shell = hollowShell(box, o, &rep);
+    CHECK(rep.cavities == 1);  // one open space: the resin drains from all of it
+    CHECK(rep.infillPockets == 0);
+    CHECK(std::fabs(rep.infillThickness - 1.2) < 1e-9);
+    CHECK(rep.voxel <= 0.4 + 1e-9);  // three grid cells across a rod
+    CHECK(shell.volume() < 0);
+    const MeshCheck c = checkMesh(shell);
+    CHECK(c.openEdges == 0 && c.badEdges == 0 && c.flippedEdges == 0);
+    // the rods take a part of the cavity, not all of it
+    CHECK(rep.cavityVolume < plain.cavityVolume * 0.985);
+    CHECK(rep.cavityVolume > plain.cavityVolume * 0.8);
+
+    Mesh all = box;
+    all.append(shell);
+    CHECK(std::fabs(layerArea(all, nullptr, 0.5) - 900) < 9);  // the floor stays solid
+    const double mid = layerArea(all, nullptr, 19.2);  // between the level rods of the cubic lattice
+    CHECK(mid > ring + 5);                 // the posts and braces cross the layer
+    CHECK(mid < ring + 0.25 * 26 * 26);    // and leave most of it open
+    // every part of the lattice rests on what is below it: no layer of it starts in the air
+    IslandSearch is;
+    is.pixel = 0.1;
+    is.minArea = 0.05;
+    CHECK(findLayerIslands(all, 0.1, is).empty());
+  }
+}
+
+TEST(infill_rods_grow_with_a_coarse_grid) {
+  HollowOptions o;
+  o.wall = 2;
+  o.maxCells = 200000;
+  o.infill = InfillKind::Braced;
+  o.infillCell = 10;
+  o.infillThickness = 0.8;
+  HollowReport rep;
+  const Mesh shell = hollowShell(Mesh::makeBox(60, 60, 60), o, &rep);
+  CHECK(rep.voxel > 0.8);
+  CHECK(rep.infillThickness >= 2.5 * rep.voxel - 1e-9);  // not thinner than the grid can hold
+  CHECK(rep.cavities == 1);
+  CHECK(checkMesh(shell).openEdges == 0);
+}
+
 TEST(hole_is_cut_out_of_the_layers) {
   const Mesh box = Mesh::makeBox(20, 20, 20);
   DrainHole hole;
@@ -2828,6 +2882,19 @@ TEST(hollow_gives_the_same_on_any_number_of_threads) {
   const MeshCheck c = checkMesh(r.second);
   CHECK(c.openEdges == 0 && c.badEdges == 0 && c.flippedEdges == 0);
   CHECK(std::fabs(r.first.volume() - r.second.volume()) < std::fabs(r.first.volume()) * 1e-6);
+}
+
+TEST(infill_gives_the_same_on_any_number_of_threads) {
+  const Mesh box = Mesh::makeBox(30, 30, 30);
+  HollowOptions o;
+  o.wall = 2;
+  o.infill = InfillKind::Braced;
+  const auto r = oneAndEight([&] { return hollowShell(box, o); });
+  CHECK(!r.first.empty());
+  bool same = r.first.v.size() == r.second.v.size() && r.first.t.size() == r.second.t.size();
+  for (size_t i = 0; same && i < r.first.v.size(); ++i)
+    same = r.first.v[i].x == r.second.v[i].x && r.first.v[i].y == r.second.v[i].y && r.first.v[i].z == r.second.v[i].z;
+  CHECK(same);
 }
 
 TEST(supports_give_the_same_on_any_number_of_threads) {

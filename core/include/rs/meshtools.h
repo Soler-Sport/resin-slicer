@@ -55,16 +55,29 @@ struct RepairReport {
 // they are: the non-zero fill rule of the slicer already unites them.
 Mesh repairMesh(const Mesh& mesh, RepairReport* report = nullptr, const RepairOptions& options = {});
 
+// A lattice left standing in the cavity and grown into its wall, so that thin walls do not sag or crack. Its open
+// space is one piece in every cavity, so the resin leaves through the same drain hole. Braced: upright posts and
+// braces at 45 degrees between them, every part of it rests on what is below, so it prints without supports.
+// Cubic: rods along the three axes, its level rods hang between the posts as bridges.
+enum class InfillKind { None, Braced, Cubic };
+
 struct HollowOptions {
   double wall = 2.0;     // mm
-  double voxel = 0;      // cell of the working grid, mm; 0 = a third of the wall
+  double voxel = 0;      // cell of the working grid, mm; 0 = a third of the wall (and of the infill rods)
   long long maxCells = 24000000;  // the cell grows when the grid would be larger
+  InfillKind infill = InfillKind::None;
+  double infillCell = 8;         // mm: from post to post
+  double infillThickness = 1.2;  // mm: of the rods, at most 0.45 of the cell
 };
 
 struct HollowReport {
   double voxel = 0;         // the cell really used
   int cavities = 0;
-  double cavityVolume = 0;  // mm³
+  double cavityVolume = 0;  // mm³, without the infill
+  // the rods of the infill really made, mm (0 without): thicker than asked when the grid had to be coarse, as thin
+  // rods would break into bits floating in the cavity
+  double infillThickness = 0;
+  int infillPockets = 0;  // bits of a cavity the infill cut off from the rest; they are made solid, not to trap resin
 };
 
 struct HollowControl {
