@@ -553,6 +553,36 @@ Mesh repairMesh(const Mesh& input, RepairReport* report, const RepairOptions& o)
   return m;
 }
 
+namespace {
+
+// The lattice of an infill: how deep a point lies in its rods (negative: how far out of them), in mm. It repeats
+// every `cell` from `origin`, the middle of the model, so that it sits the same way in the model wherever that is.
+struct Lattice {
+  InfillKind kind = InfillKind::None;
+  double cell = 8, radius = 0.6;
+  Vec3 origin;
+  double depth(const Vec3& p) const {
+    const double L = cell;
+    auto fold = [L](double v) { return std::fabs(v - L * std::round(v / L)); };
+    const double x = p.x - origin.x, y = p.y - origin.y, z = p.z - origin.z;
+    const double fx = fold(x), fy = fold(y);
+    double d = std::hypot(fx, fy);  // the upright posts
+    if (kind == InfillKind::Cubic) {
+      const double fz = fold(z);
+      d = std::min({d, std::hypot(fy, fz), std::hypot(fz, fx)});
+    } else {
+      // the braces: in the upright planes through the posts, both ways at 45 degrees, meeting the posts at every
+      // corner of a cell; the lowest point of each is on a post, so no layer of them starts in the air
+      constexpr double kHalfRoot2 = 0.70710678118654752;
+      d = std::min({d, std::hypot(fy, fold(x - z) * kHalfRoot2), std::hypot(fy, fold(x + z) * kHalfRoot2),
+                    std::hypot(fx, fold(y - z) * kHalfRoot2), std::hypot(fx, fold(y + z) * kHalfRoot2)});
+    }
+    return radius - d;
+  }
+};
+
+}  // namespace
+
 Mesh hollowShell(const Mesh& solid, const HollowOptions& o, HollowReport* report, HollowControl* ctl) {
   if (solid.empty() || o.wall <= 0) return {};
   auto cancelled = [ctl] { return ctl && ctl->cancel; };
@@ -564,8 +594,20 @@ Mesh hollowShell(const Mesh& solid, const HollowOptions& o, HollowReport* report
   const Box box = solid.bounds();
   const Vec3 sz = box.size();
   double h = o.voxel > 0 ? o.voxel : o.wall / 3.0;
+  // the rods of an infill want three cells across them
+  Lattice lattice;
+  if (o.infill != InfillKind::None && o.infillCell > 0 && o.infillThickness > 0) {
+    lattice.kind = o.infill;
+    lattice.cell = o.infillCell;
+    lattice.radius = std::min(o.infillThickness, 0.45 * o.infillCell) / 2;
+    lattice.origin = box.mn + sz * 0.5;
+    h = std::min(h, lattice.radius * 2 / 3);
+  }
+  const bool withLattice = lattice.kind != InfillKind::None;
   const double cells = (sz.x / h + 5) * (sz.y / h + 5) * (sz.z / h + 5);
   if (cells > static_cast<double>(o.maxCells)) h *= std::cbrt(cells / static_cast<double>(o.maxCells)) * 1.02;
+  // on a grid made coarser for the size, thin rods would come apart into bits floating in the cavity
+  if (withLattice) lattice.radius = std::max(lattice.radius, 1.25 * h);
   const int nx = static_cast<int>(std::ceil(sz.x / h)) + 5, ny = static_cast<int>(std::ceil(sz.y / h)) + 5,
             nz = static_cast<int>(std::ceil(sz.z / h)) + 5;
   const Vec3 org{box.mn.x - 2 * h + 0.137 * h, box.mn.y - 2 * h + 0.211 * h, box.mn.z - 2 * h + 0.173 * h};
@@ -739,14 +781,104 @@ Mesh hollowShell(const Mesh& solid, const HollowOptions& o, HollowReport* report
   }
   std::vector<uint32_t>().swap(nearest);
 
-  // the wall ends where the distance equals its thickness: positive inside the cavity. Never exactly zero, so
-  // that every crossing lies strictly inside its edge.
-  auto phi = [&](size_t id) -> float {
-    if (!inside[id]) return static_cast<float>(-o.wall);
-    const float f = dist[id] == kFar ? static_cast<float>(limit - o.wall) : static_cast<float>(dist[id] - o.wall);
-    const float eps = static_cast<float>(1e-4 * h);
-    return std::fabs(f) < eps ? eps : f;
+  // The field the surface follows, kept in `dist` from here on. The wall ends where the distance equals its
+  // thickness: positive inside the cavity. An infill takes its rods out of the cavity, and `inside` is 2 where it
+  // did. Never exactly zero, so that every crossing lies strictly inside its edge.
+  auto pointAt = [&](size_t id) {
+    const int k = static_cast<int>(id / plane);
+    const size_t rest = id - static_cast<size_t>(k) * plane;
+    return point(static_cast<int>(rest % row), static_cast<int>(rest / row), k);
   };
+  parallelFor(total, size_t{1} << 16, [&](size_t begin, size_t end) {
+    const float eps = static_cast<float>(1e-4 * h);
+    for (size_t id = begin; id < end; ++id) {
+      if (!inside[id]) {
+        dist[id] = static_cast<float>(-o.wall);
+        continue;
+      }
+      float f = dist[id] == kFar ? static_cast<float>(limit - o.wall) : static_cast<float>(dist[id] - o.wall);
+      if (std::fabs(f) < eps) f = eps;
+      if (withLattice && f > 0) {
+        const float g = static_cast<float>(-lattice.depth(pointAt(id)));
+        if (g < f) f = std::fabs(g) < eps ? eps : g;
+        if (f < 0) inside[id] = 2;
+      }
+      dist[id] = f;
+    }
+  });
+  if (cancelled()) return {};
+
+  // Where a cavity narrows, the rods may cut a bit of it off from the rest. The resin would stay there, so such a
+  // bit is made solid: every cavity keeps one open space, its largest, and drains as it did without the infill.
+  int pockets = 0;
+  if (withLattice) {
+    std::vector<uint8_t> seen(total, 0);  // 1: of a cavity, looked at; 2: of an open space, looked at; 4: made solid
+    auto cavity = [&](size_t id) { return dist[id] > 0 || inside[id] == 2; };
+    auto open = [&](size_t id) { return dist[id] > 0; };
+    struct Piece {
+      size_t seed, size;
+    };
+    std::vector<Piece> pieces;
+    std::vector<size_t> outer, inner;
+    for (size_t s = 0; s < total; ++s) {
+      if ((seen[s] & 1) || !cavity(s)) continue;
+      if (cancelled()) return {};
+      pieces.clear();
+      seen[s] |= 1;
+      outer.assign(1, s);
+      while (!outer.empty()) {
+        const size_t id = outer.back();
+        outer.pop_back();
+        if (open(id) && !(seen[id] & 2)) {
+          size_t size = 0;
+          seen[id] |= 2;
+          inner.assign(1, id);
+          while (!inner.empty()) {
+            const size_t q = inner.back();
+            inner.pop_back();
+            ++size;
+            for (std::ptrdiff_t st : steps) {
+              const size_t to = static_cast<size_t>(static_cast<std::ptrdiff_t>(q) + st);
+              if (to < total && !(seen[to] & 2) && open(to)) {
+                seen[to] |= 2;
+                inner.push_back(to);
+              }
+            }
+          }
+          pieces.push_back({id, size});
+        }
+        for (std::ptrdiff_t st : steps) {
+          const size_t to = static_cast<size_t>(static_cast<std::ptrdiff_t>(id) + st);
+          if (to < total && !(seen[to] & 1) && cavity(to)) {
+            seen[to] |= 1;
+            outer.push_back(to);
+          }
+        }
+      }
+      if (pieces.size() < 2) continue;
+      size_t keep = 0;
+      for (size_t pi = 1; pi < pieces.size(); ++pi)
+        if (pieces[pi].size > pieces[keep].size) keep = pi;
+      for (size_t pi = 0; pi < pieces.size(); ++pi) {
+        if (pi == keep) continue;
+        pockets += pieces[pi].size >= 8 ? 1 : 0;  // a few points only would be dropped as a tiny pocket anyway
+        seen[pieces[pi].seed] |= 4;
+        inner.assign(1, pieces[pi].seed);
+        while (!inner.empty()) {
+          const size_t q = inner.back();
+          inner.pop_back();
+          for (std::ptrdiff_t st : steps) {
+            const size_t to = static_cast<size_t>(static_cast<std::ptrdiff_t>(q) + st);
+            if (to < total && !(seen[to] & 4) && open(to)) {
+              seen[to] |= 4;
+              inner.push_back(to);
+            }
+          }
+          dist[q] = static_cast<float>(-0.5 * h);
+        }
+      }
+    }
+  }
 
   // marching tetrahedra: six per cell, around its main diagonal. Neighbouring cells split their common face the
   // same way, so the surface closes without any table of cases. A vertex is named by the grid edge it lies on: each
@@ -777,7 +909,7 @@ Mesh hollowShell(const Mesh& solid, const HollowOptions& o, HollowReport* report
           int pos = 0;
           for (int c = 0; c < 8; ++c) {
             ids[c] = at(i + (c & 1), j + ((c >> 1) & 1), k + ((c >> 2) & 1));
-            f[c] = phi(ids[c]);
+            f[c] = dist[ids[c]];
             pos += f[c] > 0 ? 1 : 0;
           }
           if (pos == 0 || pos == 8) continue;
@@ -864,6 +996,8 @@ Mesh hollowShell(const Mesh& solid, const HollowOptions& o, HollowReport* report
   // tiny pockets are not worth a cavity: they could not be drained, and they only cost triangles
   HollowReport rep;
   rep.voxel = h;
+  rep.infillThickness = withLattice ? 2 * lattice.radius : 0;
+  rep.infillPockets = pockets;
   Mesh packed;
   if (!shell.t.empty()) {
     Dsu parts(shell.v.size());

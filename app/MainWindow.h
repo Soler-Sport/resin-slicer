@@ -440,6 +440,8 @@ class MainWindow : public QMainWindow {
   QStackedWidget* toolbars_ = nullptr;
   QDoubleSpinBox *hollowWall_ = nullptr, *holeDiameter_ = nullptr, *holeDepth_ = nullptr;
   QComboBox* hollowDetail_ = nullptr;
+  QComboBox* hollowInfill_ = nullptr;
+  QDoubleSpinBox *hollowInfillCell_ = nullptr, *hollowInfillThickness_ = nullptr;
   QLabel *hollowInfo_ = nullptr, *holeInfo_ = nullptr, *repairInfo_ = nullptr;
   // What the last check found, by mesh; a mesh changed since then has no entry.
   std::map<const rs::Mesh*, std::pair<std::shared_ptr<rs::Mesh>, rs::MeshCheck>> checks_;
