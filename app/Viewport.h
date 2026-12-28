@@ -92,6 +92,10 @@ class Viewport : public QOpenGLWidget, protected QOpenGLFunctions {
   void setClipHeight(double zMm);
   void setLayerHeight(double mm);  // the layer lines drawn on the models
   void setShowLayers(bool on);     // off: no layer lines or steps, the surface as smooth as the mesh
+  // On: with the camera under the plate the rafts fade out, so the bottoms of the models show; from above they come
+  // back. Only the screen: slicing and export take them whole.
+  void setAutoHideRaft(bool on);
+  bool autoHideRaft() const { return autoHideRaft_; }
   // The copying preview: see-through copies of the selected models shifted by each offset (the models' own uploaded
   // meshes, nothing rebuilt); those from `allowed` on are red, past what the film takes. Empty: none.
   void setCopyGhosts(std::vector<rs::Vec3> offsets, int allowed);
@@ -196,9 +200,13 @@ class Viewport : public QOpenGLWidget, protected QOpenGLFunctions {
 
   void rebuild();
   Gpu upload(const std::vector<float>& data);
-  void draw(const Gpu& g, GLenum mode, const QVector4D& color, bool flat);
+  // Both draw the vertices from `first` on, `count` of them (all the rest when negative).
+  void draw(const Gpu& g, GLenum mode, const QVector4D& color, bool flat, int first = 0, int count = -1);
   // Draws a solid in the current shading; `surface` is false for what the overhang colours say nothing about (supports).
-  void drawSolid(const Gpu& g, const QVector4D& color, bool surface = true);
+  void drawSolid(const Gpu& g, const QVector4D& color, bool surface = true, int first = 0, int count = -1);
+  // How much of the rafts is drawn: 1 with the eye above the plate, fading to 0 a little way under it.
+  float raftAlpha() const;
+  bool autoHideRaft_ = true;
   // The move a drag may make towards `wanted` from `last`: all of it, or sliding along what it runs into.
   QVector3D limitMove(const QVector3D& wanted, const QVector3D& last);
   QMatrix4x4 drawMatrix(const ModelItem& it) const;  // the placement to draw a model with, including a running drag

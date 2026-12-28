@@ -807,6 +807,20 @@ void Viewport::setShowLayers(bool on) {
   update();
 }
 
+void Viewport::setAutoHideRaft(bool on) {
+  autoHideRaft_ = on;
+  update();
+}
+
+// The fade follows the height of the eye, not a switch: turning the camera back and forth at the edge of the plate
+// moves it smoothly, nothing blinks. It runs over a few degrees of the turn at any zoom.
+float Viewport::raftAlpha() const {
+  if (!autoHideRaft_) return 1.f;
+  const float fade = std::clamp(dist_ * 0.04f, 2.f, 40.f);  // mm under the plate where the rafts are gone
+  const float t = std::clamp(1.f + eyePos().z() / fade, 0.f, 1.f);
+  return t * t * (3.f - 2.f * t);
+}
+
 void Viewport::setCopyGhosts(std::vector<rs::Vec3> offsets, int allowed) {
   if (offsets.empty() && copyGhosts_.empty()) return;
   copyGhosts_ = std::move(offsets);
@@ -835,8 +849,9 @@ QMatrix4x4 Viewport::projMatrix() const {
   return p;
 }
 
-void Viewport::draw(const Gpu& g, GLenum mode, const QVector4D& color, bool flat) {
-  if (!g.vbo || g.vertices == 0) return;
+void Viewport::draw(const Gpu& g, GLenum mode, const QVector4D& color, bool flat, int first, int count) {
+  const int n = std::min(count < 0 ? g.vertices : count, g.vertices - first);
+  if (!g.vbo || first < 0 || n <= 0) return;
   g.vbo->bind();
   prog_.setUniformValue("color", color);
   prog_.setUniformValue("flatColor", flat ? 1 : 0);
@@ -844,7 +859,7 @@ void Viewport::draw(const Gpu& g, GLenum mode, const QVector4D& color, bool flat
   prog_.enableAttributeArray(1);
   prog_.setAttributeBuffer(0, GL_FLOAT, 0, 3, 6 * sizeof(float));
   prog_.setAttributeBuffer(1, GL_FLOAT, 3 * sizeof(float), 3, 6 * sizeof(float));
-  glDrawArrays(mode, 0, g.vertices);
+  glDrawArrays(mode, first, n);
   g.vbo->release();
 }
 
@@ -915,11 +930,12 @@ std::vector<float> smoothVertices(const rs::Mesh& m) {
 
 }  // namespace
 
-void Viewport::drawSolid(const Gpu& g, const QVector4D& color, bool surface) {
+void Viewport::drawSolid(const Gpu& g, const QVector4D& color, bool surface, int first, int count) {
   const bool lines = polygonMode_ && (shading_ == Shading::Edges || shading_ == Shading::Wire);
   if (shading_ == Shading::Wire && lines) {
     polygonMode_(GL_FRONT_AND_BACK, GL_LINE);
-    draw(g, GL_TRIANGLES, QVector4D(color.toVector3D() * 1.8f, color.w()), true);  // lines need more light than faces
+    // lines need more light than faces
+    draw(g, GL_TRIANGLES, QVector4D(color.toVector3D() * 1.8f, color.w()), true, first, count);
     polygonMode_(GL_FRONT_AND_BACK, GL_FILL);
     return;
   }
@@ -931,14 +947,14 @@ void Viewport::drawSolid(const Gpu& g, const QVector4D& color, bool surface) {
   // the facets are what Detail, the wireframe and the overhang colours are about
   prog_.setUniformValue("faceNormals", light_ == Light::Detail || shading_ == Shading::Overhangs ? 1 : 0);
   prog_.setUniformValue("lit", static_cast<int>(light_));
-  draw(g, GL_TRIANGLES, color, false);
+  draw(g, GL_TRIANGLES, color, false, first, count);
   prog_.setUniformValue("lit", 0);
   prog_.setUniformValue("overhangs", 0);
   prog_.setUniformValue("faceNormals", 0);
   if (lines) {
     glDisable(GL_POLYGON_OFFSET_FILL);
     polygonMode_(GL_FRONT_AND_BACK, GL_LINE);
-    draw(g, GL_TRIANGLES, QVector4D(0.08f, 0.09f, 0.10f, color.w()), true);
+    draw(g, GL_TRIANGLES, QVector4D(0.08f, 0.09f, 0.10f, color.w()), true, first, count);
     polygonMode_(GL_FRONT_AND_BACK, GL_FILL);
   }
 }
@@ -1005,6 +1021,31 @@ void Viewport::paintGL() {
   prog_.setUniformValue("clipZ", 1e9f);
   prog_.setUniformValue("layerH", 0.f);
 
+  // Seen from under the plate the rafts fade out (raftAlpha): the supports are drawn as always and what is left of
+  // the rafts after all the models, see-through and writing no depth, so the bottoms behind them stay whole.
+  const float raftA = raftAlpha();
+  struct RaftDraw {
+    const Gpu* gpu;
+    QMatrix4x4 at;
+    QVector4D color;
+    int first;
+    float clip;
+  };
+  std::vector<RaftDraw> rafts;
+  auto raftVertex = [](const Gpu& g, size_t raftFrom) {  // the first vertex of the raft (triangles come in threes)
+    return static_cast<int>(std::min(raftFrom * 3, static_cast<size_t>(std::max(g.vertices, 0))));
+  };
+  auto drawSupports = [&](const Gpu& g, const QMatrix4x4& at, const QVector4D& color, size_t raftFrom, float clip) {
+    setModel(at);
+    const int raftAt = raftVertex(g, raftFrom);
+    if (raftA >= 1.f || raftAt >= g.vertices) {
+      drawSolid(g, color, false);
+      return;
+    }
+    drawSolid(g, color, false, 0, raftAt);
+    if (raftA > 0.f) rafts.push_back({&g, at, QVector4D(color.toVector3D(), color.w() * raftA), raftAt, clip});
+  };
+
   // every plate, the current one with a bright border; the models of the others are drawn lighter and can't be
   // picked until their plate is clicked
   const int cur = scene_->currentPlate();
@@ -1043,8 +1084,7 @@ void Viewport::paintGL() {
       if (sup == baseGpu_.end()) continue;
       QMatrix4x4 at = shift;
       at.translate(static_cast<float>(m.supportShift.x), static_cast<float>(m.supportShift.y), 0.f);
-      setModel(at);
-      drawSolid(sup->second.gpu, QVector4D(0.33f, 0.36f, 0.38f, 1.f), false);
+      drawSupports(sup->second.gpu, at, QVector4D(0.33f, 0.36f, 0.38f, 1.f), m.supportRaftFrom, 1e9f);
     }
   }
   setModel(QMatrix4x4());
@@ -1081,11 +1121,23 @@ void Viewport::paintGL() {
     if (const Gpu* sup = lv ? (lv->gpu.vbo ? &lv->gpu : nullptr) : supportGpu(it); sup) {
       QVector4D sc = it.selected ? QVector4D(0.36f, 0.62f, 0.86f, 1.f) : QVector4D(0.42f, 0.46f, 0.48f, 1.f);
       if (xray_) sc.setW(0.35f);
-      setModel(lv ? drawMatrix(it) * lv->toModel : supportMatrix(it));
       prog_.setUniformValue("layerH", 0.f);  // the layers are what the model is about, not the supports
-      drawSolid(*sup, sc, false);
+      drawSupports(*sup, lv ? drawMatrix(it) * lv->toModel : supportMatrix(it), sc,
+                   (lv ? *lv->set : *it.supports).viewRaftFrom(), clipZ_);
       prog_.setUniformValue("layerH", layerH);
     }
+  }
+  if (!rafts.empty()) {
+    prog_.setUniformValue("layerH", 0.f);
+    glDepthMask(GL_FALSE);
+    for (const RaftDraw& r : rafts) {
+      setModel(r.at);
+      prog_.setUniformValue("clipZ", r.clip);
+      drawSolid(*r.gpu, r.color, false, r.first);
+    }
+    prog_.setUniformValue("clipZ", clipZ_);
+    prog_.setUniformValue("layerH", layerH);
+    glDepthMask(seeThrough ? GL_FALSE : GL_TRUE);
   }
   if (seeThrough) glDepthMask(GL_TRUE);
   if (!copyGhosts_.empty()) {
@@ -1231,7 +1283,9 @@ void Viewport::paintGL() {
         const LiveSupport* lv = liveOf(i);
         if (const Gpu* sup = lv ? (lv->gpu.vbo ? &lv->gpu : nullptr) : supportGpu(it); sup) {
           setModel(lv ? drawMatrix(it) * lv->toModel : supportMatrix(it));
-          draw(*sup, GL_TRIANGLES, QVector4D(1, 1, 1, 1), true);
+          // a raft faded more than half way has no section either
+          const int n = raftA >= 0.5f ? -1 : raftVertex(*sup, (lv ? *lv->set : *it.supports).viewRaftFrom());
+          draw(*sup, GL_TRIANGLES, QVector4D(1, 1, 1, 1), true, 0, n);
         }
       }
     }

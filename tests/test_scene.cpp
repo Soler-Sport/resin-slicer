@@ -450,6 +450,31 @@ TEST(removing_plates) {
   CHECK(s.plateCount() == 2);
 }
 
+TEST(raft_comes_last_in_the_view_mesh) {
+  Scene s;
+  const int i = addBox(s, 10);
+  s.pushUndo();
+  s.at(i).lift = 5;
+  s.touch(i);
+  const rs::SupportCatalog cat = rs::defaultSupportCatalog();
+  SupportSet set;
+  set.supports = rs::autoSupport(s.at(i).world(), *cat.preset("asp0"), cat, 0.05, &set.report);
+  set.mesh = supportSetMesh(set);
+  CHECK(!set.supports.empty());
+  const size_t bare = set.viewMesh()->t.size();
+  CHECK(bare > 0 && set.viewRaftFrom() == bare);  // no raft: nothing to leave out
+
+  const rs::Box b = s.at(i).box;
+  set.raft = true;
+  set.footprint = {{b.mn.x, b.mn.y}, {b.mx.x, b.mn.y}, {b.mx.x, b.mx.y}, {b.mn.x, b.mx.y}};
+  set.mesh = supportSetMesh(set);  // a new mesh: the screen one is made anew, the raft after the supports
+  CHECK(set.viewMesh()->t.size() > bare && set.viewRaftFrom() == bare);
+
+  SupportSet::view = SupportSet::ViewNoRaft;  // shown without it: there is none to leave out
+  CHECK(set.viewRaftFrom() == set.viewMesh()->t.size() && set.viewMesh()->t.size() == bare);
+  SupportSet::view = SupportSet::ViewAll;
+}
+
 TEST(supports_follow_their_model) {
   Scene s;
   const int i = addBox(s, 10);

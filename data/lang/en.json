@@ -1226,6 +1226,7 @@
  "view.fitAll": "Show all models",
  "view.fitAll.tip": "Show all models (Ctrl+Space)",
  "view.front": "Front",
+ "view.hideRaftBelow": "Hide the raft when looking from below",
  "view.hideSelected": "Hide selected",
  "view.isometric": "Isometric",
  "view.isometric.tip": "Isometric view (Shift+I)",

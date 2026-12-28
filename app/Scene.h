@@ -45,18 +45,23 @@ struct SupportSet {
   // The same supports rounder, for the screen (what is sliced and exported stays the low-poly `mesh`). Built when
   // first asked for and again when `mesh` has been replaced: copies of a set may carry a stale one.
   std::shared_ptr<rs::Mesh> viewMesh() const;
+  // Where the raft begins in viewMesh(): its triangles come last (all of them count when there is none), so the screen
+  // can leave it out without another mesh.
+  size_t viewRaftFrom() const;
   // What the screen shows of every set (SupportView); slicing and export always take all of `mesh`.
   enum SupportView { ViewAll, ViewNoRaft, ViewTipsBases, ViewTips, ViewTipsMiddles, ViewContacts, ViewLines };
   static inline int view = ViewAll;
 
  private:
   mutable int viewMade_ = ViewAll;
+  mutable size_t viewRaftFrom_ = 0;
   mutable std::shared_ptr<rs::Mesh> view_;
   mutable std::weak_ptr<rs::Mesh> viewOf_;
 };
 
-// The mesh of a set: its supports and, when there is one, its raft.
-std::shared_ptr<rs::Mesh> supportSetMesh(const SupportSet& set, int segments = 10, int view = SupportSet::ViewAll);
+// The mesh of a set: its supports and, when there is one, its raft (appended last; raftFrom gets its first triangle).
+std::shared_ptr<rs::Mesh> supportSetMesh(const SupportSet& set, int segments = 10, int view = SupportSet::ViewAll,
+                                         size_t* raftFrom = nullptr);
 unsigned supportViewParts(int view);  // the rs::kPart* flags a SupportView draws
 
 std::uint64_t newModelId();  // never 0, never repeated in this run
@@ -342,6 +347,7 @@ class Scene : public QObject {
     std::shared_ptr<rs::Mesh> supports;  // drawn shifted by supportShift
     rs::Vec3 supportShift;
     std::shared_ptr<rs::Mesh> holes;     // drawn with the placement of the model
+    size_t supportRaftFrom = 0;          // the first triangle of the raft in `supports`
   };
   std::vector<PlacedModel> plateModels(int p) const;
   // The visible models of plate p in world coordinates, and their names (the file names with `fileNames`).
