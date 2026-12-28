@@ -2076,6 +2076,17 @@ void MainWindow::buildCommands() {
     }, false, true);
     layersAct->setChecked(layers);
 
+    const bool hideRaft = appSettings().value("view/hideRaftBelow", true).toBool();
+    view_->setAutoHideRaft(hideRaft);
+    QAction* raftAct = addCmd(mView, gView, "view.hideRaftBelow", u8("view.hideRaftBelow"), "", [this] {
+      const bool on = !view_->autoHideRaft();
+      view_->setAutoHideRaft(on);
+      for (const Cmd& c : cmds_)
+        if (c.id == "view.hideRaftBelow") c.act->setChecked(on);
+      appSettings().setValue("view/hideRaftBelow", on);
+    }, false, true);
+    raftAct->setChecked(hideRaft);
+
     const bool free = appSettings().value("view/freeOverlap", true).toBool();
     view_->setFreeOverlap(free);
     overlapBtn_->setChecked(free);

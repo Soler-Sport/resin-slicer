@@ -288,7 +288,8 @@ std::vector<Scene::PlacedModel> Scene::plateModels(int p) const {
   for (const ItemState& st : plateItems(p)) {
     const SupportSet* sup = st.supports.get();
     r.push_back({st.base, st.pl, st.visible, sup ? sup->viewMesh() : nullptr,
-                 sup ? rs::Vec3{st.pl.position.x - sup->x, st.pl.position.y - sup->y, 0} : rs::Vec3{}, st.holeMesh});
+                 sup ? rs::Vec3{st.pl.position.x - sup->x, st.pl.position.y - sup->y, 0} : rs::Vec3{}, st.holeMesh,
+                 sup ? sup->viewRaftFrom() : 0});
   }
   return r;
 }
@@ -1303,11 +1304,16 @@ std::vector<rs::Support> Scene::supportsWorld(int i) const {
 
 std::shared_ptr<rs::Mesh> SupportSet::viewMesh() const {
   if (!view_ || viewOf_.lock() != mesh || viewMade_ != view) {
-    view_ = supportSetMesh(*this, rs::kSupportViewSegments, view);
+    view_ = supportSetMesh(*this, rs::kSupportViewSegments, view, &viewRaftFrom_);
     viewOf_ = mesh;
     viewMade_ = view;
   }
   return view_;
+}
+
+size_t SupportSet::viewRaftFrom() const {
+  const std::shared_ptr<rs::Mesh> m = viewMesh();
+  return m ? std::min(viewRaftFrom_, m->t.size()) : 0;
 }
 
 unsigned supportViewParts(int view) {
@@ -1316,8 +1322,9 @@ unsigned supportViewParts(int view) {
   return view >= 0 && view < static_cast<int>(std::size(kParts)) ? kParts[view] : rs::kPartSolid;
 }
 
-std::shared_ptr<rs::Mesh> supportSetMesh(const SupportSet& s, int segments, int view) {
+std::shared_ptr<rs::Mesh> supportSetMesh(const SupportSet& s, int segments, int view, size_t* raftFrom) {
   auto m = std::make_shared<rs::Mesh>(rs::supportMesh(s.supports, segments, supportViewParts(view)));
+  if (raftFrom) *raftFrom = m->t.size();
   if (s.raft && view == SupportSet::ViewAll)
     m->append(rs::makeRaft(s.supports, s.footprint, {s.raftThickness, s.raftMargin, static_cast<rs::RaftShape>(s.raftShape)}));
   return m;

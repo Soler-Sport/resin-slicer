@@ -1237,6 +1237,7 @@
  "view.fitAll": "Показать все модели",
  "view.fitAll.tip": "Показать все модели (Ctrl+Пробел)",
  "view.front": "Спереди",
+ "view.hideRaftBelow": "Скрывать подложку при взгляде снизу",
  "view.hideSelected": "Скрыть выбранные",
  "view.isometric": "Изометрия",
  "view.isometric.tip": "Изометрический вид (Shift+I)",
