@@ -294,6 +294,14 @@ class MainWindow : public QMainWindow {
   QWidget* buildRepairToolbar();
   QWidget* buildRepairPage(QWidget* header);
   QWidget* buildHollowPage();
+  rs::HollowOptions hollowInfillOptions() const;  // the infill the hollowing panel asks for (the wall left default)
+  // The infill presets (light, medium, strong), listed as the support presets are; their steps and rods are edited
+  // in a window of their own and kept in the settings.
+  void loadInfillPresets();
+  void refreshInfillPresetList();
+  void pickInfillPreset(int i);
+  void infillPresetSettings(int i);
+  void syncInfillFields();  // what the kind of the infill uses, and the lowest height step of the braces
   QWidget* buildHolePage();
   void setPanel(ToolPanel p);
   void togglePanel(ToolPanel p);
@@ -443,7 +451,14 @@ class MainWindow : public QMainWindow {
   QDoubleSpinBox *hollowWall_ = nullptr, *holeDiameter_ = nullptr, *holeDepth_ = nullptr;
   QComboBox* hollowDetail_ = nullptr;
   QComboBox* hollowInfill_ = nullptr;
-  QDoubleSpinBox *hollowInfillCell_ = nullptr, *hollowInfillThickness_ = nullptr;
+  QListWidget* infillPresetList_ = nullptr;  // the infill presets, as the support presets are listed
+  QDialog* infillPresetDlg_ = nullptr;       // the steps and rods of the chosen preset
+  rs::HollowOptions infillPresets_[3];       // light, medium, strong: their steps and rods, as edited
+  int infillPreset_ = 1;                     // the one chosen
+  // the fields of the preset window
+  QDoubleSpinBox *hollowInfillCell_ = nullptr, *hollowInfillCellZ_ = nullptr, *hollowInfillThickness_ = nullptr,
+                 *hollowInfillBraceThickness_ = nullptr;
+  QLabel* hollowInfillBraceLabel_ = nullptr;
   QLabel *hollowInfo_ = nullptr, *holeInfo_ = nullptr, *repairInfo_ = nullptr;
   // What the last check found, by mesh; a mesh changed since then has no entry.
   std::map<const rs::Mesh*, std::pair<std::shared_ptr<rs::Mesh>, rs::MeshCheck>> checks_;

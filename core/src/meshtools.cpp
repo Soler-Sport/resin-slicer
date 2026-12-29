@@ -556,32 +556,64 @@ Mesh repairMesh(const Mesh& input, RepairReport* report, const RepairOptions& o)
 namespace {
 
 // The lattice of an infill: how deep a point lies in its rods (negative: how far out of them), in mm. It repeats
-// every `cell` from `origin`, the middle of the model, so that it sits the same way in the model wherever that is.
+// every `cell` across and every `cellZ` up from `origin`, the middle of the model, so that it sits the same way in
+// the model wherever that is. `post` and `brace` are the radii of the upright posts and of the other rods.
 struct Lattice {
   InfillKind kind = InfillKind::None;
-  double cell = 8, radius = 0.6;
+  double cell = 8, cellZ = 8, post = 0.6, brace = 0.6;
   Vec3 origin;
   double depth(const Vec3& p) const {
-    const double L = cell;
-    auto fold = [L](double v) { return std::fabs(v - L * std::round(v / L)); };
+    auto fold = [](double v, double period) { return std::fabs(v - period * std::round(v / period)); };
+    const double L = cell, Lz = cellZ;
     const double x = p.x - origin.x, y = p.y - origin.y, z = p.z - origin.z;
-    const double fx = fold(x), fy = fold(y);
-    double d = std::hypot(fx, fy);  // the upright posts
+    const double fx = fold(x, L), fy = fold(y, L);
+    const double posts = post - std::hypot(fx, fy);  // the upright posts
+    double d = kFarOut;
     if (kind == InfillKind::Cubic) {
-      const double fz = fold(z);
-      d = std::min({d, std::hypot(fy, fz), std::hypot(fz, fx)});
-    } else {
-      // the braces: in the upright planes through the posts, both ways at 45 degrees, meeting the posts at every
-      // corner of a cell; the lowest point of each is on a post, so no layer of them starts in the air
-      constexpr double kHalfRoot2 = 0.70710678118654752;
-      d = std::min({d, std::hypot(fy, fold(x - z) * kHalfRoot2), std::hypot(fy, fold(x + z) * kHalfRoot2),
-                    std::hypot(fx, fold(y - z) * kHalfRoot2), std::hypot(fx, fold(y + z) * kHalfRoot2)});
+      const double fz = fold(z, Lz);
+      d = std::min(std::hypot(fy, fz), std::hypot(fz, fx));
+    } else if (kind == InfillKind::Braced) {
+      // the braces: in the upright planes through the posts, both ways, from every node (a post at a level, every
+      // `cell` across and `cellZ` up) to the next one up on the neighbouring post; the lowest point of each is on a
+      // post, so no layer of them starts in the air. The lines s*Lz - z*L = k*L*Lz, s along the plane, measured
+      // across: by the length of (L, Lz).
+      const double period = L * Lz, across = std::hypot(L, Lz);
+      auto line = [&](double u) { return fold(u, period) / across; };
+      d = std::min({std::hypot(fy, line(x * Lz - z * L)), std::hypot(fy, line(x * Lz + z * L)),
+                    std::hypot(fx, line(y * Lz - z * L)), std::hypot(fx, line(y * Lz + z * L))});
     }
-    return radius - d;
+    return std::max(posts, brace - d);
   }
+  static constexpr double kFarOut = 1e30;
 };
 
+struct PresetRods {
+  double cell, cellZ, post, brace;
+};
+// light: few thin rods; medium: as the infill always was; strong: dense and thick
+constexpr PresetRods kPresets[3] = {{10, 10, 1.0, 0.8}, {8, 8, 1.2, 1.2}, {6, 6, 1.6, 1.4}};
+
 }  // namespace
+
+void applyInfillPreset(HollowOptions& o, InfillPreset preset) {
+  const int i = static_cast<int>(preset);
+  if (i < 0 || i > 2) return;
+  o.infillCell = kPresets[i].cell;
+  o.infillCellZ = kPresets[i].cellZ;
+  o.infillThickness = kPresets[i].post;
+  o.infillBraceThickness = kPresets[i].brace;
+}
+
+InfillPreset infillPresetOf(const HollowOptions& o) {
+  auto same = [](double a, double b) { return std::fabs(a - b) < 1e-6; };
+  const double cellZ = o.infillCellZ > 0 ? o.infillCellZ : o.infillCell;
+  const double brace = o.infillBraceThickness > 0 ? o.infillBraceThickness : o.infillThickness;
+  for (int i = 0; i < 3; ++i)
+    if (same(o.infillCell, kPresets[i].cell) && same(cellZ, kPresets[i].cellZ) &&
+        same(o.infillThickness, kPresets[i].post) && same(brace, kPresets[i].brace))
+      return static_cast<InfillPreset>(i);
+  return InfillPreset::Custom;
+}
 
 Mesh hollowShell(const Mesh& solid, const HollowOptions& o, HollowReport* report, HollowControl* ctl) {
   if (solid.empty() || o.wall <= 0) return {};
@@ -599,15 +631,25 @@ Mesh hollowShell(const Mesh& solid, const HollowOptions& o, HollowReport* report
   if (o.infill != InfillKind::None && o.infillCell > 0 && o.infillThickness > 0) {
     lattice.kind = o.infill;
     lattice.cell = o.infillCell;
-    lattice.radius = std::min(o.infillThickness, 0.45 * o.infillCell) / 2;
+    lattice.cellZ = o.infillCellZ > 0 ? o.infillCellZ : o.infillCell;
+    // braces lower than 45 degrees would hang in the air
+    if (lattice.kind == InfillKind::Braced) lattice.cellZ = std::max(lattice.cellZ, lattice.cell);
+    lattice.post = std::min(o.infillThickness, 0.45 * lattice.cell) / 2;
+    const double brace = o.infillBraceThickness > 0 ? o.infillBraceThickness : o.infillThickness;
+    lattice.brace = lattice.kind == InfillKind::Posts
+                        ? lattice.post
+                        : std::min(brace, 0.45 * std::min(lattice.cell, lattice.cellZ)) / 2;
     lattice.origin = box.mn + sz * 0.5;
-    h = std::min(h, lattice.radius * 2 / 3);
+    h = std::min(h, std::min(lattice.post, lattice.brace) * 2 / 3);
   }
   const bool withLattice = lattice.kind != InfillKind::None;
   const double cells = (sz.x / h + 5) * (sz.y / h + 5) * (sz.z / h + 5);
   if (cells > static_cast<double>(o.maxCells)) h *= std::cbrt(cells / static_cast<double>(o.maxCells)) * 1.02;
   // on a grid made coarser for the size, thin rods would come apart into bits floating in the cavity
-  if (withLattice) lattice.radius = std::max(lattice.radius, 1.25 * h);
+  if (withLattice) {
+    lattice.post = std::max(lattice.post, 1.25 * h);
+    lattice.brace = std::max(lattice.brace, 1.25 * h);
+  }
   const int nx = static_cast<int>(std::ceil(sz.x / h)) + 5, ny = static_cast<int>(std::ceil(sz.y / h)) + 5,
             nz = static_cast<int>(std::ceil(sz.z / h)) + 5;
   const Vec3 org{box.mn.x - 2 * h + 0.137 * h, box.mn.y - 2 * h + 0.211 * h, box.mn.z - 2 * h + 0.173 * h};
@@ -996,7 +1038,8 @@ Mesh hollowShell(const Mesh& solid, const HollowOptions& o, HollowReport* report
   // tiny pockets are not worth a cavity: they could not be drained, and they only cost triangles
   HollowReport rep;
   rep.voxel = h;
-  rep.infillThickness = withLattice ? 2 * lattice.radius : 0;
+  rep.infillThickness = withLattice ? 2 * lattice.post : 0;
+  rep.infillBraceThickness = withLattice && lattice.kind != InfillKind::Posts ? 2 * lattice.brace : 0;
   rep.infillPockets = pockets;
   Mesh packed;
   if (!shell.t.empty()) {
