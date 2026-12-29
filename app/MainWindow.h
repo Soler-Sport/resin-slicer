@@ -293,6 +293,7 @@ class MainWindow : public QMainWindow {
   QWidget* buildRepairToolbar();
   QWidget* buildRepairPage(QWidget* header);
   QWidget* buildHollowPage();
+  rs::HollowOptions hollowInfillOptions() const;  // the infill the hollowing panel asks for (the wall left default)
   QWidget* buildHolePage();
   void setPanel(ToolPanel p);
   void togglePanel(ToolPanel p);
@@ -440,8 +441,10 @@ class MainWindow : public QMainWindow {
   QStackedWidget* toolbars_ = nullptr;
   QDoubleSpinBox *hollowWall_ = nullptr, *holeDiameter_ = nullptr, *holeDepth_ = nullptr;
   QComboBox* hollowDetail_ = nullptr;
-  QComboBox* hollowInfill_ = nullptr;
-  QDoubleSpinBox *hollowInfillCell_ = nullptr, *hollowInfillThickness_ = nullptr;
+  QComboBox *hollowInfill_ = nullptr, *hollowInfillPreset_ = nullptr;
+  QDoubleSpinBox *hollowInfillCell_ = nullptr, *hollowInfillCellZ_ = nullptr, *hollowInfillThickness_ = nullptr,
+                 *hollowInfillBraceThickness_ = nullptr;
+  QLabel* hollowInfillBraceLabel_ = nullptr;
   QLabel *hollowInfo_ = nullptr, *holeInfo_ = nullptr, *repairInfo_ = nullptr;
   // What the last check found, by mesh; a mesh changed since then has no entry.
   std::map<const rs::Mesh*, std::pair<std::shared_ptr<rs::Mesh>, rs::MeshCheck>> checks_;

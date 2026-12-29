@@ -4253,6 +4253,16 @@ QWidget* MainWindow::buildRepairPage(QWidget* header) {
   return page;
 }
 
+rs::HollowOptions MainWindow::hollowInfillOptions() const {
+  rs::HollowOptions o;
+  o.infill = static_cast<rs::InfillKind>(hollowInfill_->currentData().toInt());
+  o.infillCell = hollowInfillCell_->value();
+  o.infillCellZ = hollowInfillCellZ_->value();
+  o.infillThickness = hollowInfillThickness_->value();
+  o.infillBraceThickness = hollowInfillBraceThickness_->value();
+  return o;
+}
+
 QWidget* MainWindow::buildHollowPage() {
   auto* page = new QWidget;
   auto* f = new QVBoxLayout(page);
@@ -4280,39 +4290,95 @@ QWidget* MainWindow::buildHollowPage() {
   hollowInfill_->addItem(u8("hollow.infill.none"), static_cast<int>(rs::InfillKind::None));
   hollowInfill_->addItem(u8("hollow.infill.braced"), static_cast<int>(rs::InfillKind::Braced));
   hollowInfill_->addItem(u8("hollow.infill.cubic"), static_cast<int>(rs::InfillKind::Cubic));
+  hollowInfill_->addItem(u8("hollow.infill.posts"), static_cast<int>(rs::InfillKind::Posts));
   hollowInfill_->setCurrentIndex(std::max(
       0, hollowInfill_->findData(appSettings().value("hollow/infill", static_cast<int>(rs::InfillKind::Braced)).toInt())));
   hollowInfill_->setToolTip(u8("hollow.infill.tip"));
   ir->addWidget(hollowInfill_, 1);
   f->addLayout(ir);
-  auto* cr = new QHBoxLayout;
-  cr->addWidget(new QLabel(u8("hollow.infillCell")));
-  hollowInfillCell_ = dspin(3, 50, 0.5, 1, u8("unit.mm"));
-  hollowInfillCell_->setValue(appSettings().value("hollow/infillCell", 8.0).toDouble());
-  hollowInfillCell_->setToolTip(u8("hollow.infillCell.tip"));
-  cr->addWidget(hollowInfillCell_, 1);
-  f->addLayout(cr);
-  auto* tr = new QHBoxLayout;
-  tr->addWidget(new QLabel(u8("hollow.infillThickness")));
-  hollowInfillThickness_ = dspin(0.5, 10, 0.1, 1, u8("unit.mm"));
-  hollowInfillThickness_->setValue(appSettings().value("hollow/infillThickness", 1.2).toDouble());
-  hollowInfillThickness_->setToolTip(u8("hollow.infillThickness.tip"));
-  tr->addWidget(hollowInfillThickness_, 1);
-  f->addLayout(tr);
+  auto* pr = new QHBoxLayout;
+  pr->addWidget(new QLabel(u8("hollow.infillPreset")));
+  hollowInfillPreset_ = new QComboBox;
+  hollowInfillPreset_->addItem(u8("hollow.infillPreset.light"), static_cast<int>(rs::InfillPreset::Light));
+  hollowInfillPreset_->addItem(u8("hollow.infillPreset.medium"), static_cast<int>(rs::InfillPreset::Medium));
+  hollowInfillPreset_->addItem(u8("hollow.infillPreset.strong"), static_cast<int>(rs::InfillPreset::Strong));
+  hollowInfillPreset_->addItem(u8("hollow.infillPreset.custom"), static_cast<int>(rs::InfillPreset::Custom));
+  hollowInfillPreset_->setToolTip(u8("hollow.infillPreset.tip"));
+  pr->addWidget(hollowInfillPreset_, 1);
+  f->addLayout(pr);
+  // a row: a label and a spin box of millimetres
+  auto mmRow = [&](const char* label, double lo, double hi, double step, const char* key, double fallback,
+                   const char* tip, QLabel** labelOut = nullptr) {
+    auto* row = new QHBoxLayout;
+    auto* l = new QLabel(u8(label));
+    if (labelOut) *labelOut = l;
+    row->addWidget(l);
+    QDoubleSpinBox* s = dspin(lo, hi, step, 1, u8("unit.mm"));
+    s->setValue(appSettings().value(key, fallback).toDouble());
+    s->setToolTip(u8(tip));
+    row->addWidget(s, 1);
+    f->addLayout(row);
+    return s;
+  };
+  hollowInfillCell_ = mmRow("hollow.infillCell", 3, 50, 0.5, "hollow/infillCell", 8.0, "hollow.infillCell.tip");
+  hollowInfillCellZ_ = mmRow("hollow.infillCellZ", 3, 50, 0.5, "hollow/infillCellZ", 8.0, "hollow.infillCellZ.tip");
+  hollowInfillThickness_ =
+      mmRow("hollow.infillThickness", 0.5, 10, 0.1, "hollow/infillThickness", 1.2, "hollow.infillThickness.tip");
+  hollowInfillBraceThickness_ = mmRow("hollow.infillBraceThickness", 0.5, 10, 0.1, "hollow/infillBraceThickness", 1.2,
+                                      "hollow.infillBraceThickness.tip", &hollowInfillBraceLabel_);
+  // What is in use for the kind, the lowest height step of the braces (45 degrees) and the preset the fields match.
   auto syncInfill = [this] {
-    const bool on = hollowInfill_->currentData().toInt() != static_cast<int>(rs::InfillKind::None);
+    const auto kind = static_cast<rs::InfillKind>(hollowInfill_->currentData().toInt());
+    const bool on = kind != rs::InfillKind::None, rods = on && kind != rs::InfillKind::Posts;
+    hollowInfillPreset_->setEnabled(on);
     hollowInfillCell_->setEnabled(on);
+    hollowInfillCellZ_->setEnabled(rods);
     hollowInfillThickness_->setEnabled(on);
+    hollowInfillBraceThickness_->setEnabled(rods);
+    hollowInfillBraceLabel_->setText(
+        u8(kind == rs::InfillKind::Cubic ? "hollow.infillBarThickness" : "hollow.infillBraceThickness"));
+    {
+      const QSignalBlocker block(hollowInfillCellZ_);
+      hollowInfillCellZ_->setMinimum(kind == rs::InfillKind::Braced ? hollowInfillCell_->value() : 3.0);
+    }
+    appSettings().setValue("hollow/infillCellZ", hollowInfillCellZ_->value());  // the minimum may have raised it
+    const QSignalBlocker block(hollowInfillPreset_);
+    hollowInfillPreset_->setCurrentIndex(
+        std::max(0, hollowInfillPreset_->findData(static_cast<int>(rs::infillPresetOf(hollowInfillOptions())))));
   };
   syncInfill();
   connect(hollowInfill_, qOverload<int>(&QComboBox::currentIndexChanged), this, [this, syncInfill](int) {
     appSettings().setValue("hollow/infill", hollowInfill_->currentData().toInt());
     syncInfill();
   });
-  connect(hollowInfillCell_, qOverload<double>(&QDoubleSpinBox::valueChanged), this,
-          [](double v) { appSettings().setValue("hollow/infillCell", v); });
-  connect(hollowInfillThickness_, qOverload<double>(&QDoubleSpinBox::valueChanged), this,
-          [](double v) { appSettings().setValue("hollow/infillThickness", v); });
+  connect(hollowInfillPreset_, qOverload<int>(&QComboBox::currentIndexChanged), this, [this, syncInfill](int) {
+    const auto preset = static_cast<rs::InfillPreset>(hollowInfillPreset_->currentData().toInt());
+    if (preset == rs::InfillPreset::Custom) return;  // the fields stay as they are, for the user to change
+    rs::HollowOptions o;
+    rs::applyInfillPreset(o, preset);
+    const std::pair<QDoubleSpinBox*, double> fields[] = {{hollowInfillCell_, o.infillCell},
+                                                          {hollowInfillCellZ_, o.infillCellZ},
+                                                          {hollowInfillThickness_, o.infillThickness},
+                                                          {hollowInfillBraceThickness_, o.infillBraceThickness}};
+    for (const auto& [spin, value] : fields) {
+      const QSignalBlocker block(spin);
+      if (spin == hollowInfillCellZ_) spin->setMinimum(3.0);  // syncInfill sets it again for the new cell
+      spin->setValue(value);
+    }
+    appSettings().setValue("hollow/infillCell", hollowInfillCell_->value());
+    appSettings().setValue("hollow/infillThickness", hollowInfillThickness_->value());
+    appSettings().setValue("hollow/infillBraceThickness", hollowInfillBraceThickness_->value());
+    syncInfill();
+  });
+  const std::pair<QDoubleSpinBox*, const char*> keys[] = {{hollowInfillCell_, "hollow/infillCell"},
+                                                          {hollowInfillCellZ_, "hollow/infillCellZ"},
+                                                          {hollowInfillThickness_, "hollow/infillThickness"},
+                                                          {hollowInfillBraceThickness_, "hollow/infillBraceThickness"}};
+  for (const auto& [spin, key] : keys)
+    connect(spin, qOverload<double>(&QDoubleSpinBox::valueChanged), this, [key = key, syncInfill](double v) {
+      appSettings().setValue(key, v);
+      syncInfill();
+    });
   auto* run = new QPushButton(u8("hollow.makeButton"));
   run->setObjectName("primary");
   run->setMinimumHeight(30);
@@ -4613,9 +4679,12 @@ void MainWindow::runMeshJob(MeshAction action, const rs::RepairOptions& options,
     } else {
       job->hollowOptions.wall = hollowWall_->value();
       job->hollowOptions.voxel = hollowWall_->value() / hollowDetail_->currentData().toDouble();
-      job->hollowOptions.infill = static_cast<rs::InfillKind>(hollowInfill_->currentData().toInt());
-      job->hollowOptions.infillCell = hollowInfillCell_->value();
-      job->hollowOptions.infillThickness = hollowInfillThickness_->value();
+      const rs::HollowOptions infill = hollowInfillOptions();
+      job->hollowOptions.infill = infill.infill;
+      job->hollowOptions.infillCell = infill.infillCell;
+      job->hollowOptions.infillCellZ = infill.infillCellZ;
+      job->hollowOptions.infillThickness = infill.infillThickness;
+      job->hollowOptions.infillBraceThickness = infill.infillBraceThickness;
     }
   }
   for (int i : rows) {
@@ -4767,8 +4836,10 @@ void MainWindow::meshTick() {
       repaired += t.repair.holesFilled + t.repair.facesFlipped + t.repair.shellsTurned > 0 ? 1 : 0;
       if (!t.result) continue;
       pockets += t.hollow.infillPockets;
-      if (t.hollow.infillThickness > job->hollowOptions.infillThickness + 1e-6)
-        thicker = std::max(thicker, t.hollow.infillThickness);
+      const rs::HollowOptions& asked = job->hollowOptions;
+      if (t.hollow.infillThickness > asked.infillThickness + 1e-6) thicker = std::max(thicker, t.hollow.infillThickness);
+      const double askedBrace = asked.infillBraceThickness > 0 ? asked.infillBraceThickness : asked.infillThickness;
+      if (t.hollow.infillBraceThickness > askedBrace + 1e-6) thicker = std::max(thicker, t.hollow.infillBraceThickness);
     }
     if (made) lines << u8("hollow.done").arg(cavity / 1000.0, 0, 'f', 1);
     if (thicker > 0) lines << u8("hollow.infillThicker").arg(thicker, 0, 'f', 1);
