@@ -141,7 +141,7 @@ TEST(primitives_are_closed_with_the_right_volume) {
   };
   const double R = 20, r = 5;  // torus: outer diameter 50 = 2 * (R + r), tube diameter 10
   const Case cases[] = {
-      {PrimitiveKind::Box, 20, 30, 40, 20.0 * 30 * 40, 1e-9},
+      {PrimitiveKind::Cube, 20, 30, 40, 20.0 * 30 * 40, 1e-9},
       {PrimitiveKind::Cylinder, 20, 20, 30, pi * 100 * 30, 0.001},
       {PrimitiveKind::Cone, 20, 20, 30, pi * 100 * 30 / 3, 0.001},
       {PrimitiveKind::Pyramid, 20, 30, 40, 20.0 * 30 * 40 / 3, 1e-9},
