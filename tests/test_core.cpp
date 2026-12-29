@@ -2679,7 +2679,7 @@ TEST(infill_stands_in_the_cavity_and_grows_into_the_wall) {
   hollowShell(box, o, &plain);
   CHECK(plain.cavities == 1 && plain.infillThickness == 0);
   const double ring = 900 - 26 * 26;
-  for (InfillKind kind : {InfillKind::Braced, InfillKind::Cubic}) {
+  for (InfillKind kind : {InfillKind::Braced, InfillKind::Cubic, InfillKind::Posts}) {
     o.infill = kind;
     o.infillCell = 8;
     o.infillThickness = 1.2;
@@ -2688,12 +2688,13 @@ TEST(infill_stands_in_the_cavity_and_grows_into_the_wall) {
     CHECK(rep.cavities == 1);  // one open space: the resin drains from all of it
     CHECK(rep.infillPockets == 0);
     CHECK(std::fabs(rep.infillThickness - 1.2) < 1e-9);
+    CHECK(kind == InfillKind::Posts ? rep.infillBraceThickness == 0 : std::fabs(rep.infillBraceThickness - 1.2) < 1e-9);
     CHECK(rep.voxel <= 0.4 + 1e-9);  // three grid cells across a rod
     CHECK(shell.volume() < 0);
     const MeshCheck c = checkMesh(shell);
     CHECK(c.openEdges == 0 && c.badEdges == 0 && c.flippedEdges == 0);
-    // the rods take a part of the cavity, not all of it
-    CHECK(rep.cavityVolume < plain.cavityVolume * 0.985);
+    // the rods take a part of the cavity, not all of it (nine posts alone take about 1.5 %)
+    CHECK(rep.cavityVolume < plain.cavityVolume * (kind == InfillKind::Posts ? 0.995 : 0.985));
     CHECK(rep.cavityVolume > plain.cavityVolume * 0.8);
 
     Mesh all = box;
@@ -2721,8 +2722,64 @@ TEST(infill_rods_grow_with_a_coarse_grid) {
   const Mesh shell = hollowShell(Mesh::makeBox(60, 60, 60), o, &rep);
   CHECK(rep.voxel > 0.8);
   CHECK(rep.infillThickness >= 2.5 * rep.voxel - 1e-9);  // not thinner than the grid can hold
+  CHECK(rep.infillBraceThickness >= 2.5 * rep.voxel - 1e-9);
   CHECK(rep.cavities == 1);
   CHECK(checkMesh(shell).openEdges == 0);
+}
+
+TEST(infill_takes_its_height_step_and_brace_thickness) {
+  const Mesh box = Mesh::makeBox(30, 30, 30);
+  HollowOptions o;
+  o.wall = 2;
+  o.infill = InfillKind::Braced;
+  o.infillCell = 8;
+  o.infillThickness = 1.2;
+  HollowReport even;
+  hollowShell(box, o, &even);
+  // braces lower than 45 degrees are not made: a height step under the cell gives the 45 degree lattice
+  o.infillCellZ = 4;
+  HollowReport low;
+  hollowShell(box, o, &low);
+  CHECK(std::fabs(low.cavityVolume - even.cavityVolume) < 1e-6);
+  IslandSearch is;
+  is.pixel = 0.1;
+  is.minArea = 0.05;
+  for (InfillKind kind : {InfillKind::Braced, InfillKind::Cubic}) {
+    o.infill = kind;
+    o.infillCellZ = 12;  // steeper braces, fewer level rods
+    o.infillBraceThickness = 0.8;
+    HollowReport thin;
+    const Mesh shell = hollowShell(box, o, &thin);
+    CHECK(thin.cavities == 1);
+    CHECK(thin.infillPockets == 0);
+    CHECK(std::fabs(thin.infillThickness - 1.2) < 1e-9);
+    CHECK(std::fabs(thin.infillBraceThickness - 0.8) < 1e-9);
+    CHECK(checkMesh(shell).openEdges == 0);
+    o.infillBraceThickness = 1.2;
+    HollowReport thick;
+    hollowShell(box, o, &thick);
+    CHECK(thin.cavityVolume > thick.cavityVolume);  // thinner braces leave more of the cavity open
+    Mesh all = box;
+    all.append(shell);
+    CHECK(findLayerIslands(all, 0.1, is).empty());  // still nothing of the lattice starts in the air
+    o.infillBraceThickness = 0;
+    o.infillCellZ = 0;
+  }
+}
+
+TEST(infill_presets_are_found_again) {
+  HollowOptions o;
+  CHECK(infillPresetOf(o) == InfillPreset::Medium);  // the defaults are the medium lattice
+  for (InfillPreset p : {InfillPreset::Light, InfillPreset::Medium, InfillPreset::Strong}) {
+    applyInfillPreset(o, p);
+    CHECK(infillPresetOf(o) == p);
+  }
+  o.infillCellZ = 9;
+  CHECK(infillPresetOf(o) == InfillPreset::Custom);
+  const HollowOptions before = o;
+  applyInfillPreset(o, InfillPreset::Custom);  // leaves the steps and rods as they are
+  CHECK(o.infillCell == before.infillCell && o.infillCellZ == before.infillCellZ);
+  CHECK(o.infillThickness == before.infillThickness && o.infillBraceThickness == before.infillBraceThickness);
 }
 
 TEST(hole_is_cut_out_of_the_layers) {
