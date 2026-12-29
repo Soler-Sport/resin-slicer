@@ -836,6 +836,7 @@ SupportCatalog defaultSupportCatalog() {
   d.overhangMinArea = 1.7;
   d.overhangClasses = {SupportClass{0, 3.3, "spl0"}, SupportClass{1000, 2.55, "spl1"}, SupportClass{2000, 1.8, "spl2"}};
   d.stabilizationSize = "spl3";
+  d.secondary = true;  // as Lychee's Default
   c.presets.push_back(d);
 
   AutoSupportPreset in;
@@ -884,6 +885,7 @@ SupportCatalog defaultSupportCatalog() {
     l.learned = set;
     l.learnedThreshold = threshold;
     l.learnedSpacing = spacing;
+    l.secondary = false;  // the learned placement has its own points
     if (l.id == "oleg") {  // tied as people tie them in our 2026 projects (rs_cli lyslinks, also in supports.json)
       l.joinTips = kOlegJoinTips;
       l.joinAngle = kOlegJoinAngle;
@@ -2282,7 +2284,7 @@ std::vector<SupportPoint> learnedSupportPoints(const Mesh& model, const LearnedO
   // the model rates low everywhere (an upside-down cone) would else hang on its islands alone
   if (preset.stabilization) {
     AutoSupportPreset stabOnly = preset;
-    stabOnly.islands = stabOnly.overhangs = false;
+    stabOnly.islands = stabOnly.overhangs = stabOnly.secondary = false;
     for (const SupportPoint& p : findSupportPoints(model, stabOnly, cat, layerHeight, ctl)) {
       if (taken.near(p.p, preset.stabilizationDensity)) continue;
       taken.add(p.p);

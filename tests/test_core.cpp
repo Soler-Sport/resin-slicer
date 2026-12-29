@@ -3112,7 +3112,8 @@ TEST(reinforcement_points_go_on_the_steep_faces_the_overhangs_leave) {
     for (const SupportPoint& s : pts) n += s.kind == k;
     return n;
   };
-  CHECK(!p.secondary);  // off unless asked for: the built-in presets place what they placed before
+  CHECK(p.secondary && !cat.preset("asp1")->secondary && !cat.preset("oleg")->secondary);  // on in Default, as in Lychee
+  p.secondary = false;
   CHECK(count(findSupportPoints(cone, p, cat, 0.05), SupportKind::Reinforcement) == 0);
   p.secondary = true;
   const std::vector<SupportPoint> on = findSupportPoints(cone, p, cat, 0.05);
