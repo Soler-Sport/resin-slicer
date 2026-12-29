@@ -522,6 +522,16 @@ QWidget* MainWindow::buildSupportPage(QWidget* header) {
     supRaftM_->setValue(st.value("supports/raftMargin", 3.0).toDouble());
     paramhint::attach("raftThickness", {supRaftT_});
     paramhint::attach("raftMargin", {supRaftM_});
+    supRaftShape_ = new QComboBox;
+    supRaftShape_->addItem(u8("support.raft.shape.hull"), static_cast<int>(rs::RaftShape::Hull));
+    supRaftShape_->addItem(u8("support.raft.shape.concave"), static_cast<int>(rs::RaftShape::Concave));
+    supRaftShape_->addItem(u8("support.raft.shape.discs"), static_cast<int>(rs::RaftShape::Discs));
+    supRaftShape_->addItem(u8("support.raft.shape.rect"), static_cast<int>(rs::RaftShape::Rect));
+    if (const int at = supRaftShape_->findData(st.value("supports/raftShape", 0).toInt()); at >= 0)
+      supRaftShape_->setCurrentIndex(at);
+    supRaftC_ = dspin(0, 5, 0.1, 2, u8("unit.mm"));
+    supRaftC_->setValue(st.value("supports/raftChamfer", 0.0).toDouble());
+    supRaftC_->setToolTip(u8("support.raft.chamfer.tip"));
     auto* rf2 = new QHBoxLayout;
     auto* raftTitle = new QLabel(u8("support.raft.title"));
     raftTitle->setMinimumWidth(70);
@@ -532,7 +542,10 @@ QWidget* MainWindow::buildSupportPage(QWidget* header) {
     rf2->addWidget(raftTitle);
     rf2->addWidget(raftOn, 1);
     rf2->addWidget(raftOff, 1);
-    rf2->addWidget(gear(u8("support.raft.settings"), {{u8("support.raft.thickness"), supRaftT_}, {u8("support.raft.margin"), supRaftM_}}));
+    rf2->addWidget(gear(u8("support.raft.settings"), {{u8("support.raft.thickness"), supRaftT_},
+                                                       {u8("support.raft.margin"), supRaftM_},
+                                                       {u8("support.raft.shape"), supRaftShape_},
+                                                       {u8("support.raft.chamfer"), supRaftC_}}));
     f->addLayout(rf2);
     connect(raftOn, &QPushButton::clicked, this, [this] { raftCommand(true); });
     connect(raftOff, &QPushButton::clicked, this, [this] { raftCommand(false); });
@@ -1440,17 +1453,20 @@ void MainWindow::altOnSupport(int m, int, const QVector3D& at, const QVector3D& 
 
 void MainWindow::raftCommand(bool on) {
   const std::vector<int> rows = supportTargets();
-  const double t = supRaftT_->value(), margin = supRaftM_->value();
+  const double t = supRaftT_->value(), margin = supRaftM_->value(), chamfer = supRaftC_->value();
+  const auto shape = static_cast<rs::RaftShape>(supRaftShape_->currentData().toInt());
   if (on) {
     QSettings s = appSettings();
     s.setValue("supports/raftThickness", t);
     s.setValue("supports/raftMargin", margin);
+    s.setValue("supports/raftShape", static_cast<int>(shape));
+    s.setValue("supports/raftChamfer", chamfer);
   }
   int done = 0;
   QString why;
   for (int i : rows) {
     QString one;
-    if (scene_.setRaft(i, on, t, margin, &one)) ++done;
+    if (scene_.setRaft(i, on, t, margin, &one, shape, chamfer)) ++done;
     else if (why.isEmpty()) why = one;
   }
   QString line = on ? u8("support.raft.added").arg(done) : u8("support.raft.removed").arg(done);

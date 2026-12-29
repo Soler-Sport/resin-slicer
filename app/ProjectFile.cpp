@@ -130,6 +130,7 @@ QJsonObject supportsJson(const SupportSet& set) {
           {"raftThickness", set.raftThickness},
           {"raftMargin", set.raftMargin},
           {"raftShape", set.raftShape},
+          {"raftChamfer", set.raftChamfer},
           {"footprint", footprintJson(set.footprint)}};
 }
 
@@ -165,7 +166,8 @@ std::shared_ptr<const SupportSet> supportsFrom(const QJsonObject& j) {
   set->raft = j["raft"].toBool();
   set->raftThickness = num(j["raftThickness"], 1, 0.01, 100);
   set->raftMargin = num(j["raftMargin"], 3, 0, 100);
-  set->raftShape = static_cast<int>(num(j["raftShape"], 0, 0, 2));
+  set->raftShape = static_cast<int>(num(j["raftShape"], 0, 0, rs::kRaftShapeCount - 1));
+  set->raftChamfer = num(j["raftChamfer"], 0, 0, 100);  // older projects have none
   for (const QJsonValue& v : j["footprint"].toArray()) {
     const QJsonArray p = v.toArray();
     if (p.size() == 2 && std::isfinite(p[0].toDouble()) && std::isfinite(p[1].toDouble()))

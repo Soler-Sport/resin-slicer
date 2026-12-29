@@ -3121,6 +3121,57 @@ TEST(raft_shapes_cover_the_bases_the_way_they_say) {
   CHECK(layerArea(makeRaft(ss, {}, o), nullptr, 0.5) < 2 * pi * 9 - 5);
 }
 
+TEST(raft_concave_follows_the_bases_and_the_chamfer_narrows_the_top) {
+  // three bases in an L: a convex raft fills the corner between them, a concave one does not
+  std::vector<Support> ss(3);
+  const double xy[3][2] = {{0, 0}, {20, 0}, {20, 20}};
+  for (size_t i = 0; i < 3; ++i) {
+    ss[i].size.baseD = 4;
+    ss[i].knee = {xy[i][0], xy[i][1], 5};
+    ss[i].base = {xy[i][0], xy[i][1], 0};
+  }
+  RaftOptions o;
+  o.thickness = 1;
+  o.margin = 1;
+  o.shape = RaftShape::Discs;  // three discs of radius 3: about 85 mm²
+  const double discs = layerArea(makeRaft(ss, {}, o), nullptr, 0.5);
+  o.shape = RaftShape::Hull;  // the triangle, widened by 3 mm: about 433 mm²
+  const double hull = layerArea(makeRaft(ss, {}, o), nullptr, 0.5);
+  o.shape = RaftShape::Concave;  // the discs and two bands 6 mm wide between them: about 265 mm²
+  const Mesh concaveMesh = makeRaft(ss, {}, o);
+  const double concave = layerArea(concaveMesh, nullptr, 0.5);
+  CHECK(concave > discs + 150 && concave < hull - 100);
+  CHECK(concaveMesh.bounds().mx.y > 22 && concaveMesh.bounds().mn.x < -2.5);  // it reaches all three bases
+  // a chamfer of 0.5 mm: the full outline on the plate, 0.5 mm in at the top (layerArea cuts 1 mm layers: here the
+  // area at a height, in layers of 0.01 mm)
+  auto areaAt = [](const Mesh& m, double z) {
+    const MeshSlicer slicer(m, 0.01, 200);
+    std::vector<Contour> contours;
+    slicer.slice(static_cast<int>(z / 0.01), contours);
+    RasterSpec spec;
+    spec.width = spec.height = 800;
+    spec.pxPerMmX = spec.pxPerMmY = 10;
+    spec.maxLevel = 255;
+    spec.aa = 1;
+    std::vector<uint8_t> img;
+    return static_cast<double>(rasterizeToBitmap(contours, spec, img, nullptr)) / 255.0 / 100.0;
+  };
+  o.shape = RaftShape::Hull;
+  o.chamfer = 0.5;
+  const Mesh bevelled = makeRaft(ss, {}, o);
+  const double bottom = areaAt(bevelled, 0.025), middle = areaAt(bevelled, 0.275), top = areaAt(bevelled, 0.9);
+  std::printf("    chamfer: hull %.1f, at 0.025 %.1f, 0.275 %.1f, 0.9 %.1f mm²\n", hull, bottom, middle, top);
+  CHECK(std::fabs(bottom - hull) < 2);
+  CHECK(top < hull - 25 && top > hull - 60);
+  CHECK(middle < bottom - 5 && middle > top + 5);
+  CHECK(std::fabs(bevelled.bounds().mx.z - 1) < 1e-6);
+  o.shape = RaftShape::Concave;
+  CHECK(areaAt(makeRaft(ss, {}, o), 0.9) < concave - 20);
+  // a chamfer as high as the raft (or higher) takes the whole thickness, never more
+  o.chamfer = 5;
+  CHECK(!makeRaft(ss, {}, o).empty() && std::fabs(makeRaft(ss, {}, o).bounds().mx.z - 1) < 1e-6);
+}
+
 TEST(the_tip_has_a_ball_for_a_break_point) {
   Support s;  // a pillar whose tip touches the model from below at z = 10
   s.tip = {0, 0, 10};

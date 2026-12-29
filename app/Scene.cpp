@@ -1326,7 +1326,8 @@ std::shared_ptr<rs::Mesh> supportSetMesh(const SupportSet& s, int segments, int 
   auto m = std::make_shared<rs::Mesh>(rs::supportMesh(s.supports, segments, supportViewParts(view)));
   if (raftFrom) *raftFrom = m->t.size();
   if (s.raft && view == SupportSet::ViewAll)
-    m->append(rs::makeRaft(s.supports, s.footprint, {s.raftThickness, s.raftMargin, static_cast<rs::RaftShape>(s.raftShape)}));
+    m->append(rs::makeRaft(s.supports, s.footprint,
+                           {s.raftThickness, s.raftMargin, static_cast<rs::RaftShape>(s.raftShape), s.raftChamfer}));
   return m;
 }
 
@@ -1390,7 +1391,7 @@ int Scene::removeBraces(const std::vector<int>& rows, const std::vector<std::pai
   return removed;
 }
 
-bool Scene::setRaft(int i, bool on, double thickness, double margin, QString* why, rs::RaftShape shape) {
+bool Scene::setRaft(int i, bool on, double thickness, double margin, QString* why, rs::RaftShape shape, double chamfer) {
   if (i < 0 || i >= count()) return false;
   ModelItem& m = items_[static_cast<size_t>(i)];
   if (!on) {
@@ -1413,13 +1414,14 @@ bool Scene::setRaft(int i, bool on, double thickness, double margin, QString* wh
     set->raftThickness = thickness;
     set->raftMargin = margin;
     set->raftShape = static_cast<int>(shape);
+    set->raftChamfer = chamfer;
     std::vector<rs::Vec2> pts;
     pts.reserve(m.world().v.size());
     for (const rs::Vec3& v : m.world().v) pts.push_back({v.x, v.y});
     const rs::Vec3 shift = supportShift(m);  // from the coordinates of now to those of the set
     if (shape == rs::RaftShape::Hull)  // the other shapes follow the bases alone
       for (const rs::Vec2& p : rs::convexHull(std::move(pts))) set->footprint.push_back({p.x - shift.x, p.y - shift.y});
-    if (rs::makeRaft(set->supports, set->footprint, {thickness, margin, shape}).empty()) {
+    if (rs::makeRaft(set->supports, set->footprint, {thickness, margin, shape, chamfer}).empty()) {
       if (why) *why = lang::tr("support.raft.noBases");
       return false;
     }
