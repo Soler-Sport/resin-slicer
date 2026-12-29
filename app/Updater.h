@@ -19,8 +19,9 @@ namespace upd {
 bool checkOnStart();  // savedChannel() is in UpdateCore.h
 Package thisPackage();
 
-// Asks GitLab (RS_UPDATE_API instead of kApi: a test against saved answers, a file:// folder works) for a build of
-// `ch` newer than `version` / `rev`; `done` gets it, nothing, or the error.
+// Asks GitHub (RS_UPDATE_API instead of kApi, RS_UPDATE_DOWNLOADS instead of kDownloads: a test against saved
+// answers, a file:// folder works) for a build of `ch` newer than `version` / `rev`; `done` gets it, nothing, or the
+// error.
 void fetch(QObject* ctx, Channel ch, const QString& version, const QString& rev,
            std::function<void(std::optional<Update>, QString error)> done);
 // The whole check with its windows; `quiet` says nothing when there is nothing new or no answer (the check at start).

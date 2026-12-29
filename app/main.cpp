@@ -152,7 +152,7 @@ int main(int argc, char** argv) {
   QCommandLineOption exportCtbx("export-chitubox", "Convert CHITUBOX machine files (folders given as arguments, by default "
                                                   "the installed CHITUBOX) into this printer file, then exit", "json");
   parser.addOption(exportCtbx);
-  QCommandLineOption checkUpdateOpt("check-update", "Ask GitLab for an update of the saved channel as if this were "
+  QCommandLineOption checkUpdateOpt("check-update", "Ask GitHub for an update of the saved channel as if this were "
                                                     "the given version, print it and exit (0 found, 1 none, 2 error)",
                                     "version");
   parser.addOption(checkUpdateOpt);

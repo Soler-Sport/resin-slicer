@@ -28,7 +28,7 @@ namespace {
 
 QString u8(const char* s) { return lang::tr(s); }
 
-constexpr int kTimeoutMs = 20000;           // no answer from GitLab in this time: the check fails
+constexpr int kTimeoutMs = 20000;           // no answer from GitHub in this time: the check fails
 constexpr int kNotesWidth = 560, kNotesHeight = 360;
 constexpr qint64 kProgressUnit = 1024;      // the progress bar counts kilobytes (an int)
 
