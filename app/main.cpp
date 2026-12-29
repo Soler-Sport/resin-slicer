@@ -115,7 +115,7 @@ int main(int argc, char** argv) {
   parser.addOption(layerOpt);
   QCommandLineOption wheelOpt("wheel", "Turn the mouse wheel over the 3D view by <n> notches (positive zooms in)", "n");
   parser.addOption(wheelOpt);
-  QCommandLineOption primOpt("primitive", "Add a primitive: kind,x,y,z (kind 0 box, 1 cylinder, 2 cone, 3 pyramid, 4 sphere, 5 torus)", "spec");
+  QCommandLineOption primOpt("primitive", "Add a primitive: kind,x,y,z (kind 0 cube, 1 cylinder, 2 cone, 3 pyramid, 4 sphere, 5 torus)", "spec");
   parser.addOption(primOpt);
   QCommandLineOption textOpt("text", "Add a text plate: text,size mm,thickness mm (no commas in the text)", "spec");
   parser.addOption(textOpt);
