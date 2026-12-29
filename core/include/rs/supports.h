@@ -38,6 +38,13 @@ struct SupportClass {
   std::string size;
 };
 
+// A reinforcement class (Lychee: secondary): a region whose material straight above it, counted up to `height` mm,
+// reaches `from` mm³ gets points `spacing` mm apart of the size `size`.
+struct SecondaryClass {
+  double from = 0, spacing = 1.8, height = 1.5;
+  std::string size;
+};
+
 // Braces between the columns of neighbouring supports on the plate (the plain pillars and the vertical part of the
 // leaning ones): bars at heights `stepZ` apart, horizontal or crossed. Pairs of near columns are joined (each support
 // with its `neighbours` nearest within `maxDistance` mm), a bar that would run through the model or through another
@@ -65,6 +72,13 @@ struct AutoSupportPreset {
   double ignoreOverhangUnder = 40;  // degrees from the vertical: steeper surfaces carry themselves
   double overhangMinArea = 1.7;     // mm²
   std::array<SupportClass, 3> overhangClasses;  // `from` is the supported volume
+  // Reinforcement (Lychee: secondary): faces looking down at most (90 - secondaryAngle) degrees from straight down;
+  // with the overhangs on, only those steeper than the overhangs take. A region of them gets the largest class its
+  // material reaches (see SecondaryClass). Off in the built-in presets.
+  bool secondary = false;
+  double secondaryAngle = 20;
+  std::array<SecondaryClass, 3> secondaryClasses{SecondaryClass{0.1, 1.8, 1.5, "spl0"}, SecondaryClass{7, 1.8, 2.4, "spl1"},
+                                                 SecondaryClass{12, 1.8, 3.2, "spl2"}};
   bool stabilization = true;
   double stabilizationDensity = 7.9, stabilizationMinArea = 3.4, stabilizationAngle = 10;
   std::string stabilizationSize;

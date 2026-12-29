@@ -430,6 +430,19 @@ bool parseLycheeSettings(const std::vector<uint8_t>& d, LycheeSupportSettings& o
       p.overhangs = overhang && overhang->boolean("enabled", true);
       p.ignoreOverhangUnder = setting(overhang, "ignoreOverhangUnderDegree", p.ignoreOverhangUnder);
       p.overhangMinArea = setting(overhang, "minArea", p.overhangMinArea);
+      // reinforcement: Lychee's secondary points, three classes by the volume within a height over the region
+      const Json* secondary = child(&e, "secondary");
+      const char* secondaryKeys[] = {"smallSecondarySettings", "mediumSecondarySettings", "largeSecondarySettings"};
+      p.secondary = false;
+      for (size_t k = 0; k < 3; ++k) {
+        const Json* c = child(secondary, secondaryKeys[k]);
+        p.secondary |= c && c->boolean("enabled", true);
+        const std::string z = sizeId(c);
+        SecondaryClass& sc = p.secondaryClasses[k];
+        sc = {setting(c, "minVolume", sc.from), setting(c, "densityValue", sc.spacing), setting(c, "height", sc.height),
+              z.empty() ? sc.size : z};
+      }
+      p.secondaryAngle = setting(secondary, "angleThreshold", p.secondaryAngle);
       p.stabilization = stab && stab->boolean("enabled", true);
       p.stabilizationDensity = setting(stab, "densityValue", p.stabilizationDensity);
       p.stabilizationMinArea = setting(stab, "minArea", p.stabilizationMinArea);

@@ -3099,6 +3099,38 @@ TEST(damaged_model_files_are_refused_or_cleaned) {
   CHECK(!sliceToFile(in, tempPath("tall.goo"), nullptr, &rep, err) && err.find("too tall") != std::string::npos);
 }
 
+TEST(reinforcement_points_go_on_the_steep_faces_the_overhangs_leave) {
+  // a cone point down, its sides about 60 degrees from straight down: steeper than the overhangs of Default take
+  // (50), within the reinforcement limit (70)
+  Mesh cone = makePrimitive(PrimitiveKind::Cone, 23, 23, 20);
+  for (Vec3& v : cone.v) v.z = 25 - v.z;  // apex down at z = 5
+  for (Tri& t : cone.t) std::swap(t.b, t.c);
+  const SupportCatalog cat = defaultSupportCatalog();
+  AutoSupportPreset p = *cat.preset("asp0");
+  auto count = [](const std::vector<SupportPoint>& pts, SupportKind k) {
+    int n = 0;
+    for (const SupportPoint& s : pts) n += s.kind == k;
+    return n;
+  };
+  CHECK(!p.secondary);  // off unless asked for: the built-in presets place what they placed before
+  CHECK(count(findSupportPoints(cone, p, cat, 0.05), SupportKind::Reinforcement) == 0);
+  p.secondary = true;
+  const std::vector<SupportPoint> on = findSupportPoints(cone, p, cat, 0.05);
+  const int reinforcement = count(on, SupportKind::Reinforcement);
+  std::printf("    cone: %d reinforcement, %d overhangs, %d stabilization\n", reinforcement,
+              count(on, SupportKind::Overhang), count(on, SupportKind::Stabilization));
+  CHECK(reinforcement > 20 && count(on, SupportKind::Overhang) == 0);
+  for (const SupportPoint& s : on)
+    if (s.kind == SupportKind::Reinforcement) CHECK(s.size.id == "spl2");  // the whole cone over them: the large class
+  for (size_t i = 0; i < on.size(); ++i)  // no two of them closer than the step
+    for (size_t j = i + 1; j < on.size(); ++j)
+      if (on[i].kind == SupportKind::Reinforcement && on[j].kind == SupportKind::Reinforcement)
+        CHECK(length(on[i].p - on[j].p) > 1.8 - 1e-6);
+  // the overhangs taking the sides as well leave the reinforcement nothing
+  p.ignoreOverhangUnder = 15;
+  CHECK(count(findSupportPoints(cone, p, cat, 0.05), SupportKind::Reinforcement) == 0);
+}
+
 TEST(raft_shapes_cover_the_bases_the_way_they_say) {
   std::vector<Support> ss(2);
   for (int i = 0; i < 2; ++i) {

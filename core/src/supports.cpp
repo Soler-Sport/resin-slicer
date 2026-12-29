@@ -84,6 +84,19 @@ void readPreset(const Json& j, AutoSupportPreset& p) {
     p.overhangMinArea = o->num("minArea", p.overhangMinArea);
     readClasses(o->find("classes"), p.overhangClasses);
   }
+  if (const Json* s = j.find("secondary"); s && s->type == Json::Obj) {
+    p.secondary = s->boolean("enabled", p.secondary);
+    p.secondaryAngle = s->num("angle", p.secondaryAngle);
+    if (const Json* arr = s->find("classes"); arr && arr->type == Json::Arr)
+      for (size_t i = 0; i < arr->a.size() && i < p.secondaryClasses.size(); ++i) {
+        const Json& e = arr->a[i];
+        SecondaryClass& c = p.secondaryClasses[i];
+        c.from = e.num("from", c.from);
+        c.spacing = e.num("spacing", c.spacing);
+        c.height = e.num("height", c.height);
+        c.size = e.str("size", c.size);
+      }
+  }
   if (const Json* s = j.find("stabilization"); s && s->type == Json::Obj) {
     p.stabilization = s->boolean("enabled", p.stabilization);
     p.stabilizationDensity = s->num("density", p.stabilizationDensity);
@@ -837,6 +850,8 @@ SupportCatalog defaultSupportCatalog() {
   in.stabilizationMinArea = 10;
   in.stabilizationAngle = 20;
   in.stabilizationSize = "spl4";
+  in.secondaryClasses = {SecondaryClass{0.1, 1.8, 1.8, "spl4"}, SecondaryClass{10, 1.8, 3, "spl4"},
+                         SecondaryClass{200, 1.8, 3, "spl4"}};
   in.searchGround = 30;
   in.autolift = false;
   c.presets.push_back(in);
@@ -1017,6 +1032,44 @@ std::vector<SupportPoint> findSupportPoints(const Mesh& model, const AutoSupport
       const SupportClass& cls = classFor(preset.overhangClasses, volume);
       const SupportSize size = sizeOf(cat, cls.size);
       pick(candidates(model, reg, cls.spacing), cls.spacing, SupportKind::Overhang, size);
+    }
+  }
+  if (ctl && ctl->cancel) return {};
+
+  // 2b. reinforcement (Lychee: secondary): faces looking down at most (90 - secondaryAngle) degrees from straight
+  // down; with the overhangs on, only those steeper than the overhangs take (they hold themselves up, but a lot of
+  // material over them can still tear them off the vat). A region gets the largest class whose volume it reaches: the
+  // material straight above its faces, counted up to that class's height.
+  if (preset.secondary) {
+    std::vector<char> want = facesDown(90 - preset.secondaryAngle);
+    if (preset.overhangs)
+      for (size_t i = 0; i < want.size(); ++i)
+        if (want[i] && downAngle(i) < 90 - preset.ignoreOverhangUnder) want[i] = 0;
+    for (const std::vector<int>& reg : regions(model, want)) {
+      std::vector<std::array<double, 3>> above(reg.size(), std::array<double, 3>{0.0, 0.0, 0.0});
+      parallelFor(reg.size(), 2000, [&](size_t begin, size_t end) {
+        for (size_t k = begin; k < end; ++k) {
+          const int i = reg[k];
+          const Tri& t = model.t[static_cast<size_t>(i)];
+          const Vec3 c = (model.v[t.a] + model.v[t.b] + model.v[t.c]) * (1.0 / 3);
+          double top = 0;
+          if (!grid.vertical(c.x, c.y, c.z + 1e-6, +1, top)) continue;
+          const double shadow = triArea(model, i) * std::fabs(normal[static_cast<size_t>(i)].z);
+          for (size_t q = 0; q < 3; ++q)
+            above[k][q] = shadow * std::max(0.0, std::min(top - c.z, preset.secondaryClasses[q].height));
+        }
+      });
+      std::array<double, 3> volume{0.0, 0.0, 0.0};
+      for (const std::array<double, 3>& a : above)  // in the order of the faces: the same sum on any number of threads
+        for (size_t q = 0; q < 3; ++q) volume[q] += a[q];
+      const SecondaryClass* cls = nullptr;
+      for (size_t q = 3; q-- > 0;)
+        if (volume[q] >= preset.secondaryClasses[q].from) {
+          cls = &preset.secondaryClasses[q];
+          break;
+        }
+      if (!cls || !(cls->spacing >= 0.1)) continue;
+      pick(candidates(model, reg, cls->spacing), cls->spacing, SupportKind::Reinforcement, sizeOf(cat, cls->size));
     }
   }
   if (ctl && ctl->cancel) return {};
