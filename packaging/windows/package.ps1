@@ -1,9 +1,10 @@
 # Packs build\bin (made by build_msvc.bat; the program alone, without the tests and command-line tools) into
 # resin-slicer-<channel>-windows-x64.zip and puts it into the package registry of the project; for the channel
 # "nightly" also nightly-windows.json, which the nightly channel of the program reads (app/UpdateCore.h).
-# In CI it uploads with the job token; on a PC (the Windows runner is often off) with glab, signed in to the server:
+# In CI it uploads with the job token; on a PC (the Windows runner is often off) with glab, signed in to the server;
+# with -NoUpload (GitHub Actions, which publishes the files itself) it only leaves them in the repository folder:
 #   powershell -NoProfile -ExecutionPolicy Bypass -File packaging\windows\package.ps1 -Channel nightly
-param([Parameter(Mandatory = $true)][string]$Channel)
+param([Parameter(Mandatory = $true)][string]$Channel, [switch]$NoUpload)
 $ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = [Text.Encoding]::UTF8  # git writes UTF-8: a Cyrillic commit title would come in garbled
 Set-Location (Join-Path $PSScriptRoot '..\..')
@@ -30,6 +31,11 @@ if ($Channel -eq 'nightly') {
   }
   [IO.File]::WriteAllText("$PWD\nightly-windows.json", ($manifest | ConvertTo-Json), (New-Object Text.UTF8Encoding($false)))
   $files += 'nightly-windows.json'  # last: the manifest never names a file not there yet
+}
+
+if ($NoUpload) {
+  $files | ForEach-Object { "made $_" }
+  return
 }
 
 foreach ($f in $files) {

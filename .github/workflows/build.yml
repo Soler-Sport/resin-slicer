@@ -1,0 +1,229 @@
+# Resin Slicer on GitHub: build, test and publish. The code lives on gitlab.vorten.ru; the job mirror:github of
+# .gitlab-ci.yml pushes main, the branches and the v* tags here (history without investigation.cany/), and that push
+# starts this workflow.
+#   core      the portable core and its tests, no Qt (the preset `core`)
+#   linux     the whole program on Ubuntu 22.04 (an old glibc, so the result runs on newer systems too) with Qt 6.8.3,
+#             every test, then the AppImage and the .deb, .rpm and Arch packages (packaging/linux/package.sh)
+#   windows   the whole program with MSVC and Qt 6.8.3, every test, and resin-slicer-<channel>-windows-x64.zip
+#             (packaging/windows/package.ps1); without OpenCASCADE for now, so this zip does not open STEP
+#   smoke     the Linux packages installed into clean Ubuntu, Debian, Fedora and Arch containers and started
+#             (packaging/linux/smoke.sh)
+#   release   a v* tag: the GitHub release of the tag with every file; a tag with a dash (v0.2.0-rc.1) is a prerelease
+#   nightly   main: the prerelease `nightly` gets this commit's files under the same names and, last, the manifests
+#             nightly-linux.json and nightly-windows.json that the nightly update channel reads (app/UpdateCore.h)
+name: build
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  QT_VERSION: "6.8.3"
+  # where the files go: a tag gets its own names, main the nightly ones, anything else "dev"
+  CHANNEL: ${{ github.ref_type == 'tag' && github.ref_name || (github.ref == 'refs/heads/main' && 'nightly' || 'dev') }}
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref_type != 'tag' && github.ref != 'refs/heads/main' }}
+
+jobs:
+  core:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends ninja-build
+      - run: cmake --preset core
+      - run: cmake --build --preset core
+      - run: ctest --preset core
+
+  linux:
+    runs-on: ubuntu-24.04
+    container: ubuntu:22.04
+    env:
+      DEBIAN_FRONTEND: noninteractive
+      QT_DIR: /opt/qt/6.8.3/gcc_64
+      QT_QPA_PLATFORM: offscreen  # the widget tests run without a screen
+    steps:
+      - name: Tools and the libraries Qt needs
+        run: |
+          apt-get update -qq
+          apt-get install -y -qq --no-install-recommends build-essential cmake ninja-build python3-pip wget curl file \
+            ca-certificates git zstd libgl1-mesa-dev libegl1-mesa-dev libglib2.0-0 libfontconfig1 libfreetype6 libdbus-1-3 \
+            libxkbcommon0 libxkbcommon-x11-0 libx11-xcb1 libxcb-cursor0 libxcb-icccm4 libxcb-image0 libxcb-keysyms1 \
+            libxcb-randr0 libxcb-render-util0 libxcb-shape0 libxcb-xinerama0 libxcb-xkb1 \
+            libnss3 libasound2 libcups2 libgbm1 libxi6 libxshmfence1 libxcomposite1 libxdamage1 libxrandr2 libxtst6 libxkbfile1
+      - uses: actions/checkout@v4
+      - name: Commit facts for package.sh (the names it reads in GitLab CI)
+        run: |
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          {
+            echo "CI_COMMIT_SHA=$GITHUB_SHA"
+            echo "CI_COMMIT_SHORT_SHA=$(git rev-parse --short=8 HEAD)"
+            echo "CI_COMMIT_TIMESTAMP=$(git show -s --format=%cI HEAD)"
+            echo "CI_COMMIT_TITLE=$(git show -s --format=%s HEAD)"
+            if [ "$GITHUB_REF_TYPE" = tag ]; then echo "CI_COMMIT_TAG=$GITHUB_REF_NAME"; fi
+          } >> "$GITHUB_ENV"
+      - name: Qt ${{ env.QT_VERSION }} (aqt)
+        run: |
+          pip3 install -q aqtinstall==3.3.0
+          for i in 1 2 3; do
+            timeout -k 30s 10m python3 -m aqt install-qt linux desktop "$QT_VERSION" linux_gcc_64 -m qtwebengine qtwebchannel qtpositioning -O /opt/qt || echo "aqt try $i: exit $?"
+            [ -x "$QT_DIR/bin/qmake" ] && [ -e "$QT_DIR/lib/libQt6WebEngineCore.so.6" ] && break
+            [ "$i" = 3 ] && { echo "Qt install failed 3 times"; exit 1; }
+            rm -rf /opt/qt
+          done
+      - run: cmake --preset linux-release -DCMAKE_PREFIX_PATH="$QT_DIR"
+      - run: cmake --build build -j "$(nproc)"
+      - run: ctest --test-dir build --output-on-failure
+      - name: Packages
+        run: |
+          # comes with Qt WebEngine: GPS over a serial port, whose library the packaging would look for
+          rm "$QT_DIR/plugins/position/libqtposition_nmea.so"
+          bash packaging/linux/package.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux
+          path: |
+            resin-slicer-*-x86_64.AppImage
+            resin-slicer-*-amd64.deb
+            resin-slicer-*-x86_64.rpm
+            resin-slicer-*-x86_64.pkg.tar.zst
+            nightly-linux.json
+          if-no-files-found: error
+          retention-days: 14
+
+  windows:
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/cache@v4
+        id: qt
+        with:
+          path: C:\Qt\${{ env.QT_VERSION }}
+          key: qt-${{ env.QT_VERSION }}-win64_msvc2022_64
+      - name: Qt ${{ env.QT_VERSION }} (aqt)
+        if: steps.qt.outputs.cache-hit != 'true'
+        run: |
+          python -m pip install -q aqtinstall==3.3.0
+          python -m aqt install-qt windows desktop $env:QT_VERSION win64_msvc2022_64 -O C:\Qt
+          if (-not (Test-Path "C:\Qt\$env:QT_VERSION\msvc2022_64\bin\windeployqt.exe")) { throw "Qt install failed" }
+      # cl, link and the VS copies of CMake and Ninja on PATH, VCINSTALLDIR set (windeployqt then adds vc_redist)
+      - uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+      - run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_COMPILER=cl -DCMAKE_PREFIX_PATH="C:/Qt/$env:QT_VERSION/msvc2022_64"
+      - run: cmake --build build
+      # the default platform, qwindows, as build_msvc.bat runs them: windeployqt puts no offscreen plugin next to them
+      - run: ctest --test-dir build --output-on-failure
+      - run: powershell -NoProfile -ExecutionPolicy Bypass -File packaging\windows\package.ps1 -Channel $env:CHANNEL -NoUpload
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows
+          path: |
+            resin-slicer-*-windows-x64.zip
+            nightly-windows.json
+          if-no-files-found: error
+          retention-days: 14
+
+  smoke:
+    needs: linux
+    runs-on: ubuntu-24.04
+    container: ${{ matrix.image }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { image: 'ubuntu:24.04', kind: deb, file: amd64.deb }
+          - { image: 'debian:12', kind: deb, file: amd64.deb }
+          - { image: 'fedora:41', kind: rpm, file: x86_64.rpm }
+          - { image: 'archlinux:latest', kind: arch, file: x86_64.pkg.tar.zst }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: linux
+      - run: sh packaging/linux/smoke.sh "${{ matrix.kind }}" "$CHANNEL" "resin-slicer-$CHANNEL-${{ matrix.file }}"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: smoke-${{ matrix.image == 'archlinux:latest' && 'arch' || matrix.image == 'fedora:41' && 'fedora' || matrix.image == 'debian:12' && 'debian' || 'ubuntu' }}
+          path: smoke.png
+          if-no-files-found: ignore
+          retention-days: 7
+
+  # The release of a v* tag once the Linux files are there; the Windows zip joins when its job passed (re-run the
+  # workflow later otherwise: a release that is there already only gets the files it lacks, replaced in place).
+  release:
+    if: always() && github.ref_type == 'tag' && needs.linux.result == 'success'
+    needs: [linux, windows]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: ${{ github.ref_name }}
+    steps:
+      - uses: actions/checkout@v4
+      - run: git fetch --force origin "refs/tags/$TAG:refs/tags/$TAG"
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: The release of the tag
+        run: |
+          set -eu
+          rm -f dist/nightly-*.json
+          ls -l dist
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" dist/* --clobber
+            echo "the release $TAG was there already: files uploaded"
+            exit 0
+          fi
+          git for-each-ref "refs/tags/$TAG" --format='%(contents)' > notes.md
+          pre=""
+          case "$TAG" in *-*) pre="--prerelease" ;; esac
+          gh release create "$TAG" dist/* --verify-tag --title "Resin Slicer $TAG" --notes-file notes.md $pre
+
+  # The prerelease `nightly` after every build of main: its tag moves to this commit and its files keep their names
+  # (--clobber replaces each one), the manifests last so they never name a file that is not there yet. If the Windows
+  # job failed, its old zip and manifest stay, and the program keeps offering that older build on Windows.
+  nightly:
+    if: always() && github.ref == 'refs/heads/main' && github.event_name == 'push' && needs.linux.result == 'success'
+    needs: [linux, windows]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    concurrency:
+      group: nightly-release
+      cancel-in-progress: false
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: The nightly release
+        run: |
+          set -eu
+          ls -l dist
+          version=$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["version"])' dist/nightly-linux.json)
+          title=$(git show -s --format=%s HEAD)
+          date=$(git show -s --format=%cI HEAD)
+          printf 'Nightly build %s of main, commit %s (%s): %s\n\nThe files are replaced by every push to main; the links stay the same.\n' \
+            "$version" "$(git rev-parse --short=8 HEAD)" "$date" "$title" > notes.md
+          git tag -f nightly "$GITHUB_SHA"
+          git push -f origin refs/tags/nightly
+          if ! gh release view nightly >/dev/null 2>&1; then
+            gh release create nightly --verify-tag --prerelease --title "Resin Slicer nightly $version" --notes-file notes.md
+          fi
+          gh release upload nightly $(ls dist/* | grep -v 'nightly-.*\.json$') --clobber
+          gh release upload nightly dist/nightly-*.json --clobber
+          gh release edit nightly --prerelease --title "Resin Slicer nightly $version" --notes-file notes.md

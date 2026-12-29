@@ -273,3 +273,27 @@ release:nightly:
           description: "Nightly build \($v) of main, commit \($short) (\($date)): \($title)\n\nThe files are replaced by every push to main; the links stay the same.",
           assets: {links: $links}}' > release.json
       curl --fail -sS --header "$auth" --header "Content-Type: application/json" --data @release.json "$api/releases" | jq -r '"made release \(.name) on \(.commit.short_id)"'
+
+# The GitHub copy (github.com/Soler-Sport/resin-slicer), whose Actions build and publish the releases there
+# (.github/workflows/build.yml): after every push to main and every v* tag, the branches and v* tags go there without
+# investigation.cany/, which was cut out of the history before it was published. git filter-repo makes the same
+# commits from the same history every time, so each push only adds what is new; --force is for the branches that are
+# rebased here. The tag nightly is not sent: the workflow moves its own. GitHub is a copy: what is pushed there by
+# hand is replaced. Runs only with the masked CI/CD variable GITHUB_PUSH_TOKEN, a fine-grained token of Soler-Sport
+# for that repository with Contents and Workflows read and write (a push that changes .github/workflows needs both).
+mirror:github:
+  stage: release
+  image: alpine:3.21
+  # GitHub does not answer from Russia (see build:linux)
+  tags: [odesa]
+  needs: []
+  resource_group: github-mirror
+  rules:
+    - if: '$GITHUB_PUSH_TOKEN && ($CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH || $CI_COMMIT_TAG =~ /^v/)'
+  script:
+    - apk add --no-cache -q git python3 py3-pip
+    - pip install -q --break-system-packages git-filter-repo==2.47.0
+    - git clone -q --mirror "$CI_REPOSITORY_URL" src.git
+    - cd src.git
+    - git filter-repo --force --invert-paths --path investigation.cany/
+    - git push --force "https://x-access-token:${GITHUB_PUSH_TOKEN}@github.com/Soler-Sport/resin-slicer.git" 'refs/heads/*:refs/heads/*' 'refs/tags/v*:refs/tags/v*'
