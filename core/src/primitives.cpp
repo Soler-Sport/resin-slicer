@@ -108,7 +108,7 @@ Mesh makePrimitive(PrimitiveKind kind, double sx, double sy, double sz) {
   sy = std::max(sy, 0.01);
   sz = std::max(sz, 0.01);
   switch (kind) {
-    case PrimitiveKind::Box:
+    case PrimitiveKind::Cube:
       return finish(Mesh::makeBox(sx, sy, sz));
     case PrimitiveKind::Cylinder:
       return finish(extrude(sx / 2, sy / 2, sz, kSegments, 1.0, 0.0));

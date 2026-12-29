@@ -233,7 +233,7 @@ struct PrimitiveInfo {
 };
 
 const PrimitiveInfo kPrimitives[] = {
-    {rs::PrimitiveKind::Box, "primitive.box", "primitive.widthX", "primitive.depthY", "primitive.heightZ"},
+    {rs::PrimitiveKind::Cube, "primitive.cube", "primitive.widthX", "primitive.depthY", "primitive.heightZ"},
     {rs::PrimitiveKind::Cylinder, "primitive.cylinder", "primitive.diameterX", "primitive.diameterY", "primitive.height"},
     {rs::PrimitiveKind::Cone, "primitive.cone", "primitive.diameterX", "primitive.diameterY", "primitive.height"},
     {rs::PrimitiveKind::Pyramid, "primitive.pyramid", "primitive.baseX", "primitive.baseY", "primitive.height"},
