@@ -1,5 +1,6 @@
-// Tests of what counts as an update: version order, the releases answer of GitLab (tests/data/gitlab_releases.json
-// is its real answer of 2026-12-03, cut to two releases and without the authors) and the nightly manifest.
+// Tests of what counts as an update: version order, the releases answer of GitHub (tests/data/github_releases.json
+// has the shape of GET /repos/:owner/:repo/releases, cut to two releases and the fields the program reads, plus a
+// few GitHub returns) and the nightly manifest.
 #include <QCoreApplication>
 #include <QFile>
 #include <QJsonDocument>
@@ -15,7 +16,7 @@ using upd::Package;
 namespace {
 
 QJsonArray releases() {
-  QFile f(RS_TEST_DATA "/gitlab_releases.json");
+  QFile f(RS_TEST_DATA "/github_releases.json");
   f.open(QIODevice::ReadOnly);
   return QJsonDocument::fromJson(f.readAll()).array();
 }
@@ -26,6 +27,14 @@ QJsonObject manifest() {
     "title": "Merge branch 'claude/stl-export-modes' into 'main'",
     "files": ["resin-slicer-nightly-x86_64.AppImage", "resin-slicer-nightly-amd64.deb",
               "resin-slicer-nightly-windows-x64.zip"]})").object();
+}
+
+// A copy of the newest release under another tag, with `field` set.
+QJsonObject variant(const QJsonArray& r, const QString& tag, const QString& field, bool value) {
+  QJsonObject o = r[0].toObject();
+  o["tag_name"] = tag;
+  if (!field.isEmpty()) o[field] = value;
+  return o;
 }
 
 }  // namespace
@@ -47,12 +56,13 @@ TEST(release_found_for_each_package) {
   CHECK(r.size() == 2);
   const auto win = upd::newerRelease(r, "0.1.5", Package::WindowsZip);
   CHECK(win && win->version == "v0.1.6");
-  CHECK(win && win->url.endsWith("/packages/generic/resin-slicer/v0.1.6/resin-slicer-v0.1.6-windows-x64.zip"));
-  CHECK(win && win->page == "https://gitlab.vorten.ru/so1er/resin-slicer/-/releases/v0.1.6");
+  CHECK(win && win->url == "https://github.com/Soler-Sport/resin-slicer/releases/download/v0.1.6/"
+                           "resin-slicer-v0.1.6-windows-x64.zip");
+  CHECK(win && win->page == "https://github.com/Soler-Sport/resin-slicer/releases/tag/v0.1.6");
   CHECK(win && win->notes.startsWith("Resin Slicer 0.1.6"));
   CHECK(win && win->channel == upd::Channel::Release);
   const auto image = upd::newerRelease(r, "0.1.5", Package::AppImage);
-  CHECK(image && image->url.endsWith("resin-slicer-v0.1.6-x86_64.AppImage"));
+  CHECK(image && image->url.endsWith("/v0.1.6/resin-slicer-v0.1.6-x86_64.AppImage"));
   const auto deb = upd::newerRelease(r, "0.1.5", Package::System);  // a system package: the page only
   CHECK(deb && deb->url.isEmpty() && !deb->page.isEmpty());
 }
@@ -62,13 +72,12 @@ TEST(release_not_newer) {
   CHECK(!upd::newerRelease(r, "0.1.6", Package::WindowsZip));
   CHECK(!upd::newerRelease(r, "0.2.0", Package::WindowsZip));
   CHECK(!upd::newerRelease({}, "0.1.5", Package::WindowsZip));
-  // an upcoming release (released_at in the future) is not offered
-  QJsonObject next = r[0].toObject();
-  next["tag_name"] = "v0.1.7";
-  next["upcoming_release"] = true;
-  QJsonArray withNext = r;
-  withNext.prepend(next);
-  const auto u = upd::newerRelease(withNext, "0.1.5", Package::WindowsZip);
+  // drafts, prereleases and the moving nightly release are not offered in the release channel
+  QJsonArray withOthers = r;
+  withOthers.prepend(variant(r, "v0.1.7", "draft", true));
+  withOthers.prepend(variant(r, "v0.1.8-rc.1", "prerelease", true));
+  withOthers.prepend(variant(r, "nightly", "prerelease", false));  // even if it lost its prerelease mark
+  const auto u = upd::newerRelease(withOthers, "0.1.5", Package::WindowsZip);
   CHECK(u && u->version == "v0.1.6");
   // the order of the answer does not matter
   const QJsonArray reversed{r[1], r[0]};
@@ -77,10 +86,12 @@ TEST(release_not_newer) {
 }
 
 TEST(nightly_manifest) {
-  const QString base = "https://example.org/nightly";
+  const QString base = QString(upd::kDownloads) + '/' + upd::kNightlyTag;
   const auto u = upd::newerNightly(manifest(), "3c11702", Package::WindowsZip, base);
   CHECK(u && u->version == "0.1.6-nightly.202612031530.gc4e9455a");
-  CHECK(u && u->url == base + "/resin-slicer-nightly-windows-x64.zip");
+  CHECK(u && u->url == "https://github.com/Soler-Sport/resin-slicer/releases/download/nightly/"
+                       "resin-slicer-nightly-windows-x64.zip");
+  CHECK(u && u->page == upd::kNightlyPage);
   CHECK(u && u->notes.contains("c4e9455a") && u->notes.contains("stl-export-modes"));
   CHECK(u && u->channel == upd::Channel::Nightly);  // taking it keeps the nightly channel
   const auto image = upd::newerNightly(manifest(), "3c11702", Package::AppImage, base);
@@ -91,6 +102,13 @@ TEST(nightly_manifest) {
   CHECK(!upd::newerNightly(QJsonObject{}, "c4e9455", Package::WindowsZip, base));  // no commit: nothing to offer
   CHECK(upd::nightlyManifest(Package::WindowsZip) == "nightly-windows.json");
   CHECK(upd::nightlyManifest(Package::AppImage) == "nightly-linux.json");
+}
+
+TEST(github_error_message) {
+  CHECK(upd::errorMessage(R"({"message":"API rate limit exceeded for 203.0.113.7.","documentation_url":"x"})") ==
+        "API rate limit exceeded for 203.0.113.7.");
+  CHECK(upd::errorMessage("<html>Bad gateway</html>").isEmpty());  // not JSON: nothing to add
+  CHECK(upd::errorMessage("[]").isEmpty());
 }
 
 TEST(channel_kept_in_settings) {
