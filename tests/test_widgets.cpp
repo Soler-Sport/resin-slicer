@@ -182,7 +182,8 @@ TEST(every_parameter_hint_draws) {
                         "overhang0Spacing", "overhang1From", "overhang1Spacing", "overhang2From", "overhang2Spacing",
                         "stabilizationDensity", "stabilizationMinArea", "stabilizationAngle", "searchGround",
                         "islands", "overhangs", "stabilization", "onlyOnGround", "lift", "rowStep", "braceStep",
-                        "braceCross", "raftThickness", "raftMargin"};
+                        "braceCross", "raftThickness", "raftMargin", "secondary", "secondaryAngle",
+                        "secondary0Spacing", "secondary1Spacing", "secondary2Spacing", "secondary1From", "secondary2From"};
   const QString dir = qEnvironmentVariable("RS_HINT_SHOTS");
   if (!dir.isEmpty()) qApp->setStyleSheet(theme::styleSheet());  // the pictures as the program draws them
   const paramhint::Values size = {{"contactD", 0.3}, {"tipLength", 2}, {"columnD", 1.2}, {"breakD", 0.6}, {"baseD", 5}};
