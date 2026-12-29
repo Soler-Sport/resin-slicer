@@ -1,4 +1,4 @@
-// Updates of the program from GitLab (UpdateCore.h decides what is newer): the channel and the check at start are
+// Updates of the program from GitHub Releases (UpdateCore.h decides what is newer): the channel and the check at start are
 // in the general settings ("update/channel": release or nightly, "update/onStart"). An update found is shown with
 // its notes; "Обновить" downloads the file of this package and replaces the program: on Windows a small PowerShell
 // script waits for the program to exit, swaps its folder for the new one and starts it again; an AppImage replaces

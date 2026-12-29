@@ -1,5 +1,6 @@
 #include "UpdateCore.h"
 
+#include <QJsonDocument>
 #include <QMap>
 #include <QRegularExpression>
 #include <QStringList>
@@ -45,17 +46,16 @@ std::optional<Update> newerRelease(const QJsonArray& releases, const QString& cu
   QJsonObject best;
   for (const QJsonValue& v : releases) {
     const QJsonObject r = v.toObject();
-    if (r["upcoming_release"].toBool() || r["tag_name"].toString().isEmpty()) continue;
-    if (best.isEmpty() || compareVersions(r["tag_name"].toString(), best.value("tag_name").toString()) > 0) best = r;
+    const QString tag = r["tag_name"].toString();
+    if (r["draft"].toBool() || r["prerelease"].toBool() || tag.isEmpty() || tag == kNightlyTag) continue;
+    if (best.isEmpty() || compareVersions(tag, best.value("tag_name").toString()) > 0) best = r;
   }
   if (best.isEmpty() || compareVersions(best.value("tag_name").toString(), current) <= 0) return std::nullopt;
-  Update u{best.value("tag_name").toString(), best.value("description").toString(), {}, best.value("_links")["self"].toString()};
+  Update u{best.value("tag_name").toString(), best.value("body").toString(), {}, best.value("html_url").toString()};
   const QString suffix = fileSuffix(p);
   if (!suffix.isEmpty())
-    for (const QJsonValue& l : best.value("assets")["links"].toArray()) {
-      const QString url = l["direct_asset_url"].toString(l["url"].toString());
-      if (url.endsWith(suffix)) u.url = url;
-    }
+    for (const QJsonValue& a : best.value("assets").toArray())
+      if (a["name"].toString().endsWith(suffix)) u.url = a["browser_download_url"].toString();
   return u;
 }
 
@@ -65,12 +65,16 @@ std::optional<Update> newerNightly(const QJsonObject& manifest, const QString& c
   if (commit.isEmpty() || (!currentRev.isEmpty() && commit.startsWith(currentRev))) return std::nullopt;
   Update u{manifest["version"].toString(),
            QString("%1 (%2)\n\n%3").arg(manifest["date"].toString(), commit.left(8), manifest["title"].toString()),
-           {}, kPackagesPage, Channel::Nightly};
+           {}, kNightlyPage, Channel::Nightly};
   const QString suffix = fileSuffix(p);
   if (!suffix.isEmpty())
     for (const QJsonValue& f : manifest["files"].toArray())
       if (f.toString().endsWith(suffix)) u.url = packageBase + '/' + f.toString();
   return u;
+}
+
+QString errorMessage(const QByteArray& answer) {
+  return QJsonDocument::fromJson(answer).object().value("message").toString();
 }
 
 QString notesFor(const QString& notes, const QString& code) {

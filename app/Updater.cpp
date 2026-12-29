@@ -210,17 +210,30 @@ Package thisPackage() {
 void fetch(QObject* ctx, Channel ch, const QString& version, const QString& rev,
            std::function<void(std::optional<Update>, QString)> done) {
   const QString api = qEnvironmentVariableIsSet("RS_UPDATE_API") ? qEnvironmentVariable("RS_UPDATE_API") : kApi;
-  const QString nightly = api + kNightlyPackage;
+  const QString downloads =
+      qEnvironmentVariableIsSet("RS_UPDATE_DOWNLOADS") ? qEnvironmentVariable("RS_UPDATE_DOWNLOADS") : kDownloads;
+  const QString nightly = downloads + '/' + kNightlyTag;
   const Package p = thisPackage();
   QNetworkRequest req(QUrl(ch == Channel::Release ? api + "/releases" : nightly + '/' + nightlyManifest(p)));
   req.setTransferTimeout(kTimeoutMs);
+  // GitHub refuses an API request without a User-Agent; a release file is a redirect to its file storage
+  req.setHeader(QNetworkRequest::UserAgentHeader, "ResinSlicer/" + QCoreApplication::applicationVersion());
+  req.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::NoLessSafeRedirectPolicy);
+  if (ch == Channel::Release) {
+    req.setRawHeader("Accept", "application/vnd.github+json");
+    req.setRawHeader("X-GitHub-Api-Version", "2022-11-28");
+  }
   auto* nam = new QNetworkAccessManager(ctx);
   QNetworkReply* reply = nam->get(req);
   QObject::connect(reply, &QNetworkReply::finished, ctx, [=] {
     nam->deleteLater();
-    if (reply->error() != QNetworkReply::NoError) return done(std::nullopt, reply->errorString());
+    const QByteArray answer = reply->readAll();
+    if (reply->error() != QNetworkReply::NoError) {
+      const QString why = errorMessage(answer);  // "API rate limit exceeded…": more than the HTTP status
+      return done(std::nullopt, why.isEmpty() ? reply->errorString() : reply->errorString() + ": " + why);
+    }
     QJsonParseError err;
-    const QJsonDocument doc = QJsonDocument::fromJson(reply->readAll(), &err);
+    const QJsonDocument doc = QJsonDocument::fromJson(answer, &err);
     if (err.error != QJsonParseError::NoError) return done(std::nullopt, err.errorString());
     done(ch == Channel::Release ? newerRelease(doc.array(), version, p) : newerNightly(doc.object(), rev, p, nightly), {});
   });
