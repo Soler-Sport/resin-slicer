@@ -303,11 +303,19 @@ int joinNearSupports(const Mesh& model, std::vector<Support>& supports, double t
 // model must stand higher than `thickness`. Empty when there is nothing to stand on it.
 // Other shapes follow what Lychee calls a foundation: `Discs` is the union of the base discs, each `margin` mm
 // larger (it follows the bases, concave where they are apart), `Rect` the rectangle around all the base discs.
-enum class RaftShape { Hull = 0, Discs = 1, Rect = 2 };
+// `Concave` is one plate that follows the bases: the discs of `Discs`, joined by bands along the shortest tree through
+// their centres, each band as wide as the smaller disc it joins (it never fills the empty corners `Hull` does).
+enum class RaftShape { Hull = 0, Discs = 1, Rect = 2, Concave = 3 };
+inline constexpr int kRaftShapeCount = 4;
 struct RaftOptions {
   double thickness = 1.0;
   double margin = 3.0;
-  RaftShape shape = RaftShape::Hull;  // Discs and Rect ignore `footprint`; Discs is made of overlapping slabs
+  // Discs, Rect and Concave ignore `footprint`; Discs and Concave are made of overlapping slabs
+  RaftShape shape = RaftShape::Hull;
+  // A 45-degree bevel round the bottom edge, mm (0: straight sides): the full outline on the plate, `chamfer` mm in at
+  // the height of `chamfer`, so a scraper gets under the edge. In steps of at most 0.05 mm (a layer); not higher than
+  // `thickness`.
+  double chamfer = 0;
 };
 Mesh makeRaft(const std::vector<Support>& supports, const std::vector<Vec2>& footprint, const RaftOptions& o = {});
 

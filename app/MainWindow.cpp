@@ -3155,7 +3155,9 @@ void MainWindow::runQuickActions() {
         QString why;
         for (int i : ctx->targets) {
           QString one;
-          if (scene_.setRaft(i, true, supRaftT_->value(), supRaftM_->value(), &one)) ++made;
+          if (scene_.setRaft(i, true, supRaftT_->value(), supRaftM_->value(), &one,
+                             static_cast<rs::RaftShape>(supRaftShape_->currentData().toInt()), supRaftC_->value()))
+            ++made;
           else if (why.isEmpty()) why = one;
         }
         ctx->journal << (made ? okMark + title + u8("quick.result.modelCount").arg(made) : badMark + title + ": " + why);

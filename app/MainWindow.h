@@ -5,6 +5,7 @@
 #include <chrono>
 #include <QAction>
 #include <QButtonGroup>
+#include <QComboBox>
 #include <QDoubleSpinBox>
 #include <QFrame>
 #include <QKeySequence>
@@ -425,7 +426,8 @@ class MainWindow : public QMainWindow {
   QTimer* sizeApply_ = nullptr;
   bool sizeBusy_ = false;
   QPushButton *supResize_ = nullptr, *supDelete_ = nullptr;  // act on the picked supports
-  QDoubleSpinBox *supBraceStep_ = nullptr, *supRaftT_ = nullptr, *supRaftM_ = nullptr;
+  QDoubleSpinBox *supBraceStep_ = nullptr, *supRaftT_ = nullptr, *supRaftM_ = nullptr, *supRaftC_ = nullptr;
+  QComboBox* supRaftShape_ = nullptr;  // rs::RaftShape in the item data
   QCheckBox* supBraceCross_ = nullptr;
   QLabel* supPicked_ = nullptr;
   QLabel* supInfo_ = nullptr;

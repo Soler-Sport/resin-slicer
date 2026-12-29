@@ -1650,67 +1650,122 @@ std::vector<Support> liftSupports(const Mesh& model, const std::vector<Support>&
   return out;
 }
 
+// A slab of an outline from `z0` up `h` mm, where the outline is (extrusion comes out centred in XY, on z = 0).
+static Mesh raftSlab(const std::vector<Vec2>& ring, double z0, double h) {
+  Mesh m = extrudeOutlines({ring}, h);
+  if (m.empty()) return m;
+  Box b;
+  for (const Vec2& p : ring) b.add(Vec3{p.x, p.y, 0});
+  m.translate({b.center().x, b.center().y, z0});
+  return m;
+}
+
+// The points of a polygon that holds the disc of radius r around (cx, cy); the centre alone when r is not positive.
+static void raftRing(std::vector<Vec2>& pts, double cx, double cy, double r) {
+  constexpr int kRing = 24;
+  if (!(r > 0)) {
+    pts.push_back({cx, cy});
+    return;
+  }
+  const double rr = r / std::cos(kPi / kRing);
+  for (int k = 0; k < kRing; ++k) {
+    const double a = 2 * kPi * k / kRing;
+    pts.push_back({cx + rr * std::cos(a), cy + rr * std::sin(a)});
+  }
+}
+
+// The outlines of a raft `inset` mm in from its own outline (the chamfer narrows the slab by that much): one outline
+// for Hull and Rect, overlapping ones for Discs and Concave (the slicer takes their union).
+static std::vector<std::vector<Vec2>> raftOutlines(const std::vector<Support>& supports, const std::vector<Vec2>& footprint,
+                                                   const RaftOptions& o, double inset) {
+  struct Base {
+    double x, y, r;  // the base disc and the margin round it, less the inset
+  };
+  std::vector<Base> bases;
+  for (const Support& s : supports)
+    if (!s.brace && !s.onModel && !s.joined)  // the base discs on the plate (a joined one has none)
+      bases.push_back({s.knee.x, s.knee.y, s.size.baseD / 2 + o.margin - inset});
+  std::vector<std::vector<Vec2>> out;
+  if (bases.empty()) return out;
+  switch (o.shape) {
+    case RaftShape::Hull: {
+      std::vector<Vec2> pts;
+      for (const Base& b : bases) raftRing(pts, b.x, b.y, b.r);
+      for (const Vec2& p : footprint) raftRing(pts, p.x, p.y, o.margin - inset);
+      std::vector<Vec2> h = hull(pts);
+      if (h.size() >= 3) out.push_back(std::move(h));
+      break;
+    }
+    case RaftShape::Rect: {
+      double x0 = 1e300, x1 = -1e300, y0 = 1e300, y1 = -1e300;
+      for (const Base& b : bases) {
+        x0 = std::min(x0, b.x - b.r);
+        x1 = std::max(x1, b.x + b.r);
+        y0 = std::min(y0, b.y - b.r);
+        y1 = std::max(y1, b.y + b.r);
+      }
+      if (x0 < x1 && y0 < y1) out.push_back({{x0, y0}, {x1, y0}, {x1, y1}, {x0, y1}});
+      break;
+    }
+    case RaftShape::Discs:
+    case RaftShape::Concave: {
+      for (const Base& b : bases) {
+        if (!(b.r > 0.01)) continue;
+        std::vector<Vec2> ring;
+        raftRing(ring, b.x, b.y, b.r);
+        out.push_back(std::move(ring));
+      }
+      if (o.shape == RaftShape::Discs) break;
+      // Concave: the discs joined into one plate by bands along the shortest tree through their centres (Prim), each
+      // as wide as the smaller of the two discs it joins, so the plate follows the bases and never spans the empty
+      // corners a convex hull would fill
+      const size_t n = bases.size();
+      std::vector<double> best(n, 1e300);
+      std::vector<size_t> from(n, SIZE_MAX);
+      std::vector<char> in(n, 0);
+      best[0] = 0;
+      for (size_t step = 0; step < n; ++step) {
+        size_t u = SIZE_MAX;
+        for (size_t i = 0; i < n; ++i)
+          if (!in[i] && (u == SIZE_MAX || best[i] < best[u])) u = i;
+        in[u] = 1;
+        if (from[u] != SIZE_MAX) {
+          const Base &a = bases[from[u]], &b = bases[u];
+          const double w = std::min(a.r, b.r), dx = b.x - a.x, dy = b.y - a.y, len = std::hypot(dx, dy);
+          if (w > 0.01 && len > 1e-6) {
+            const double px = -dy / len * w, py = dx / len * w;
+            out.push_back({{a.x + px, a.y + py}, {a.x - px, a.y - py}, {b.x - px, b.y - py}, {b.x + px, b.y + py}});
+          }
+        }
+        for (size_t i = 0; i < n; ++i)
+          if (!in[i]) {
+            const double d = std::hypot(bases[i].x - bases[u].x, bases[i].y - bases[u].y);
+            if (d < best[i]) {
+              best[i] = d;
+              from[i] = u;
+            }
+          }
+      }
+      break;
+    }
+  }
+  return out;
+}
+
 Mesh makeRaft(const std::vector<Support>& supports, const std::vector<Vec2>& footprint, const RaftOptions& o) {
   if (!(o.thickness > 0) || !(o.margin >= 0)) return {};
-  if (o.shape != RaftShape::Hull) {
-    // a slab of an outline, back where the outline is (extrusion comes out centred)
-    auto slab = [&](const std::vector<Vec2>& ring) {
-      Mesh m = extrudeOutlines({ring}, o.thickness);
-      if (m.empty()) return m;
-      Box b;
-      for (const Vec2& p : ring) b.add(Vec3{p.x, p.y, 0});
-      m.translate({b.center().x, b.center().y, 0});
-      return m;
-    };
-    Mesh out;
-    double x0 = 1e300, x1 = -1e300, y0 = 1e300, y1 = -1e300;
-    for (const Support& s : supports) {
-      if (s.brace || s.onModel || s.joined) continue;
-      const double r = s.size.baseD / 2;
-      x0 = std::min(x0, s.knee.x - r);
-      x1 = std::max(x1, s.knee.x + r);
-      y0 = std::min(y0, s.knee.y - r);
-      y1 = std::max(y1, s.knee.y + r);
-      if (o.shape != RaftShape::Discs) continue;
-      std::vector<Vec2> ring;
-      const double rr = (r + o.margin) / std::cos(kPi / 24);
-      for (int k = 0; k < 24; ++k) {
-        const double a = 2 * kPi * k / 24;
-        ring.push_back({s.knee.x + rr * std::cos(a), s.knee.y + rr * std::sin(a)});
-      }
-      out.append(slab(ring));
-    }
-    if (o.shape == RaftShape::Rect && x0 <= x1)
-      out.append(slab({{x0 - o.margin, y0 - o.margin}, {x1 + o.margin, y0 - o.margin}, {x1 + o.margin, y1 + o.margin},
-                       {x0 - o.margin, y1 + o.margin}}));
-    return out;
-  }
-  constexpr int kRing = 24;
-  std::vector<Vec2> pts;
-  // a disc of radius r around c, as the points of a polygon that holds it
-  auto around = [&](double cx, double cy, double r) {
-    const double rr = r / std::cos(kPi / kRing);
-    for (int k = 0; k < kRing; ++k) {
-      const double a = 2 * kPi * k / kRing;
-      pts.push_back({cx + rr * std::cos(a), cy + rr * std::sin(a)});
-    }
+  // the chamfer: from the full outline on the plate in steps of at most 0.05 mm (a layer) up to `chamfer` mm in at
+  // the height of `chamfer` (45 degrees), then straight up to the top
+  const double c = std::isfinite(o.chamfer) ? std::clamp(o.chamfer, 0.0, o.thickness) : 0.0;
+  const int steps = c > 0 ? std::clamp(static_cast<int>(std::ceil(c / 0.05 - 1e-9)), 1, 10) : 0;
+  Mesh out;
+  auto level = [&](double inset, double z0, double h) {
+    if (!(h > 1e-9)) return;
+    for (const std::vector<Vec2>& ring : raftOutlines(supports, footprint, o, inset)) out.append(raftSlab(ring, z0, h));
   };
-  bool any = false;
-  for (const Support& s : supports)
-    if (!s.brace && !s.onModel && !s.joined) {  // the base discs on the plate (a joined one has none)
-      around(s.knee.x, s.knee.y, s.size.baseD / 2 + o.margin);
-      any = true;
-    }
-  if (!any) return {};
-  for (const Vec2& p : footprint) around(p.x, p.y, o.margin);
-  const std::vector<Vec2> h = hull(pts);
-  if (h.size() < 3) return {};
-  Mesh m = extrudeOutlines({h}, o.thickness);
-  if (m.empty()) return m;
-  Box b;  // the slab comes out centred: back to where its outline is
-  for (const Vec2& p : h) b.add(Vec3{p.x, p.y, 0});
-  m.translate({b.center().x, b.center().y, 0});
-  return m;
+  for (int k = 0; k < steps; ++k) level(c * k / steps, c * k / steps, c / steps);
+  level(c, c, o.thickness - c);
+  return out;
 }
 
 // The point of triangle abc nearest to p.
