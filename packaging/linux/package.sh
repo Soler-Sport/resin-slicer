@@ -52,7 +52,8 @@ if [ "$channel" = nightly ]; then  # what the nightly channel of the program rea
   files+=(nightly-linux.json)
 fi
 
-if [ -n "${CHANNEL:-}" ]; then
+# GitLab CI: into the package registry. GitHub Actions (.github/workflows/build.yml) publishes the files itself
+if [ -n "${CHANNEL:-}" ] && [ -n "${CI_JOB_TOKEN:-}" ]; then
   for f in "${files[@]}"; do
     curl --fail -sS --header "JOB-TOKEN: $CI_JOB_TOKEN" --upload-file "$f" "$PACKAGE_BASE/$f"
     echo
