@@ -1,0 +1,132 @@
+[
+ {
+  "url": "https://api.github.com/repos/Soler-Sport/resin-slicer/releases/106",
+  "html_url": "https://github.com/Soler-Sport/resin-slicer/releases/tag/v0.1.6",
+  "id": 106,
+  "tag_name": "v0.1.6",
+  "target_commitish": "main",
+  "name": "Resin Slicer v0.1.6",
+  "draft": false,
+  "prerelease": false,
+  "created_at": "2026-12-03T14:30:03Z",
+  "published_at": "2026-12-03T14:30:03Z",
+  "assets": [
+   {
+    "url": "https://api.github.com/repos/Soler-Sport/resin-slicer/releases/assets/1060",
+    "id": 1060,
+    "name": "resin-slicer-v0.1.6-x86_64.pkg.tar.zst",
+    "label": "",
+    "content_type": "application/octet-stream",
+    "state": "uploaded",
+    "size": 1000,
+    "browser_download_url": "https://github.com/Soler-Sport/resin-slicer/releases/download/v0.1.6/resin-slicer-v0.1.6-x86_64.pkg.tar.zst"
+   },
+   {
+    "url": "https://api.github.com/repos/Soler-Sport/resin-slicer/releases/assets/1061",
+    "id": 1061,
+    "name": "resin-slicer-v0.1.6-x86_64.rpm",
+    "label": "",
+    "content_type": "application/octet-stream",
+    "state": "uploaded",
+    "size": 1001,
+    "browser_download_url": "https://github.com/Soler-Sport/resin-slicer/releases/download/v0.1.6/resin-slicer-v0.1.6-x86_64.rpm"
+   },
+   {
+    "url": "https://api.github.com/repos/Soler-Sport/resin-slicer/releases/assets/1062",
+    "id": 1062,
+    "name": "resin-slicer-v0.1.6-amd64.deb",
+    "label": "",
+    "content_type": "application/octet-stream",
+    "state": "uploaded",
+    "size": 1002,
+    "browser_download_url": "https://github.com/Soler-Sport/resin-slicer/releases/download/v0.1.6/resin-slicer-v0.1.6-amd64.deb"
+   },
+   {
+    "url": "https://api.github.com/repos/Soler-Sport/resin-slicer/releases/assets/1063",
+    "id": 1063,
+    "name": "resin-slicer-v0.1.6-x86_64.AppImage",
+    "label": "",
+    "content_type": "application/octet-stream",
+    "state": "uploaded",
+    "size": 1003,
+    "browser_download_url": "https://github.com/Soler-Sport/resin-slicer/releases/download/v0.1.6/resin-slicer-v0.1.6-x86_64.AppImage"
+   },
+   {
+    "url": "https://api.github.com/repos/Soler-Sport/resin-slicer/releases/assets/1064",
+    "id": 1064,
+    "name": "resin-slicer-v0.1.6-windows-x64.zip",
+    "label": "",
+    "content_type": "application/octet-stream",
+    "state": "uploaded",
+    "size": 1004,
+    "browser_download_url": "https://github.com/Soler-Sport/resin-slicer/releases/download/v0.1.6/resin-slicer-v0.1.6-windows-x64.zip"
+   }
+  ],
+  "body": "Resin Slicer 0.1.6 для Windows x64 и Linux x86_64."
+ },
+ {
+  "url": "https://api.github.com/repos/Soler-Sport/resin-slicer/releases/105",
+  "html_url": "https://github.com/Soler-Sport/resin-slicer/releases/tag/v0.1.5",
+  "id": 105,
+  "tag_name": "v0.1.5",
+  "target_commitish": "main",
+  "name": "Resin Slicer v0.1.5",
+  "draft": false,
+  "prerelease": false,
+  "created_at": "2026-12-02T10:00:00Z",
+  "published_at": "2026-12-02T10:00:00Z",
+  "assets": [
+   {
+    "url": "https://api.github.com/repos/Soler-Sport/resin-slicer/releases/assets/1050",
+    "id": 1050,
+    "name": "resin-slicer-v0.1.5-x86_64.pkg.tar.zst",
+    "label": "",
+    "content_type": "application/octet-stream",
+    "state": "uploaded",
+    "size": 1000,
+    "browser_download_url": "https://github.com/Soler-Sport/resin-slicer/releases/download/v0.1.5/resin-slicer-v0.1.5-x86_64.pkg.tar.zst"
+   },
+   {
+    "url": "https://api.github.com/repos/Soler-Sport/resin-slicer/releases/assets/1051",
+    "id": 1051,
+    "name": "resin-slicer-v0.1.5-x86_64.rpm",
+    "label": "",
+    "content_type": "application/octet-stream",
+    "state": "uploaded",
+    "size": 1001,
+    "browser_download_url": "https://github.com/Soler-Sport/resin-slicer/releases/download/v0.1.5/resin-slicer-v0.1.5-x86_64.rpm"
+   },
+   {
+    "url": "https://api.github.com/repos/Soler-Sport/resin-slicer/releases/assets/1052",
+    "id": 1052,
+    "name": "resin-slicer-v0.1.5-amd64.deb",
+    "label": "",
+    "content_type": "application/octet-stream",
+    "state": "uploaded",
+    "size": 1002,
+    "browser_download_url": "https://github.com/Soler-Sport/resin-slicer/releases/download/v0.1.5/resin-slicer-v0.1.5-amd64.deb"
+   },
+   {
+    "url": "https://api.github.com/repos/Soler-Sport/resin-slicer/releases/assets/1053",
+    "id": 1053,
+    "name": "resin-slicer-v0.1.5-x86_64.AppImage",
+    "label": "",
+    "content_type": "application/octet-stream",
+    "state": "uploaded",
+    "size": 1003,
+    "browser_download_url": "https://github.com/Soler-Sport/resin-slicer/releases/download/v0.1.5/resin-slicer-v0.1.5-x86_64.AppImage"
+   },
+   {
+    "url": "https://api.github.com/repos/Soler-Sport/resin-slicer/releases/assets/1054",
+    "id": 1054,
+    "name": "resin-slicer-v0.1.5-windows-x64.zip",
+    "label": "",
+    "content_type": "application/octet-stream",
+    "state": "uploaded",
+    "size": 1004,
+    "browser_download_url": "https://github.com/Soler-Sport/resin-slicer/releases/download/v0.1.5/resin-slicer-v0.1.5-windows-x64.zip"
+   }
+  ],
+  "body": "Resin Slicer 0.1.5 для Windows x64 и Linux x86_64."
+ }
+]

@@ -1,6 +1,8 @@
-// What a newer build is, from the answers of GitLab: the releases of the project (channel Release) or the manifest
-// of the nightly build of main (channel Nightly). No network here: Updater.cpp asks, this decides (and is tested).
-// The project must be public: the program asks without a token.
+// What a newer build is, from the answers of GitHub: the releases of the repository (channel Release) or the manifest
+// of the nightly build of main (channel Nightly), an asset of the prerelease with the moving tag "nightly". No network
+// here: Updater.cpp asks, this decides (and is tested). The repository must be public: the program asks without a
+// token (GitHub allows 60 such API requests an hour from one address; the nightly manifest is a download, not an API
+// request, and is not counted).
 #pragma once
 
 #include <QJsonArray>
@@ -10,9 +12,11 @@
 
 namespace upd {
 
-inline constexpr char kApi[] = "https://gitlab.vorten.ru/api/v4/projects/so1er%2Fresin-slicer";
-inline constexpr char kPackagesPage[] = "https://gitlab.vorten.ru/so1er/resin-slicer/-/packages";
-inline constexpr char kNightlyPackage[] = "/packages/generic/resin-slicer/nightly";
+inline constexpr char kApi[] = "https://api.github.com/repos/Soler-Sport/resin-slicer";
+// The files of a release: <kDownloads>/<tag>/<file name> (GitHub redirects it to its file storage).
+inline constexpr char kDownloads[] = "https://github.com/Soler-Sport/resin-slicer/releases/download";
+inline constexpr char kNightlyTag[] = "nightly";
+inline constexpr char kNightlyPage[] = "https://github.com/Soler-Sport/resin-slicer/releases/tag/nightly";
 
 enum class Channel { Release, Nightly };
 // How this copy is installed, so what an update can replace: the unpacked Windows folder, the AppImage file, or a
@@ -35,15 +39,18 @@ void saveChannel(Channel ch);
 int compareVersions(const QString& a, const QString& b);
 // The end of the file name of each package in a release or the nightly build (none for a system package).
 QString fileSuffix(Package p);
-// The name of the nightly manifest of this platform in the nightly package (one per platform: the Windows and Linux
+// The name of the nightly manifest of this platform in the nightly release (one per platform: the Windows and Linux
 // builds are published apart).
 QString nightlyManifest(Package p);
-// The newest release (GET /projects/:id/releases) newer than `current`, or nothing.
+// The newest release (GET /repos/:owner/:repo/releases) newer than `current`, or nothing. Drafts, prereleases and
+// the moving "nightly" release are not releases of this channel.
 std::optional<Update> newerRelease(const QJsonArray& releases, const QString& current, Package p);
 // The nightly build of the manifest when it is another commit than `currentRev` (the short hash of this build), or
-// nothing. `packageBase` is the URL of the nightly package: the manifest names its files.
+// nothing. `packageBase` is the URL of the files of the nightly release: the manifest names them.
 std::optional<Update> newerNightly(const QJsonObject& manifest, const QString& currentRev, Package p,
                                    const QString& packageBase);
+// The reason in an error answer of GitHub ({"message": "API rate limit exceeded for …"}), or empty.
+QString errorMessage(const QByteArray& answer);
 // The part of release notes in the interface language `code`. A release text holds one part per language, each
 // after a line "<!-- lang:ru -->", "<!-- lang:en -->"…; with no part for `code` the English one, then the first, and a
 // text without such lines is returned whole.

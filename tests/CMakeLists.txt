@@ -58,7 +58,7 @@ if(RS_BUILD_APP)
     target_compile_definitions(rs_scalex_tests PRIVATE RS_DATA_DIR="${CMAKE_SOURCE_DIR}/data")
     add_test(NAME rs_scalex_tests COMMAND rs_scalex_tests)
 
-    # what counts as an update: version order, the GitLab releases answer and the nightly manifest
+    # what counts as an update: version order, the GitHub releases answer and the nightly manifest
     add_executable(rs_update_tests test_update.cpp ${CMAKE_SOURCE_DIR}/app/UpdateCore.cpp)
     target_link_libraries(rs_update_tests PRIVATE Qt6::Core)
     target_include_directories(rs_update_tests PRIVATE ${CMAKE_SOURCE_DIR}/app)
