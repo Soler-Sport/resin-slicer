@@ -50,6 +50,9 @@ struct QuickProfile {
   // hollowing with this wall (mm) and detail (2 rough, 3 usual, 5 high), as in the hollowing panel
   bool hollow = false;
   double hollowWall = 2, hollowDetail = 3;
+  // the lattice inside: its kind (as rs::InfillKind: 0 none, 1 posts with braces, 2 cubic, 3 posts only) and its
+  // density (as rs::InfillPreset: 0 light, 1 medium, 2 strong); none by default, as older profiles had none
+  int hollowInfill = 0, hollowInfillPreset = 1;
   // automatic supports, braces and a raft: with the settings of the supports tab
   bool supports = false, braces = false, raft = false;
   // save the scene as a project (.rsproj)
@@ -103,7 +106,7 @@ class QuickActionsDialog : public QDialog {
   QStackedWidget* pages_;
   QComboBox *scaleMode_, *scaleAxis_;
   QDoubleSpinBox *scalePercent_, *scaleSize_, *rotX_, *rotY_, *rotZ_, *fillGap_, *fillMargin_, *hollowWall_;
-  QComboBox* hollowDetail_;
+  QComboBox *hollowDetail_, *hollowInfill_, *hollowInfillPreset_;
   QCheckBox *exportAsk_, *saveAsk_, *managerOn_, *projectAsk_;
   QLineEdit *exportDir_, *saveDir_, *projectDir_;
 };

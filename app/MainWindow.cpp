@@ -3,6 +3,7 @@
 #include "Profile.h"
 
 #include "SupportDiagram.h"
+#include "DialogUi.h"
 #include "Lang.h"
 #include "rs/orient.h"
 
@@ -35,6 +36,7 @@
 #include <QFileDialog>
 #include <QFontComboBox>
 #include <QLineEdit>
+#include <QListWidget>
 #include <QPainterPath>
 #include <QFileInfo>
 #include <QFormLayout>
@@ -3132,6 +3134,14 @@ void MainWindow::runQuickActions() {
           rs::HollowOptions h;
           h.wall = p.hollowWall;
           h.voxel = p.hollowWall / std::max(1.0, p.hollowDetail);
+          h.infill = static_cast<rs::InfillKind>(p.hollowInfill);
+          {  // the steps and rods of the preset as the hollowing panel has them
+            const rs::HollowOptions& rods = infillPresets_[std::clamp(p.hollowInfillPreset, 0, 2)];
+            h.infillCell = rods.infillCell;
+            h.infillCellZ = rods.infillCellZ;
+            h.infillThickness = rods.infillThickness;
+            h.infillBraceThickness = rods.infillBraceThickness;
+          }
           runMeshJob(id == "repair" ? MeshAction::Repair : MeshAction::Hollow, {}, id == "hollow" ? &h : nullptr);
         }
         if (id == "supports" ? !supportJob_ : !meshJob_) {  // refused: another operation is running
@@ -4255,6 +4265,125 @@ QWidget* MainWindow::buildRepairPage(QWidget* header) {
   return page;
 }
 
+namespace {
+
+// the infill presets in the settings (hollow/preset/<id>/<key>) and on the screen, in the order of rs::InfillPreset
+constexpr const char* kInfillPresetIds[3] = {"light", "medium", "strong"};
+constexpr const char* kInfillPresetNames[3] = {"hollow.infillPreset.light", "hollow.infillPreset.medium",
+                                               "hollow.infillPreset.strong"};
+// the numbers of a preset: their key in the settings, their label, where they go and what they may be
+struct InfillNumber {
+  const char* key;
+  const char* label;
+  double rs::HollowOptions::*member;
+  double lo, hi;
+};
+const InfillNumber kInfillNumbers[4] = {{"cell", "hollow.infillCell", &rs::HollowOptions::infillCell, 3, 50},
+                                        {"cellZ", "hollow.infillCellZ", &rs::HollowOptions::infillCellZ, 3, 50},
+                                        {"post", "hollow.infillThickness", &rs::HollowOptions::infillThickness, 0.5, 10},
+                                        {"brace", "hollow.infillBraceThickness",
+                                         &rs::HollowOptions::infillBraceThickness, 0.5, 10}};
+
+}  // namespace
+
+rs::HollowOptions MainWindow::hollowInfillOptions() const {
+  rs::HollowOptions o = infillPresets_[infillPreset_];
+  o.wall = rs::HollowOptions{}.wall;
+  o.infill = static_cast<rs::InfillKind>(hollowInfill_->currentData().toInt());
+  return o;
+}
+
+void MainWindow::loadInfillPresets() {
+  QSettings st = appSettings();
+  for (int i = 0; i < 3; ++i) rs::applyInfillPreset(infillPresets_[i], static_cast<rs::InfillPreset>(i));
+  // the one set of numbers the lattice had before its presets: the medium preset takes it
+  if ((st.contains("hollow/infillCell") || st.contains("hollow/infillThickness")) &&
+      !st.contains("hollow/preset/medium/cell")) {
+    const double cell = st.value("hollow/infillCell", 8.0).toDouble();
+    const double rod = st.value("hollow/infillThickness", 1.2).toDouble();
+    st.setValue("hollow/preset/medium/cell", cell);
+    st.setValue("hollow/preset/medium/cellZ", cell);
+    st.setValue("hollow/preset/medium/post", rod);
+    st.setValue("hollow/preset/medium/brace", rod);
+    st.remove("hollow/infillCell");
+    st.remove("hollow/infillThickness");
+  }
+  for (int i = 0; i < 3; ++i)
+    for (const InfillNumber& n : kInfillNumbers) {
+      const QString key = QString("hollow/preset/%1/%2").arg(kInfillPresetIds[i], n.key);
+      if (!st.contains(key)) continue;
+      const double x = st.value(key).toDouble();
+      if (std::isfinite(x) && x >= n.lo && x <= n.hi) infillPresets_[i].*n.member = x;
+    }
+  infillPreset_ = std::clamp(st.value("hollow/infillPreset", 1).toInt(), 0, 2);
+}
+
+// One row per preset; the cursor over a row shows its numbers and its operations: its window, its numbers back.
+void MainWindow::refreshInfillPresetList() {
+  const QSignalBlocker block(infillPresetList_);
+  infillPresetList_->clear();
+  for (int i = 0; i < 3; ++i) {
+    auto* item = new QListWidgetItem;
+    item->setSizeHint(QSize(0, 30));
+    infillPresetList_->addItem(item);
+    auto reset = [this, i] {
+      rs::applyInfillPreset(infillPresets_[i], static_cast<rs::InfillPreset>(i));
+      appSettings().remove(QString("hollow/preset/%1").arg(kInfillPresetIds[i]));
+      QTimer::singleShot(0, this, &MainWindow::refreshInfillPresetList);  // out of the click on the row's own button
+    };
+    QWidget* row = hoverRow(u8(kInfillPresetNames[i]),
+                            {{Ico::Gear, u8("hollow.preset.settings"), [this, i] { infillPresetSettings(i); }},
+                             {Ico::Reset, u8("hollow.preset.reset"), reset}});
+    QString tip = QString("<b>%1</b>").arg(u8(kInfillPresetNames[i]).toHtmlEscaped());
+    for (const InfillNumber& n : kInfillNumbers)
+      tip += QString("<br>%1: %2%3").arg(u8(n.label)).arg(infillPresets_[i].*n.member, 0, 'f', 1).arg(u8("unit.mm"));
+    row->setToolTip(tip);
+    infillPresetList_->setItemWidget(item, row);
+  }
+  infillPresetList_->setCurrentRow(infillPreset_);
+  // as tall as its rows: the panel scrolls, not the list
+  infillPresetList_->setFixedHeight(30 * infillPresetList_->count() + 2 * infillPresetList_->frameWidth());
+}
+
+void MainWindow::pickInfillPreset(int i) {
+  if (i < 0 || i > 2) return;
+  infillPreset_ = i;
+  appSettings().setValue("hollow/infillPreset", i);
+  const QSignalBlocker block(infillPresetList_);
+  infillPresetList_->setCurrentRow(i);
+}
+
+void MainWindow::infillPresetSettings(int i) {
+  if (i < 0 || i > 2) return;
+  pickInfillPreset(i);
+  QDoubleSpinBox* const boxes[4] = {hollowInfillCell_, hollowInfillCellZ_, hollowInfillThickness_,
+                                    hollowInfillBraceThickness_};
+  for (int k = 0; k < 4; ++k) {
+    const QSignalBlocker block(boxes[k]);
+    boxes[k]->setMinimum(kInfillNumbers[k].lo);  // syncInfillFields sets the braces' own again
+    boxes[k]->setValue(infillPresets_[i].*kInfillNumbers[k].member);
+  }
+  syncInfillFields();
+  infillPresets_[i].infillCellZ = hollowInfillCellZ_->value();  // as the window shows it (raised for the braces)
+  infillPresetDlg_->setWindowTitle(u8("hollow.preset.title").arg(u8(kInfillPresetNames[i])));
+  infillPresetDlg_->exec();
+  refreshInfillPresetList();  // the tooltips show the numbers as they are now
+}
+
+void MainWindow::syncInfillFields() {
+  const auto kind = static_cast<rs::InfillKind>(hollowInfill_->currentData().toInt());
+  const bool on = kind != rs::InfillKind::None, rods = on && kind != rs::InfillKind::Posts;
+  infillPresetList_->setEnabled(on);
+  hollowInfillCellZ_->setEnabled(rods);
+  hollowInfillBraceThickness_->setEnabled(rods);
+  hollowInfillBraceLabel_->setText(
+      u8(kind == rs::InfillKind::Cubic ? "hollow.infillBarThickness" : "hollow.infillBraceThickness"));
+  // braces lower than 45 degrees are not made: in the window the height step of the braces is never under the cell.
+  // Quiet: the fields may still show another preset than the one picked since; the window stores what it raised.
+  const QSignalBlocker block(hollowInfillCellZ_);
+  hollowInfillCellZ_->setMinimum(kind == rs::InfillKind::Braced ? hollowInfillCell_->value() : kInfillNumbers[1].lo);
+}
+
 QWidget* MainWindow::buildHollowPage() {
   auto* page = new QWidget;
   auto* f = new QVBoxLayout(page);
@@ -4282,39 +4411,84 @@ QWidget* MainWindow::buildHollowPage() {
   hollowInfill_->addItem(u8("hollow.infill.none"), static_cast<int>(rs::InfillKind::None));
   hollowInfill_->addItem(u8("hollow.infill.braced"), static_cast<int>(rs::InfillKind::Braced));
   hollowInfill_->addItem(u8("hollow.infill.cubic"), static_cast<int>(rs::InfillKind::Cubic));
+  hollowInfill_->addItem(u8("hollow.infill.posts"), static_cast<int>(rs::InfillKind::Posts));
   hollowInfill_->setCurrentIndex(std::max(
       0, hollowInfill_->findData(appSettings().value("hollow/infill", static_cast<int>(rs::InfillKind::Braced)).toInt())));
   hollowInfill_->setToolTip(u8("hollow.infill.tip"));
   ir->addWidget(hollowInfill_, 1);
   f->addLayout(ir);
-  auto* cr = new QHBoxLayout;
-  cr->addWidget(new QLabel(u8("hollow.infillCell")));
-  hollowInfillCell_ = dspin(3, 50, 0.5, 1, u8("unit.mm"));
-  hollowInfillCell_->setValue(appSettings().value("hollow/infillCell", 8.0).toDouble());
-  hollowInfillCell_->setToolTip(u8("hollow.infillCell.tip"));
-  cr->addWidget(hollowInfillCell_, 1);
-  f->addLayout(cr);
-  auto* tr = new QHBoxLayout;
-  tr->addWidget(new QLabel(u8("hollow.infillThickness")));
-  hollowInfillThickness_ = dspin(0.5, 10, 0.1, 1, u8("unit.mm"));
-  hollowInfillThickness_->setValue(appSettings().value("hollow/infillThickness", 1.2).toDouble());
-  hollowInfillThickness_->setToolTip(u8("hollow.infillThickness.tip"));
-  tr->addWidget(hollowInfillThickness_, 1);
-  f->addLayout(tr);
-  auto syncInfill = [this] {
-    const bool on = hollowInfill_->currentData().toInt() != static_cast<int>(rs::InfillKind::None);
-    hollowInfillCell_->setEnabled(on);
-    hollowInfillThickness_->setEnabled(on);
-  };
-  syncInfill();
-  connect(hollowInfill_, qOverload<int>(&QComboBox::currentIndexChanged), this, [this, syncInfill](int) {
+  // the infill presets, listed as the support presets are: pick one, the cursor over a row shows its numbers and its
+  // operations; the steps and rods of a preset are in a window of their own, as the numbers of a support preset
+  loadInfillPresets();
+  auto* presetsTitle = new QLabel(u8("hollow.infillPreset"));
+  presetsTitle->setObjectName("muted");
+  presetsTitle->setToolTip(u8("hollow.infillPreset.tip"));
+  f->addWidget(presetsTitle);
+  infillPresetList_ = new QListWidget;
+  followPickedRow(infillPresetList_);
+  infillPresetList_->setObjectName("presetList");
+  f->addWidget(infillPresetList_);
+  {
+    hollowInfillCell_ = dspin(3, 50, 0.5, 1, u8("unit.mm"));
+    hollowInfillCellZ_ = dspin(3, 50, 0.5, 1, u8("unit.mm"));
+    hollowInfillThickness_ = dspin(0.5, 10, 0.1, 1, u8("unit.mm"));
+    hollowInfillBraceThickness_ = dspin(0.5, 10, 0.1, 1, u8("unit.mm"));
+    auto withTip = [](QLabel* l, QWidget* field, const char* tip) {
+      l->setToolTip(u8(tip));
+      field->setToolTip(u8(tip));
+      return l;
+    };
+    std::vector<std::pair<QWidget*, QString>> sections;
+    auto* steps = new QWidget;
+    FieldGrid sg(steps);
+    withTip(sg.add(u8("hollow.infillCell"), hollowInfillCell_), hollowInfillCell_, "hollow.infillCell.tip");
+    withTip(sg.add(u8("hollow.infillCellZ"), hollowInfillCellZ_), hollowInfillCellZ_, "hollow.infillCellZ.tip");
+    sg.stretch();
+    sections.push_back({steps, u8("hollow.section.steps")});
+    auto* rods = new QWidget;
+    FieldGrid rg(rods);
+    withTip(rg.add(u8("hollow.infillThickness"), hollowInfillThickness_), hollowInfillThickness_,
+            "hollow.infillThickness.tip");
+    hollowInfillBraceLabel_ = withTip(rg.add(u8("hollow.infillBraceThickness"), hollowInfillBraceThickness_),
+                                      hollowInfillBraceThickness_, "hollow.infillBraceThickness.tip");
+    rg.stretch();
+    sections.push_back({rods, u8("hollow.section.rods")});
+    infillPresetDlg_ = new QDialog(this);
+    infillPresetDlg_->resize(560, 300);
+    auto* done = new QPushButton(u8("common.done"));
+    done->setObjectName("primary");
+    done->setDefault(true);
+    connect(done, &QPushButton::clicked, infillPresetDlg_, &QDialog::accept);
+    auto* dv = new QVBoxLayout(infillPresetDlg_);
+    dv->setContentsMargins(0, 0, 0, 0);
+    dv->setSpacing(0);
+    dv->addWidget(sideNavPages(sections), 1);
+    dv->addWidget(dialogFoot({done}));
+  }
+  // an edit goes to the chosen preset, here and next time
+  QDoubleSpinBox* const infillBoxes[4] = {hollowInfillCell_, hollowInfillCellZ_, hollowInfillThickness_,
+                                          hollowInfillBraceThickness_};
+  for (int k = 0; k < 4; ++k)
+    connect(infillBoxes[k], qOverload<double>(&QDoubleSpinBox::valueChanged), this, [this, k](double v) {
+      infillPresets_[infillPreset_].*kInfillNumbers[k].member = v;
+      appSettings().setValue(QString("hollow/preset/%1/%2").arg(kInfillPresetIds[infillPreset_], kInfillNumbers[k].key), v);
+      if (k != 0) return;
+      syncInfillFields();  // the cell is the lowest height step of the braces: it may have raised it
+      infillPresets_[infillPreset_].infillCellZ = hollowInfillCellZ_->value();
+      appSettings().setValue(QString("hollow/preset/%1/cellZ").arg(kInfillPresetIds[infillPreset_]),
+                             hollowInfillCellZ_->value());
+    });
+  connect(hollowInfill_, qOverload<int>(&QComboBox::currentIndexChanged), this, [this](int) {
     appSettings().setValue("hollow/infill", hollowInfill_->currentData().toInt());
-    syncInfill();
+    syncInfillFields();
   });
-  connect(hollowInfillCell_, qOverload<double>(&QDoubleSpinBox::valueChanged), this,
-          [](double v) { appSettings().setValue("hollow/infillCell", v); });
-  connect(hollowInfillThickness_, qOverload<double>(&QDoubleSpinBox::valueChanged), this,
-          [](double v) { appSettings().setValue("hollow/infillThickness", v); });
+  connect(infillPresetList_, &QListWidget::currentRowChanged, this, [this](int row) { pickInfillPreset(row); });
+  connect(infillPresetList_, &QListWidget::itemDoubleClicked, this, [this](QListWidgetItem* it) {
+    const int row = infillPresetList_->row(it);
+    QTimer::singleShot(0, this, [this, row] { infillPresetSettings(row); });
+  });
+  refreshInfillPresetList();
+  syncInfillFields();
   auto* run = new QPushButton(u8("hollow.makeButton"));
   run->setObjectName("primary");
   run->setMinimumHeight(30);
@@ -4615,9 +4789,12 @@ void MainWindow::runMeshJob(MeshAction action, const rs::RepairOptions& options,
     } else {
       job->hollowOptions.wall = hollowWall_->value();
       job->hollowOptions.voxel = hollowWall_->value() / hollowDetail_->currentData().toDouble();
-      job->hollowOptions.infill = static_cast<rs::InfillKind>(hollowInfill_->currentData().toInt());
-      job->hollowOptions.infillCell = hollowInfillCell_->value();
-      job->hollowOptions.infillThickness = hollowInfillThickness_->value();
+      const rs::HollowOptions infill = hollowInfillOptions();
+      job->hollowOptions.infill = infill.infill;
+      job->hollowOptions.infillCell = infill.infillCell;
+      job->hollowOptions.infillCellZ = infill.infillCellZ;
+      job->hollowOptions.infillThickness = infill.infillThickness;
+      job->hollowOptions.infillBraceThickness = infill.infillBraceThickness;
     }
   }
   for (int i : rows) {
@@ -4769,8 +4946,10 @@ void MainWindow::meshTick() {
       repaired += t.repair.holesFilled + t.repair.facesFlipped + t.repair.shellsTurned > 0 ? 1 : 0;
       if (!t.result) continue;
       pockets += t.hollow.infillPockets;
-      if (t.hollow.infillThickness > job->hollowOptions.infillThickness + 1e-6)
-        thicker = std::max(thicker, t.hollow.infillThickness);
+      const rs::HollowOptions& asked = job->hollowOptions;
+      if (t.hollow.infillThickness > asked.infillThickness + 1e-6) thicker = std::max(thicker, t.hollow.infillThickness);
+      const double askedBrace = asked.infillBraceThickness > 0 ? asked.infillBraceThickness : asked.infillThickness;
+      if (t.hollow.infillBraceThickness > askedBrace + 1e-6) thicker = std::max(thicker, t.hollow.infillBraceThickness);
     }
     if (made) lines << u8("hollow.done").arg(cavity / 1000.0, 0, 'f', 1);
     if (thicker > 0) lines << u8("hollow.infillThicker").arg(thicker, 0, 'f', 1);

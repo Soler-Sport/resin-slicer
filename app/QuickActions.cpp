@@ -79,7 +79,11 @@ QJsonObject toJson(const QuickProfile& p) {
   QJsonObject fill{{"on", p.fill}, {"gap", p.fillGap}, {"margin", p.fillMargin}};
   QJsonObject exp{{"on", p.exportModel}, {"ask", p.exportAsk}, {"dir", p.exportDir}};
   QJsonObject save{{"on", p.saveSlice}, {"ask", p.saveAsk}, {"dir", p.saveDir}};
-  QJsonObject hollow{{"on", p.hollow}, {"wall", p.hollowWall}, {"detail", p.hollowDetail}};
+  QJsonObject hollow{{"on", p.hollow},
+                     {"wall", p.hollowWall},
+                     {"detail", p.hollowDetail},
+                     {"infill", p.hollowInfill},
+                     {"density", p.hollowInfillPreset}};
   QJsonObject project{{"on", p.saveProject}, {"ask", p.projectAsk}, {"dir", p.projectDir}};
   return QJsonObject{{"name", p.name}, {"order", QJsonArray::fromStringList(p.order)}, {"scale", scale},
                      {"orient", orient}, {"fill", fill}, {"layout", p.layout}, {"exportModel", exp},
@@ -128,6 +132,8 @@ QuickProfile fromJson(const QJsonObject& o) {
   p.hollow = h.value("on").toBool(p.hollow);
   p.hollowWall = std::clamp(h.value("wall").toDouble(p.hollowWall), 0.5, 20.0);
   p.hollowDetail = std::clamp(h.value("detail").toDouble(p.hollowDetail), 1.0, 8.0);
+  p.hollowInfill = std::clamp(h.value("infill").toInt(p.hollowInfill), 0, 3);
+  p.hollowInfillPreset = std::clamp(h.value("density").toInt(p.hollowInfillPreset), 0, 2);
   p.supports = o.value("supports").toBool(p.supports);
   p.braces = o.value("braces").toBool(p.braces);
   p.raft = o.value("raft").toBool(p.raft);
@@ -237,8 +243,21 @@ QWidget* QuickActionsDialog::page(const QString& id) {
     hollowDetail_->addItem(u8("hollow.draft"), 2.0);
     hollowDetail_->addItem(u8("hollow.normal"), 3.0);
     hollowDetail_->addItem(u8("hollow.high"), 5.0);
+    hollowInfill_ = new QComboBox;
+    hollowInfill_->addItem(u8("hollow.infill.none"), 0);
+    hollowInfill_->addItem(u8("hollow.infill.braced"), 1);
+    hollowInfill_->addItem(u8("hollow.infill.cubic"), 2);
+    hollowInfill_->addItem(u8("hollow.infill.posts"), 3);
+    hollowInfillPreset_ = new QComboBox;
+    hollowInfillPreset_->addItem(u8("hollow.infillPreset.light"), 0);
+    hollowInfillPreset_->addItem(u8("hollow.infillPreset.medium"), 1);
+    hollowInfillPreset_->addItem(u8("hollow.infillPreset.strong"), 2);
     form->addRow(u8("quick.wallThickness"), hollowWall_);
     form->addRow(u8("hollow.accuracy"), hollowDetail_);
+    form->addRow(u8("hollow.infill"), hollowInfill_);
+    form->addRow(u8("hollow.infillPreset"), hollowInfillPreset_);
+    connect(hollowInfill_, qOverload<int>(&QComboBox::currentIndexChanged), this,
+            [this](int) { hollowInfillPreset_->setEnabled(hollowInfill_->currentData().toInt() != 0); });
     note("quick.hollow.note");
   } else if (id == "supports") {
     note("quick.supports.note");
@@ -440,6 +459,9 @@ void QuickActionsDialog::push() {
   fillMargin_->setValue(p.fillMargin);
   hollowWall_->setValue(p.hollowWall);
   hollowDetail_->setCurrentIndex(std::max(0, hollowDetail_->findData(p.hollowDetail)));
+  hollowInfill_->setCurrentIndex(std::max(0, hollowInfill_->findData(p.hollowInfill)));
+  hollowInfillPreset_->setCurrentIndex(std::max(0, hollowInfillPreset_->findData(p.hollowInfillPreset)));
+  hollowInfillPreset_->setEnabled(p.hollowInfill != 0);
   projectAsk_->setChecked(p.projectAsk);
   projectDir_->setText(p.projectDir);
   exportAsk_->setChecked(p.exportAsk);
@@ -483,6 +505,8 @@ void QuickActionsDialog::pull() {
   p.fillMargin = fillMargin_->value();
   p.hollowWall = hollowWall_->value();
   p.hollowDetail = hollowDetail_->currentData().toDouble();
+  p.hollowInfill = hollowInfill_->currentData().toInt();
+  p.hollowInfillPreset = hollowInfillPreset_->currentData().toInt();
   p.projectAsk = projectAsk_->isChecked();
   p.projectDir = projectDir_->text();
   p.exportAsk = exportAsk_->isChecked();
