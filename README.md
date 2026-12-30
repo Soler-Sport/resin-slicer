@@ -13,27 +13,26 @@
 
 C++17, ядро без зависимостей (`rs_core`), интерфейс на Qt 6.8 (Widgets + OpenGL).
 
-## Скачать: 0.1.12
+## Скачать: 0.1.13-rc.1 (предрелиз)
 
-[Релиз v0.1.12](https://gitlab.vorten.ru/so1er/resin-slicer/-/releases/v0.1.12) · [история изменений](CHANGELOG.md)
+[Предрелиз v0.1.13-rc.1](https://github.com/Soler-Sport/resin-slicer/releases/tag/v0.1.13-rc.1) · [все релизы](https://github.com/Soler-Sport/resin-slicer/releases) · [история изменений](CHANGELOG.md)
 
 | Система | Файл |
 |---|---|
-| Windows x64 | [zip](https://gitlab.vorten.ru/api/v4/projects/so1er%2Fresin-slicer/packages/generic/resin-slicer/v0.1.12/resin-slicer-v0.1.12-windows-x64.zip): распаковать и запустить `resin_slicer.exe`; если Windows попросит, сначала поставить `vc_redist.x64.exe` из той же папки |
-| Любой Linux x86_64 | [AppImage](https://gitlab.vorten.ru/api/v4/projects/so1er%2Fresin-slicer/packages/generic/resin-slicer/v0.1.12/resin-slicer-v0.1.12-x86_64.AppImage): `chmod +x` и запустить |
-| Ubuntu, Debian | [deb](https://gitlab.vorten.ru/api/v4/projects/so1er%2Fresin-slicer/packages/generic/resin-slicer/v0.1.12/resin-slicer-v0.1.12-amd64.deb) |
-| Fedora | [rpm](https://gitlab.vorten.ru/api/v4/projects/so1er%2Fresin-slicer/packages/generic/resin-slicer/v0.1.12/resin-slicer-v0.1.12-x86_64.rpm) |
-| Arch | [pkg.tar.zst](https://gitlab.vorten.ru/api/v4/projects/so1er%2Fresin-slicer/packages/generic/resin-slicer/v0.1.12/resin-slicer-v0.1.12-x86_64.pkg.tar.zst) |
+| Windows x64 | [zip](https://github.com/Soler-Sport/resin-slicer/releases/download/v0.1.13-rc.1/resin-slicer-v0.1.13-rc.1-windows-x64.zip): распаковать и запустить `resin_slicer.exe`; если Windows попросит, сначала поставить `vc_redist.x64.exe` из той же папки |
+| Любой Linux x86_64 | [AppImage](https://github.com/Soler-Sport/resin-slicer/releases/download/v0.1.13-rc.1/resin-slicer-v0.1.13-rc.1-x86_64.AppImage): `chmod +x` и запустить |
+| Ubuntu, Debian | [deb](https://github.com/Soler-Sport/resin-slicer/releases/download/v0.1.13-rc.1/resin-slicer-v0.1.13-rc.1-amd64.deb) |
+| Fedora | [rpm](https://github.com/Soler-Sport/resin-slicer/releases/download/v0.1.13-rc.1/resin-slicer-v0.1.13-rc.1-x86_64.rpm) |
+| Arch | [pkg.tar.zst](https://github.com/Soler-Sport/resin-slicer/releases/download/v0.1.13-rc.1/resin-slicer-v0.1.13-rc.1-x86_64.pkg.tar.zst) |
 
-Windows zip собирается отдельно от Linux-пакетов и появляется в релизе, когда собран.
+Сборки делает GitHub Actions. Windows zip с GitHub пока без импорта STEP (OpenCASCADE в эту сборку ещё не
+входит). Прошлые версии до 0.1.12 лежат в [релизах GitLab](https://gitlab.vorten.ru/so1er/resin-slicer/-/releases).
 
-Что вошло в 0.1.12:
+Что вошло в 0.1.13-rc.1:
 
-* Поиск островов на вкладке «Нарезка», поиск самопересечений на вкладке «Ремонт», авто-ориентация моделей.
-* Канал обновлений больше не сбрасывается после установки найденного обновления.
-* Windows: вкладка менеджера сразу на всё окно, окно снова тянется за край и перетаскивается.
-* Вне Windows шрифты не портятся при `QT_WAYLAND_DISABLE_WINDOWDECORATION=1`.
-* Документация разбита на `docs/`, есть [история изменений](CHANGELOG.md).
+* Обновления приходят с GitHub: канал «Релизы» берёт релизы оттуда, nightly — предрелиз `nightly`.
+* Заполнение полости решёткой: стойки с раскосами, кубическая решётка или только стойки, пресеты плотности.
+* Точки усиления в авто-поддержках, примитив «Куб».
 
 ## Сборка
 
