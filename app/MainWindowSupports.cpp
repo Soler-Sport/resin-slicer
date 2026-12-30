@@ -126,9 +126,14 @@ static QString presetSummary(const rs::AutoSupportPreset& p) {
   };
   QString t = u8("support.preset.islands").arg(QString::fromStdString(p.name).toHtmlEscaped(), yes(p.islands),
                                                           steps(p.islandClasses));
-  if (p.learned.empty())
+  if (p.learned.empty()) {
     t += u8("support.preset.overhangs").arg(yes(p.overhangs)).arg(p.ignoreOverhangUnder).arg(steps(p.overhangClasses));
-  else
+    const auto& sc = p.secondaryClasses;
+    if (p.secondary)
+      t += u8("support.preset.secondary")
+               .arg(p.secondaryAngle)
+               .arg(QString("%1 / %2 / %3").arg(sc[0].spacing).arg(sc[1].spacing).arg(sc[2].spacing));
+  } else
     t += u8("support.preset.learned").arg(QString::fromStdString(p.learned)).arg(p.learnedThreshold);
   t += u8("support.preset.stabilization").arg(yes(p.stabilization)).arg(p.stabilizationDensity).arg(p.stabilizationAngle);
   t += u8("support.preset.lean").arg(p.searchGround).arg(yes(p.onlyOnGround));
@@ -202,6 +207,7 @@ QWidget* MainWindow::buildSupportPage(QWidget* header) {
 
   supIslands_ = new QCheckBox(u8("param.islands.title"));
   supOverhangs_ = new QCheckBox(u8("param.overhangs.title"));
+  supSecondary_ = new QCheckBox(u8("param.secondary.title"));
   supStab_ = new QCheckBox(u8("param.stabilization.title"));
   supGround_ = new QCheckBox(u8("param.onlyOnGround.title"));
   auto* liftRow = new QWidget;
@@ -210,7 +216,7 @@ QWidget* MainWindow::buildSupportPage(QWidget* header) {
   supLift_ = new QCheckBox(u8("param.lift.title"));
   supLiftH_ = dspin(0, 50, 0.5, 1, u8("unit.mm"));
   for (const auto& [key, w] : {std::pair<const char*, QWidget*>{"islands", supIslands_}, {"overhangs", supOverhangs_},
-                               {"stabilization", supStab_}, {"onlyOnGround", supGround_}, {"lift", supLift_}, {"lift", supLiftH_}})
+                               {"secondary", supSecondary_}, {"stabilization", supStab_}, {"onlyOnGround", supGround_}, {"lift", supLift_}, {"lift", supLiftH_}})
     paramhint::attach(key, {w});
   lr->addWidget(supLift_);
   lr->addWidget(supLiftH_, 1);
@@ -236,11 +242,13 @@ QWidget* MainWindow::buildSupportPage(QWidget* header) {
       g.stretch();
       sections.push_back({w, u8(title)});
     };
-    tab("support.tab.auto", {supIslands_, supOverhangs_, supStab_, liftRow}, {});
+    tab("support.tab.auto", {supIslands_, supOverhangs_, supSecondary_, supStab_, liftRow}, {});
     tab("support.tab.structure", {supGround_}, {"searchGround"});
     tab("param.islands.title", {}, {"island0Spacing", "island1From", "island1Spacing", "island2From", "island2Spacing"});
     tab("param.overhangs.title", {}, {"ignoreOverhangUnder", "overhangMinArea", "overhang0Spacing", "overhang1From",
                           "overhang1Spacing", "overhang2From", "overhang2Spacing"});
+    tab("param.secondary.title", {}, {"secondaryAngle", "secondary0Spacing", "secondary1From", "secondary1Spacing",
+                                      "secondary2From", "secondary2Spacing"});
     tab("param.stabilization.title", {}, {"stabilizationDensity", "stabilizationMinArea", "stabilizationAngle"});
     auto* done = new QPushButton(u8("common.done"));
     done->setObjectName("primary");
@@ -766,6 +774,7 @@ void MainWindow::supportPresetChanged() {
   if (!p) return;
   supIslands_->setChecked(p->islands);
   supOverhangs_->setChecked(p->overhangs);
+  supSecondary_->setChecked(p->secondary);
   supStab_->setChecked(p->stabilization);
   supGround_->setChecked(p->onlyOnGround);
   supLift_->setChecked(p->autolift);
@@ -826,7 +835,8 @@ void MainWindow::refreshSupportInfo() {
                   .arg(made(rs::SupportKind::Manual))
                   .arg(sum.pillars)
                   .arg(sum.tilted)
-                  .arg(sum.onModel);
+                  .arg(sum.onModel)
+                  .arg(made(rs::SupportKind::Reinforcement));
   if (cancelled) t += u8("support.notPlaced").arg(cancelled);
   supInfo_->setText(t);
   fit();
@@ -855,6 +865,7 @@ void MainWindow::runAutoSupports() {
   job->preset = *base;
   job->preset.islands = supIslands_->isChecked();
   job->preset.overhangs = supOverhangs_->isChecked();
+  job->preset.secondary = supSecondary_->isChecked();
   job->preset.stabilization = supStab_->isChecked();
   job->preset.onlyOnGround = supGround_->isChecked();
   job->preset.autolift = supLift_->isChecked();

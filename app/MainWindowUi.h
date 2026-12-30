@@ -87,7 +87,14 @@ const std::vector<PresetField>& presetFields() {
       {"overhang1From", "support.field.mediumFrom", PF(overhangClasses[1].from), 0, 1e6, 100, 0, "unit.mm3"},
       {"overhang1Spacing", "support.field.mediumStep", PF(overhangClasses[1].spacing), 0.3, 30, 0.1, 2, "unit.mm"},
       {"overhang2From", "support.field.largeFrom", PF(overhangClasses[2].from), 0, 1e6, 100, 0, "unit.mm3"},
-      {"overhang2Spacing", "support.field.largeStep", PF(overhangClasses[2].spacing), 0.3, 30, 0.1, 2, "unit.mm"}};
+      {"overhang2Spacing", "support.field.largeStep", PF(overhangClasses[2].spacing), 0.3, 30, 0.1, 2, "unit.mm"},
+      // reinforcement: the classes from a volume within their height over the region
+      {"secondaryAngle", "support.field.angle", PF(secondaryAngle), 0, 89, 1, 0, "°"},
+      {"secondary0Spacing", "support.field.smallStep", PF(secondaryClasses[0].spacing), 0.3, 30, 0.1, 2, "unit.mm"},
+      {"secondary1From", "support.field.mediumFrom", PF(secondaryClasses[1].from), 0, 1e6, 1, 1, "unit.mm3"},
+      {"secondary1Spacing", "support.field.mediumStep", PF(secondaryClasses[1].spacing), 0.3, 30, 0.1, 2, "unit.mm"},
+      {"secondary2From", "support.field.largeFrom", PF(secondaryClasses[2].from), 0, 1e6, 1, 1, "unit.mm3"},
+      {"secondary2Spacing", "support.field.largeStep", PF(secondaryClasses[2].spacing), 0.3, 30, 0.1, 2, "unit.mm"}};
 #undef PF
   return f;
 }
