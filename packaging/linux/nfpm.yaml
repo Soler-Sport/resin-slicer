@@ -8,7 +8,7 @@ section: graphics
 priority: optional
 maintainer: so1er
 description: Slicer for resin (MSLA/LCD) 3D printers
-homepage: https://gitlab.vorten.ru/so1er/resin-slicer
+homepage: https://github.com/Soler-Sport/resin-slicer
 license: Proprietary
 contents:
   - src: ./AppDir/usr/
