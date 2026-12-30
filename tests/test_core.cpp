@@ -2915,6 +2915,54 @@ TEST(repair_gives_the_same_on_any_number_of_threads) {
   CHECK(same);
 }
 
+TEST(wrap_closes_narrow_gaps_and_fills_what_lies_inside) {
+  auto box = [](double x0, double y0, double z0, double sx, double sy, double sz) {
+    Mesh b = Mesh::makeBox(sx, sy, sz);
+    const Box bb = b.bounds();
+    b.translate({x0 - bb.mn.x, y0 - bb.mn.y, z0 - bb.mn.z});
+    return b;
+  };
+  // two halves with a slit of 0.4 mm between them, a part wholly inside the first and a cavity in the second
+  Mesh m = box(0, 0, 0, 10, 20, 20);
+  m.append(box(10.4, 0, 0, 10, 20, 20));
+  m.append(box(3, 5, 5, 3, 3, 3));
+  Mesh cavity = box(13, 5, 5, 4, 4, 4);
+  cavity.flipWinding();
+  m.append(cavity);
+  WrapOptions o;
+  o.gap = 1;
+  WrapReport rep;
+  const Mesh w = wrapMesh(m, o, &rep);
+  const MeshCheck c = checkMesh(w);
+  const Box b = w.bounds();
+  std::printf("    wrap: %zu triangles, cell %.3f mm, gap %.2f mm, volume %.1f of %.1f, x %.3f..%.3f, z %.3f..%.3f\n",
+              w.t.size(), rep.voxel, rep.gap, w.volume(), 20.4 * 20 * 20, b.mn.x, b.mx.x, b.mn.z, b.mx.z);
+  CHECK(c.ok() && c.shells == 1 && c.holes == 0);
+  CHECK(std::fabs(w.volume() - 20.4 * 20 * 20) < 0.02 * 20.4 * 20 * 20);
+  CHECK(std::fabs(rep.gap - 1) < 1e-9 && std::fabs(rep.voxel - 0.25) < 1e-9);
+  // the faces stay where they were, within a cell
+  CHECK(std::fabs(b.mn.x) < rep.voxel && std::fabs(b.mx.x - 20.4) < rep.voxel);
+  CHECK(std::fabs(b.mn.z) < rep.voxel && std::fabs(b.mx.z - 20) < rep.voxel);
+  // a slit wider than the gap stays open: two parts
+  Mesh apart = box(0, 0, 0, 10, 20, 20);
+  apart.append(box(13, 0, 0, 10, 20, 20));
+  CHECK(checkMesh(wrapMesh(apart, o)).shells == 2);
+  // a box with a face missing: the hole is closed first, else the outside would come in and leave nothing
+  Mesh open = Mesh::makeBox(20, 20, 20);
+  open.t.erase(open.t.begin(), open.t.begin() + 2);
+  WrapReport closed;
+  const Mesh whole = wrapMesh(open, o, &closed);
+  CHECK(closed.holesFilled == 1 && checkMesh(whole).shells == 1 && std::fabs(whole.volume() - 8000) < 0.02 * 8000);
+  WrapOptions asIs = o;
+  asIs.closeHoles = false;
+  CHECK(wrapMesh(open, asIs).volume() < 0.01 * 8000);  // only the rounded inner corners of its walls
+  // a coarse grid closes wider gaps than asked
+  WrapOptions coarse = o;
+  coarse.maxCells = 20000;
+  WrapReport big;
+  CHECK(checkMesh(wrapMesh(m, coarse, &big)).shells == 1 && big.voxel > 0.25 && big.gap >= 2 * big.voxel - 1e-9);
+}
+
 TEST(hollow_gives_the_same_on_any_number_of_threads) {
   const Mesh m = denseBall(150);
   HollowOptions o;
@@ -3785,7 +3833,7 @@ const struct { const char* group; const char* frag; } kRules[] = {
     {"supports", "oleg"}, {"supports", "learned"}, {"supports", "nearest_surface"}, {"supports", "merging"},
     {"mesh", "mesh_"}, {"mesh", "points_"}, {"mesh", "primitives"}, {"mesh", "outlines"}, {"mesh", "repair"},
     {"mesh", "hollow"}, {"mesh", "cut_"}, {"mesh", "boolean"}, {"mesh", "check_finds"}, {"mesh", "split_shells"},
-    {"mesh", "parallel"}, {"mesh", "preview"},
+    {"mesh", "parallel"}, {"mesh", "preview"}, {"mesh", "wrap"},
     {"slicing", "slice_vertex"}, {"slicing", "slice_box"}, {"slicing", "contour"}, {"slicing", "compensation"},
     {"slicing", "exposure"}, {"slicing", "hole_"}, {"slicing", "copies"}, {"slicing", "gray"},
     {"slicing", "build_area"}, {"slicing", "native_sample"}, {"slicing", "layer_islands"}};
