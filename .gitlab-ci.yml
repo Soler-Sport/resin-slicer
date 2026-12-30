@@ -1,11 +1,13 @@
 # Resin Slicer pipeline.
 #   test:linux       the portable core (slicer, Goo/CTB writers, catalog) and its tests, no Qt needed; docker runner
+#   build:image      the Docker image of build:linux (ci/linux-build/Dockerfile) into the Container Registry, when
+#                    the Dockerfile changes or by hand (REBUILD_LINUX_IMAGE=1); the docker runner with the tag `odesa`
 #   build:windows    the whole program with Qt 6.8.3 and MSVC, every test, and the ready-to-run folder as an artifact;
 #                    needs a Windows runner with the tag `windows`, Visual Studio 2022 Build Tools, CMake, Ninja and
 #                    Qt in C:\Qt\6.8.3\msvc2022_64 (see build_msvc.bat); on a tag or main it also packs the program into
 #                    resin-slicer-<CHANNEL>-windows-x64.zip and puts it into the package registry of the project
 #   build:linux      the whole program on Ubuntu 22.04 (an old glibc, so the result runs on newer systems too) with
-#                    Qt 6.8.3, every test, then an AppImage and .deb, .rpm and Arch packages (packaging/linux/package.sh);
+#                    Qt 6.8.3 (both in the image of build:image), every test, then an AppImage and .deb, .rpm and Arch packages (packaging/linux/package.sh);
 #                    on a tag or main they go into the package registry; the docker runner with the tag `odesa`
 #   release          on a tag, after build:linux only: a release of the project with the Linux packages and, if the
 #                    registry has it already, the Windows zip (build:windows links it later otherwise); the message
@@ -21,6 +23,9 @@ stages:
 
 variables:
   PACKAGE_BASE: "${CI_API_V4_URL}/projects/${CI_PROJECT_ID}/packages/generic/resin-slicer/${CHANNEL}"
+  # the image of build:linux, made by build:image from ci/linux-build/Dockerfile. A changed Dockerfile needs a new
+  # tag here (the number at the end): build:image does not replace a tag made from another Dockerfile
+  LINUX_BUILD_IMAGE: "${CI_REGISTRY_IMAGE}/linux-build:ubuntu22.04-qt6.8.3-1"
 
 # CHANNEL: where the program goes in the package registry. A tag: its own package. main: the package `nightly`,
 # whose files keep their names, so each push replaces them and the links stay. Other branches: nowhere.
@@ -53,6 +58,59 @@ test:linux:
     - cmake --preset core
     - cmake --build --preset core
     - ctest --preset core
+
+# The image of build:linux (ci/linux-build/Dockerfile: Ubuntu 22.04, the apt packages and Qt 6.8.3) made with
+# Docker-in-Docker on the Odessa runner (it needs privileged = true there) and put into the Container Registry of the
+# project as $LINUX_BUILD_IMAGE. Runs when the Dockerfile differs from main (an MR or a branch) or changes on main;
+# build:linux of the same pipeline waits for it. A tag made from another Dockerfile is not replaced: give
+# LINUX_BUILD_IMAGE a new tag instead, so main keeps its image until the MR is merged. To make the same tag again
+# (security updates of Ubuntu, say), run a pipeline by hand with the variable REBUILD_LINUX_IMAGE=1.
+build:image:
+  stage: test
+  image: docker:29.10.2-cli
+  services:
+    - name: docker:29.10.2-dind
+      alias: docker
+  # download.qt.io and GitHub do not answer from Russia (see build:linux)
+  tags: [odesa]
+  # two pushes close together must not push the same tag at the same time; a push cut halfway helps no one
+  resource_group: linux-build-image
+  interruptible: false
+  variables:
+    DOCKER_HOST: tcp://docker:2375
+    DOCKER_TLS_CERTDIR: ""
+  rules:
+    - if: $CI_COMMIT_TAG
+      when: never
+    - if: $REBUILD_LINUX_IMAGE
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+      changes:
+        paths: [ci/linux-build/Dockerfile]
+    - if: $CI_COMMIT_BRANCH != $CI_DEFAULT_BRANCH
+      changes:
+        paths: [ci/linux-build/Dockerfile]
+        compare_to: refs/heads/main
+  script:
+    - '[ -n "$CI_REGISTRY" ] || { echo "the Container Registry is off for this project or this GitLab"; exit 1; }'
+    - echo "$CI_REGISTRY_PASSWORD" | docker login -u "$CI_REGISTRY_USER" --password-stdin "$CI_REGISTRY"
+    # a second tag names the Dockerfile the image was made from: it tells "made already" from "made from another file"
+    - hash=$(sha256sum ci/linux-build/Dockerfile | cut -c1-12)
+    - marker="$LINUX_BUILD_IMAGE-df-$hash"
+    - |
+      if [ -z "${REBUILD_LINUX_IMAGE:-}" ]; then
+        if docker manifest inspect "$marker" >/dev/null 2>&1; then
+          echo "$LINUX_BUILD_IMAGE is made from this Dockerfile already"; exit 0
+        fi
+        if docker manifest inspect "$LINUX_BUILD_IMAGE" >/dev/null 2>&1; then
+          echo "$LINUX_BUILD_IMAGE is made from another Dockerfile: give LINUX_BUILD_IMAGE in .gitlab-ci.yml a new tag"
+          echo "(or run a pipeline with REBUILD_LINUX_IMAGE=1 to replace it)"
+          exit 1
+        fi
+      fi
+    - docker build --pull -t "$LINUX_BUILD_IMAGE" -t "$marker" ci/linux-build
+    - docker push "$LINUX_BUILD_IMAGE"
+    - docker push "$marker"
+    - docker image ls "$LINUX_BUILD_IMAGE"
 
 build:windows:
   stage: build
@@ -106,7 +164,9 @@ build:windows:
 
 build:linux:
   stage: build
-  image: ubuntu:22.04
+  # ci/linux-build/Dockerfile: Ubuntu 22.04 with the apt packages and Qt 6.8.3, made by build:image. The runner pulls
+  # it with its pull_policy always, which downloads only what its Docker does not have yet: once per new tag
+  image: $LINUX_BUILD_IMAGE
   # the Odessa runner: download.qt.io (the Qt checksums are only there) and GitHub do not answer from Russia
   tags: [odesa]
   # one at a time: the Odessa host shares its memory between jobs, and each one counts its compilers from the free
@@ -119,31 +179,20 @@ build:linux:
     max: 1
     when: [job_execution_timeout, runner_system_failure, stuck_or_timeout_failure]
     exit_codes: [137]
+  # test:linux as before; build:image when this pipeline makes the image (it is not in the pipeline otherwise)
+  needs:
+    - test:linux
+    - job: build:image
+      optional: true
   variables:
-    DEBIAN_FRONTEND: noninteractive
-    QT_VERSION: "6.8.3"
     QT_DIR: /opt/qt/6.8.3/gcc_64
     QT_QPA_PLATFORM: offscreen  # the widget tests run without a screen
   before_script:
-    - apt-get update -qq
+    # an image older than the Dockerfile of this commit (build:image was not run, or failed): stop here, not mid-build
     - >-
-      apt-get install -y -qq --no-install-recommends build-essential cmake ninja-build python3-pip wget curl file
-      ca-certificates git zstd libgl1-mesa-dev libegl1-mesa-dev libglib2.0-0 libfontconfig1 libfreetype6 libdbus-1-3
-      libxkbcommon0 libxkbcommon-x11-0 libx11-xcb1 libxcb-cursor0 libxcb-icccm4 libxcb-image0 libxcb-keysyms1
-      libxcb-randr0 libxcb-render-util0 libxcb-shape0 libxcb-xinerama0 libxcb-xkb1
-      libnss3 libasound2 libcups2 libgbm1 libxi6 libxshmfence1 libxcomposite1 libxdamage1 libxrandr2 libxtst6 libxkbfile1
-    - pip3 install -q aqtinstall==3.3.0
-    # a mirror by name: download.qt.io sends Odessa to ftp.icm.edu.pl, which answers aqt with 403 ("corrupted" archives)
-    # aqt can hang after the downloads (EOFError in its logging thread) until the job timeout: a full install takes
-    # 30 s to 2 min, so cut each try at 10 minutes (KILL 30 s later if TERM is not enough) and judge it by the files,
-    # not by its exit code, since a hang after a full install is still a hang; 3 tries stay well inside the hour
-    - |
-      for i in 1 2 3; do
-        timeout -k 30s 10m python3 -m aqt install-qt linux desktop "$QT_VERSION" linux_gcc_64 -m qtwebengine qtwebchannel qtpositioning -b https://mirrors.dotsrc.org/qtproject -O /opt/qt || echo "aqt try $i: exit $?"
-        [ -x "$QT_DIR/bin/qmake" ] && [ -e "$QT_DIR/lib/libQt6WebEngineCore.so.6" ] && break
-        [ "$i" = 3 ] && { echo "Qt install failed 3 times"; exit 1; }
-        rm -rf /opt/qt
-      done
+      cmp -s ci/linux-build/Dockerfile /etc/resin-slicer-build/Dockerfile || { echo "the image $LINUX_BUILD_IMAGE is
+      not made from ci/linux-build/Dockerfile of this commit: give LINUX_BUILD_IMAGE a new tag, or run build:image";
+      exit 1; }
   script:
     # the preset `linux-release` (build/, which package.sh packs) with the Qt of aqt
     - cmake --preset linux-release -DCMAKE_PREFIX_PATH="$QT_DIR"
