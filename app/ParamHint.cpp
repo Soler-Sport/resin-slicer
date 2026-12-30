@@ -148,6 +148,14 @@ const std::vector<Hint>& hints() {
       {"onlyOnGround", Scene::None, 0, NoExtra, "param.onlyOnGround.title",
        "param.onlyOnGround.hint"},
       {"lift", Scene::None, 0, NoExtra, "param.lift.title", "param.lift.hint"},
+      // reinforcement
+      {"secondary", Scene::Angle, 0, NoExtra, "param.secondary.title", "param.secondary.hint"},
+      {"secondaryAngle", Scene::Angle, 0, NoExtra, "param.secondaryAngle.title", "param.secondaryAngle.hint"},
+      {"secondary0Spacing", Scene::Spacing, 0, NoExtra, "param.secondary0Spacing.title", "param.secondaryStep.hint"},
+      {"secondary1Spacing", Scene::Spacing, 0, NoExtra, "param.secondary1Spacing.title", "param.secondaryStep.hint"},
+      {"secondary2Spacing", Scene::Spacing, 0, NoExtra, "param.secondary2Spacing.title", "param.secondaryStep.hint"},
+      {"secondary1From", Scene::None, 0, NoExtra, "param.secondary1From.title", "param.secondary1From.hint"},
+      {"secondary2From", Scene::None, 0, NoExtra, "param.secondary2From.title", "param.secondary2From.hint"},
       // braces, raft, a row by hand
       {"rowStep", Scene::Spacing, 0, NoExtra, "param.rowStep.title",
        "param.rowStep.hint"},

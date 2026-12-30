@@ -387,7 +387,7 @@ class MainWindow : public QMainWindow {
   QWidget* hoverRow(const QString& name, const std::vector<RowOp>& ops);
   static void followPickedRow(QListWidget* list);  // for a list of such rows
   QCheckBox *supIslands_ = nullptr, *supOverhangs_ = nullptr, *supStab_ = nullptr, *supLift_ = nullptr,
-            *supGround_ = nullptr;
+            *supGround_ = nullptr, *supSecondary_ = nullptr;
   QDoubleSpinBox* supLiftH_ = nullptr;
   QToolButton* supMirror_[2] = {};         // on: supports put by hand go to the other side too, across X / across Y
   QDoubleSpinBox* supRowStep_ = nullptr;  // distance between the supports of an Alt row
