@@ -74,7 +74,7 @@ struct AutoSupportPreset {
   std::array<SupportClass, 3> overhangClasses;  // `from` is the supported volume
   // Reinforcement (Lychee: secondary): faces looking down at most (90 - secondaryAngle) degrees from straight down;
   // with the overhangs on, only those steeper than the overhangs take. A region of them gets the largest class its
-  // material reaches (see SecondaryClass). Off in the built-in presets.
+  // material reaches (see SecondaryClass). On in Default (as in Lychee), off in Interior and the learned presets.
   bool secondary = false;
   double secondaryAngle = 20;
   std::array<SecondaryClass, 3> secondaryClasses{SecondaryClass{0.1, 1.8, 1.5, "spl0"}, SecondaryClass{7, 1.8, 2.4, "spl1"},
