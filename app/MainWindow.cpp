@@ -4862,6 +4862,8 @@ void MainWindow::runMeshJob(MeshAction action, const rs::RepairOptions& options,
         sized.transform(diagonal(t.scale.x, t.scale.y, t.scale.z));
         rs::Mesh wrapped = rs::wrapMesh(sized, j->wrapOptions, &t.wrap, &j->ctl);
         if (wrapped.empty()) continue;
+        // the wrap lies within a cell of the mesh, below it too: the bottom goes back where it was
+        wrapped.translate({0, 0, sized.bounds().mn.z - wrapped.bounds().mn.z});
         wrapped.transform(diagonal(1.0 / t.scale.x, 1.0 / t.scale.y, 1.0 / t.scale.z));
         t.result = std::make_shared<rs::Mesh>(std::move(wrapped));
       } else {
