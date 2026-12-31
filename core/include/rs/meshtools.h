@@ -104,6 +104,29 @@ struct HollowControl {
 Mesh hollowShell(const Mesh& solid, const HollowOptions& options, HollowReport* report = nullptr,
                  HollowControl* control = nullptr);
 
+// The wrap ("покрытие внешней поверхности"): one closed surface around the outside of a mesh that may be broken.
+// Gaps and holes narrower than `gap` are closed over, parts passing through each other are united, and whatever the
+// outside cannot reach is filled: parts inside other parts, cavities, inside-out pieces. Elsewhere the surface
+// follows the mesh within about a cell of the grid; details smaller than a cell are smoothed away, and so are
+// sheets thinner than a cell, which have no inside. Corners that go inwards (the inner corner of an L) fill in with a
+// rounding of half the gap, as the narrow gaps do.
+struct WrapOptions {
+  double gap = 1.0;     // mm: the widest gap that is closed over
+  double voxel = 0;     // cell of the working grid, mm; 0 = a quarter of the gap
+  long long maxCells = 24000000;  // the cell grows when the grid would be larger (and the gap with it, see below)
+  bool closeHoles = true;  // close the holes first, as repairMesh does: a wider one would let the outside in
+};
+
+struct WrapReport {
+  double voxel = 0;  // the cell really used
+  double gap = 0;    // the gap really closed: never less than two cells
+  int holesFilled = 0;  // closed first (closeHoles)
+};
+
+// Empty for an empty mesh or on cancel; `control` gives the progress as for hollowShell.
+Mesh wrapMesh(const Mesh& mesh, const WrapOptions& options = {}, WrapReport* report = nullptr,
+              HollowControl* control = nullptr);
+
 // A drain hole, in the coordinates of its model: it goes from `center` on the surface along `axis` (unit, into the
 // model) for `depth`.
 struct DrainHole {

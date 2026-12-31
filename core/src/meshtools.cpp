@@ -593,6 +593,130 @@ struct PresetRods {
 // light: few thin rods; medium: as the infill always was; strong: dense and thick
 constexpr PresetRods kPresets[3] = {{10, 10, 1.0, 0.8}, {8, 8, 1.2, 1.2}, {6, 6, 1.6, 1.4}};
 
+// The surface where `field` crosses zero over a grid of nx * ny * nz points `h` apart from `org` (x fastest, then
+// y, then z), facing the side where it is positive. `progress` gets 0 to 100 over the layers. Empty on cancel.
+template <class Cancelled, class Progress>
+Mesh isoSurface(const std::vector<float>& field, int nx, int ny, int nz, const Vec3& org, double h, int workers,
+                const Cancelled& cancelled, const Progress& progress) {
+  const size_t row = static_cast<size_t>(nx), plane = row * static_cast<size_t>(ny);
+  const size_t total = plane * static_cast<size_t>(nz);
+  auto at = [row, plane](int i, int j, int k) {
+    return static_cast<size_t>(i) + row * static_cast<size_t>(j) + plane * static_cast<size_t>(k);
+  };
+  auto point = [&](int i, int j, int k) { return Vec3{org.x + i * h, org.y + j * h, org.z + k * h}; };
+
+  // marching tetrahedra: six per cell, around its main diagonal. Neighbouring cells split their common face the
+  // same way, so the surface closes without any table of cases. A vertex is named by the grid edge it lies on: each
+  // grid layer is worked out on its own, and the names join them afterwards.
+  static const int kTets[6][4] = {{0, 1, 3, 7}, {0, 3, 2, 7}, {0, 2, 6, 7}, {0, 6, 4, 7}, {0, 4, 5, 7}, {0, 5, 1, 7}};
+  struct NamedVertex {
+    uint64_t name;
+    Vec3 p;
+  };
+  struct NamedTri {
+    uint64_t a, b, c;
+  };
+  struct LayerSurface {
+    std::vector<NamedVertex> vertices;
+    std::vector<NamedTri> tris;
+  };
+  std::vector<LayerSurface> surface(static_cast<size_t>(std::max(0, nz - 1)));
+  std::atomic<int> layersDone{0};
+  parallelFor(surface.size(), workers > 1 ? 4 : surface.size() + 1, [&](size_t layerBegin, size_t layerEnd) {
+    for (size_t layer = layerBegin; layer < layerEnd; ++layer) {
+      if (cancelled()) return;
+      const int k = static_cast<int>(layer);
+      LayerSurface& out = surface[layer];
+      for (int j = 0; j + 1 < ny; ++j)
+        for (int i = 0; i + 1 < nx; ++i) {
+          size_t ids[8];
+          float f[8];
+          int pos = 0;
+          for (int c = 0; c < 8; ++c) {
+            ids[c] = at(i + (c & 1), j + ((c >> 1) & 1), k + ((c >> 2) & 1));
+            f[c] = field[ids[c]];
+            pos += f[c] > 0 ? 1 : 0;
+          }
+          if (pos == 0 || pos == 8) continue;
+          Vec3 pts[8];
+          for (int c = 0; c < 8; ++c) pts[c] = point(i + (c & 1), j + ((c >> 1) & 1), k + ((c >> 2) & 1));
+          auto vertex = [&](int a, int b) {
+            // always from the lower corner, so that the cell on the other side computes the same numbers
+            const int from = ids[a] < ids[b] ? a : b, to = from == a ? b : a;
+            const uint64_t name = static_cast<uint64_t>(ids[from]) * static_cast<uint64_t>(total) + ids[to];
+            const double s = f[from] / static_cast<double>(f[from] - f[to]);
+            out.vertices.push_back({name, pts[from] + (pts[to] - pts[from]) * s});
+            return name;
+          };
+          for (const auto& tet : kTets) {
+            int in[4], outside[4], ni = 0, no = 0;
+            for (int c : tet) {
+              if (f[c] > 0) in[ni++] = c;
+              else outside[no++] = c;
+            }
+            if (ni == 0 || no == 0) continue;
+            // the side the surface must face: the positive one. The direction comes from the midpoints of the
+            // edges, which never collapse the way the crossings can.
+            Vec3 ci, co;
+            for (int q = 0; q < ni; ++q) ci = ci + pts[in[q]];
+            for (int q = 0; q < no; ++q) co = co + pts[outside[q]];
+            const Vec3 towards = ci * (1.0 / ni) - co * (1.0 / no);
+            using Ends = std::pair<int, int>;
+            auto mid = [&](const Ends& e) { return (pts[e.first] + pts[e.second]) * 0.5; };
+            auto emit = [&](Ends e0, Ends e1, Ends e2) {
+              if (dot(cross(mid(e1) - mid(e0), mid(e2) - mid(e0)), towards) < 0) std::swap(e1, e2);
+              const uint64_t v0 = vertex(e0.first, e0.second), v1 = vertex(e1.first, e1.second), v2 = vertex(e2.first, e2.second);
+              out.tris.push_back({v0, v1, v2});
+            };
+            if (ni == 1) {
+              emit({in[0], outside[0]}, {in[0], outside[1]}, {in[0], outside[2]});
+            } else if (ni == 3) {
+              emit({outside[0], in[0]}, {outside[0], in[1]}, {outside[0], in[2]});
+            } else {
+              emit({in[0], outside[0]}, {in[0], outside[1]}, {in[1], outside[1]});
+              emit({in[0], outside[0]}, {in[1], outside[1]}, {in[1], outside[0]});
+            }
+          }
+        }
+      progress(100 * ++layersDone / std::max(1, nz - 1));
+    }
+  });
+  if (cancelled()) return {};
+
+  // one vertex per name, in the order of the names: the mesh does not depend on the number of threads
+  Mesh shell;
+  {
+    size_t namedCount = 0, triCount = 0;
+    for (const LayerSurface& s : surface) {
+      namedCount += s.vertices.size();
+      triCount += s.tris.size();
+    }
+    std::vector<NamedVertex> named;
+    named.reserve(namedCount);
+    std::vector<NamedTri> tris;
+    tris.reserve(triCount);
+    for (LayerSurface& s : surface) {
+      named.insert(named.end(), s.vertices.begin(), s.vertices.end());
+      tris.insert(tris.end(), s.tris.begin(), s.tris.end());
+      s = LayerSurface{};
+    }
+    parallelSort(named, [](const NamedVertex& a, const NamedVertex& b) { return a.name < b.name; });
+    named.erase(std::unique(named.begin(), named.end(), [](const NamedVertex& a, const NamedVertex& b) { return a.name == b.name; }),
+                named.end());
+    shell.v.resize(named.size());
+    for (size_t i = 0; i < named.size(); ++i) shell.v[i] = named[i].p;
+    shell.t.resize(tris.size());
+    auto indexOf = [&named](uint64_t name) {
+      return static_cast<uint32_t>(std::lower_bound(named.begin(), named.end(), name, [](const NamedVertex& v, uint64_t n) { return v.name < n; }) -
+                                   named.begin());
+    };
+    parallelFor(tris.size(), kTrianglesAlone, [&](size_t begin, size_t end) {
+      for (size_t i = begin; i < end; ++i) shell.t[i] = {indexOf(tris[i].a), indexOf(tris[i].b), indexOf(tris[i].c)};
+    });
+  }
+  return shell;
+}
+
 }  // namespace
 
 void applyInfillPreset(HollowOptions& o, InfillPreset preset) {
@@ -922,117 +1046,10 @@ Mesh hollowShell(const Mesh& solid, const HollowOptions& o, HollowReport* report
     }
   }
 
-  // marching tetrahedra: six per cell, around its main diagonal. Neighbouring cells split their common face the
-  // same way, so the surface closes without any table of cases. A vertex is named by the grid edge it lies on: each
-  // grid layer is worked out on its own, and the names join them afterwards.
-  static const int kTets[6][4] = {{0, 1, 3, 7}, {0, 3, 2, 7}, {0, 2, 6, 7}, {0, 6, 4, 7}, {0, 4, 5, 7}, {0, 5, 1, 7}};
-  struct NamedVertex {
-    uint64_t name;
-    Vec3 p;
-  };
-  struct NamedTri {
-    uint64_t a, b, c;
-  };
-  struct LayerSurface {
-    std::vector<NamedVertex> vertices;
-    std::vector<NamedTri> tris;
-  };
-  std::vector<LayerSurface> surface(static_cast<size_t>(std::max(0, nz - 1)));
-  std::atomic<int> layersDone{0};
-  parallelFor(surface.size(), workers > 1 ? 4 : surface.size() + 1, [&](size_t layerBegin, size_t layerEnd) {
-    for (size_t layer = layerBegin; layer < layerEnd; ++layer) {
-      if (cancelled()) return;
-      const int k = static_cast<int>(layer);
-      LayerSurface& out = surface[layer];
-      for (int j = 0; j + 1 < ny; ++j)
-        for (int i = 0; i + 1 < nx; ++i) {
-          size_t ids[8];
-          float f[8];
-          int pos = 0;
-          for (int c = 0; c < 8; ++c) {
-            ids[c] = at(i + (c & 1), j + ((c >> 1) & 1), k + ((c >> 2) & 1));
-            f[c] = dist[ids[c]];
-            pos += f[c] > 0 ? 1 : 0;
-          }
-          if (pos == 0 || pos == 8) continue;
-          Vec3 pts[8];
-          for (int c = 0; c < 8; ++c) pts[c] = point(i + (c & 1), j + ((c >> 1) & 1), k + ((c >> 2) & 1));
-          auto vertex = [&](int a, int b) {
-            // always from the lower corner, so that the cell on the other side computes the same numbers
-            const int from = ids[a] < ids[b] ? a : b, to = from == a ? b : a;
-            const uint64_t name = static_cast<uint64_t>(ids[from]) * static_cast<uint64_t>(total) + ids[to];
-            const double s = f[from] / static_cast<double>(f[from] - f[to]);
-            out.vertices.push_back({name, pts[from] + (pts[to] - pts[from]) * s});
-            return name;
-          };
-          for (const auto& tet : kTets) {
-            int in[4], outside[4], ni = 0, no = 0;
-            for (int c : tet) {
-              if (f[c] > 0) in[ni++] = c;
-              else outside[no++] = c;
-            }
-            if (ni == 0 || no == 0) continue;
-            // the side the surface must face: towards the cavity. The direction comes from the midpoints of the
-            // edges, which never collapse the way the crossings can.
-            Vec3 ci, co;
-            for (int q = 0; q < ni; ++q) ci = ci + pts[in[q]];
-            for (int q = 0; q < no; ++q) co = co + pts[outside[q]];
-            const Vec3 towards = ci * (1.0 / ni) - co * (1.0 / no);
-            using Ends = std::pair<int, int>;
-            auto mid = [&](const Ends& e) { return (pts[e.first] + pts[e.second]) * 0.5; };
-            auto emit = [&](Ends e0, Ends e1, Ends e2) {
-              if (dot(cross(mid(e1) - mid(e0), mid(e2) - mid(e0)), towards) < 0) std::swap(e1, e2);
-              const uint64_t v0 = vertex(e0.first, e0.second), v1 = vertex(e1.first, e1.second), v2 = vertex(e2.first, e2.second);
-              out.tris.push_back({v0, v1, v2});
-            };
-            if (ni == 1) {
-              emit({in[0], outside[0]}, {in[0], outside[1]}, {in[0], outside[2]});
-            } else if (ni == 3) {
-              emit({outside[0], in[0]}, {outside[0], in[1]}, {outside[0], in[2]});
-            } else {
-              emit({in[0], outside[0]}, {in[0], outside[1]}, {in[1], outside[1]});
-              emit({in[0], outside[0]}, {in[1], outside[1]}, {in[1], outside[0]});
-            }
-          }
-        }
-      progress(70 + 25 * ++layersDone / std::max(1, nz - 1));
-    }
-  });
+  Mesh shell = isoSurface(dist, nx, ny, nz, org, h, workers, cancelled, [&](int pct) { progress(70 + pct / 4); });
   if (cancelled()) return {};
   std::vector<int16_t>().swap(inside);
   std::vector<float>().swap(dist);
-
-  // one vertex per name, in the order of the names: the mesh does not depend on the number of threads
-  Mesh shell;
-  {
-    size_t namedCount = 0, triCount = 0;
-    for (const LayerSurface& s : surface) {
-      namedCount += s.vertices.size();
-      triCount += s.tris.size();
-    }
-    std::vector<NamedVertex> named;
-    named.reserve(namedCount);
-    std::vector<NamedTri> tris;
-    tris.reserve(triCount);
-    for (LayerSurface& s : surface) {
-      named.insert(named.end(), s.vertices.begin(), s.vertices.end());
-      tris.insert(tris.end(), s.tris.begin(), s.tris.end());
-      s = LayerSurface{};
-    }
-    parallelSort(named, [](const NamedVertex& a, const NamedVertex& b) { return a.name < b.name; });
-    named.erase(std::unique(named.begin(), named.end(), [](const NamedVertex& a, const NamedVertex& b) { return a.name == b.name; }),
-                named.end());
-    shell.v.resize(named.size());
-    for (size_t i = 0; i < named.size(); ++i) shell.v[i] = named[i].p;
-    shell.t.resize(tris.size());
-    auto indexOf = [&named](uint64_t name) {
-      return static_cast<uint32_t>(std::lower_bound(named.begin(), named.end(), name, [](const NamedVertex& v, uint64_t n) { return v.name < n; }) -
-                                   named.begin());
-    };
-    parallelFor(tris.size(), kTrianglesAlone, [&](size_t begin, size_t end) {
-      for (size_t i = begin; i < end; ++i) shell.t[i] = {indexOf(tris[i].a), indexOf(tris[i].b), indexOf(tris[i].c)};
-    });
-  }
   progress(96);
 
   // tiny pockets are not worth a cavity: they could not be drained, and they only cost triangles
@@ -1072,6 +1089,255 @@ Mesh hollowShell(const Mesh& solid, const HollowOptions& o, HollowReport* report
     }
   }
   if (report) *report = rep;
+  progress(100);
+  return packed;
+}
+
+Mesh wrapMesh(const Mesh& mesh, const WrapOptions& o, WrapReport* report, HollowControl* ctl) {
+  if (mesh.empty()) return {};
+  // holes wider than the gap would let the outside in: they are closed first, as the basic repair does
+  RepairReport repaired;
+  Mesh closedFirst;
+  if (o.closeHoles) {
+    RepairOptions ro;
+    ro.orient = ro.closeHoles = true;
+    closedFirst = repairMesh(mesh, &repaired, ro);
+  }
+  const Mesh& input = o.closeHoles ? closedFirst : mesh;
+  if (input.empty()) return {};
+  auto cancelled = [ctl] { return ctl && ctl->cancel; };
+  auto progress = [ctl](int pct) {
+    if (ctl) ctl->percent = pct;
+  };
+
+  // The grid, with room around the model for the outside to be one piece. The band the outside may not cross is
+  // `reach` deep on either side of the surface: gaps up to twice that are closed over. It is at least a cell, so
+  // that no step of a walk on the grid can jump across a closed surface.
+  const Box box = input.bounds();
+  const Vec3 sz = box.size();
+  const double asked = std::max(0.05, o.gap / 2);
+  double h = o.voxel > 0 ? o.voxel : asked / 2;
+  double reach = std::max(asked, h);
+  int pad = 0;
+  for (int pass = 0; pass < 4; ++pass) {
+    pad = static_cast<int>(std::ceil(reach / h)) + 3;
+    const double cells = (sz.x / h + 2 * pad + 1) * (sz.y / h + 2 * pad + 1) * (sz.z / h + 2 * pad + 1);
+    if (cells <= static_cast<double>(o.maxCells)) break;
+    h *= std::cbrt(cells / static_cast<double>(o.maxCells)) * 1.02;
+    reach = std::max(asked, h);
+  }
+  pad = static_cast<int>(std::ceil(reach / h)) + 3;
+  const int nx = static_cast<int>(std::ceil(sz.x / h)) + 2 * pad + 1, ny = static_cast<int>(std::ceil(sz.y / h)) + 2 * pad + 1,
+            nz = static_cast<int>(std::ceil(sz.z / h)) + 2 * pad + 1;
+  // the small shift keeps the grid points off flat, axis-parallel faces
+  const Vec3 org{box.mn.x - pad * h + 0.137 * h, box.mn.y - pad * h + 0.211 * h, box.mn.z - pad * h + 0.173 * h};
+  const size_t row = static_cast<size_t>(nx), plane = row * static_cast<size_t>(ny);
+  const size_t total = plane * static_cast<size_t>(nz);
+  auto at = [row, plane](int i, int j, int k) {
+    return static_cast<size_t>(i) + row * static_cast<size_t>(j) + plane * static_cast<size_t>(k);
+  };
+  auto pointAt = [&](size_t id) {
+    const int k = static_cast<int>(id / plane);
+    const size_t rest = id - static_cast<size_t>(k) * plane;
+    return Vec3{org.x + static_cast<double>(rest % row) * h, org.y + static_cast<double>(rest / row) * h, org.z + k * h};
+  };
+  const std::ptrdiff_t steps[6] = {1, -1, static_cast<std::ptrdiff_t>(row), -static_cast<std::ptrdiff_t>(row),
+                                   static_cast<std::ptrdiff_t>(plane), -static_cast<std::ptrdiff_t>(plane)};
+  auto neighbour = [&](size_t id, std::ptrdiff_t st, size_t& to) {
+    to = static_cast<size_t>(static_cast<std::ptrdiff_t>(id) + st);
+    return to < total;  // past the first or the last row it wraps to the other side: both are free cells
+  };
+
+  // The distance to the nearest triangle, both sides alike, up to just past the band: the grid points next to the
+  // triangles get it from them, then every point passes its nearest triangle on to its neighbours.
+  const float kFar = std::numeric_limits<float>::max();
+  const double limit = reach + 1.5 * h;
+  std::vector<float> dist(total, kFar);
+  std::vector<uint32_t> nearest(total, kNoIndex);
+  std::vector<uint32_t> front, next;
+  auto distTo = [&](size_t id, uint32_t ti) {
+    const Tri& t = input.t[ti];
+    return std::sqrt(pointTriangle2(pointAt(id), input.v[t.a], input.v[t.b], input.v[t.c]));
+  };
+  const int dims[3] = {nx, ny, nz};
+  const double origin[3] = {org.x, org.y, org.z};
+  for (uint32_t ti = 0; ti < input.t.size(); ++ti) {
+    if ((ti & 0xFFF) == 0) {
+      if (cancelled()) return {};
+      progress(static_cast<int>(25.0 * ti / static_cast<double>(input.t.size())));
+    }
+    const Tri& t = input.t[ti];
+    const Vec3 &a = input.v[t.a], &b = input.v[t.b], &c = input.v[t.c];
+    const Vec3 n = cross(b - a, c - a);
+    if (!(length(n) > 0)) continue;  // no area: nothing to wrap
+    const double pa[3] = {a.x, a.y, a.z}, pb[3] = {b.x, b.y, b.z}, pc[3] = {c.x, c.y, c.z};
+    auto lowCell = [&](int ax) {
+      return std::max(0, static_cast<int>(std::ceil((std::min({pa[ax], pb[ax], pc[ax]}) - origin[ax]) / h - 2 - 1e-6)));
+    };
+    auto highCell = [&](int ax) {
+      return std::min(dims[ax] - 1, static_cast<int>(std::floor((std::max({pa[ax], pb[ax], pc[ax]}) - origin[ax]) / h + 2 + 1e-6)));
+    };
+    // walk the two axes the triangle spreads over most; along the third it stays within a few cells of its plane
+    const double anx = std::fabs(n.x), any = std::fabs(n.y), anz = std::fabs(n.z);
+    const int axis = anx >= any && anx >= anz ? 0 : any >= anz ? 1 : 2;
+    const int ua = axis == 0 ? 1 : 0, va = axis == 2 ? 1 : 2;
+    const double nv[3] = {n.x, n.y, n.z};
+    const int u0 = lowCell(ua), u1 = highCell(ua), v0 = lowCell(va), v1 = highCell(va), w0 = lowCell(axis), w1 = highCell(axis);
+    for (int v = v0; v <= v1; ++v)
+      for (int u = u0; u <= u1; ++u) {
+        const double pu = origin[ua] + u * h, pv = origin[va] + v * h;
+        const double wc = pa[axis] - (nv[ua] * (pu - pa[ua]) + nv[va] * (pv - pa[va])) / nv[axis];
+        const int cw = static_cast<int>(std::lround((wc - origin[axis]) / h));
+        for (int w = std::max(w0, cw - 3); w <= std::min(w1, cw + 3); ++w) {
+          int ijk[3];
+          ijk[ua] = u;
+          ijk[va] = v;
+          ijk[axis] = w;
+          const size_t id = at(ijk[0], ijk[1], ijk[2]);
+          const double d = distTo(id, ti);
+          const float stored = static_cast<float>(d);
+          if (d > 2.0 * h || stored >= dist[id]) continue;
+          if (nearest[id] == kNoIndex) front.push_back(static_cast<uint32_t>(id));
+          dist[id] = stored;
+          nearest[id] = ti;
+        }
+      }
+  }
+  int rounds = 0;
+  while (!front.empty()) {
+    if (cancelled()) return {};
+    progress(std::min(45, 25 + ++rounds));
+    next.clear();
+    for (uint32_t id : front) {
+      const uint32_t ti = nearest[id];
+      for (std::ptrdiff_t st : steps) {
+        size_t to;
+        if (!neighbour(id, st, to) || nearest[to] == ti) continue;
+        const double d = distTo(to, ti);
+        // compared as stored, the lower triangle winning a tie: two triangles cannot take a point from each other
+        const float stored = static_cast<float>(d);
+        if (stored > dist[to] || (stored == dist[to] && ti >= nearest[to]) || d > limit) continue;
+        dist[to] = stored;
+        nearest[to] = ti;
+        next.push_back(static_cast<uint32_t>(to));
+      }
+    }
+    front.swap(next);
+  }
+
+  // The outside: the free cells around, and every point that can be reached from them without coming nearer to
+  // the mesh than `reach`. Gaps narrower than the band stop it, and so does any surface, closed or not.
+  std::vector<uint8_t> outside(total, 0);
+  {
+    std::vector<size_t> stack{0};
+    outside[0] = 1;
+    while (!stack.empty()) {
+      const size_t id = stack.back();
+      stack.pop_back();
+      for (std::ptrdiff_t st : steps) {
+        size_t to;
+        if (!neighbour(id, st, to) || outside[to] || dist[to] < reach) continue;
+        outside[to] = 1;
+        stack.push_back(to);
+      }
+    }
+  }
+  if (cancelled()) return {};
+  progress(55);
+
+  // The outside comes back towards the mesh by the depth of the band: a point within `reach` of it is outside too
+  // (a point of the grid: half a cell more, as the outside points stand up to a cell beyond the band). Into a gap it
+  // comes only as deep as it is wide, so the gap stays closed.
+  const double back = reach + 0.5 * h;
+  std::vector<float> fromOutside(total, kFar);
+  front.clear();
+  std::fill(nearest.begin(), nearest.end(), kNoIndex);  // from here on: the outside point a point is nearest to
+  for (size_t id = 0; id < total; ++id) {
+    if (!outside[id]) continue;
+    for (std::ptrdiff_t st : steps) {
+      size_t to;
+      if (neighbour(id, st, to) && !outside[to]) {
+        fromOutside[id] = 0;
+        nearest[id] = static_cast<uint32_t>(id);
+        front.push_back(static_cast<uint32_t>(id));
+        break;
+      }
+    }
+  }
+  rounds = 0;
+  while (!front.empty()) {
+    if (cancelled()) return {};
+    progress(std::min(70, 55 + ++rounds));
+    next.clear();
+    for (uint32_t id : front) {
+      const uint32_t from = nearest[id];
+      const Vec3 p = pointAt(from);
+      for (std::ptrdiff_t st : steps) {
+        size_t to;
+        if (!neighbour(id, st, to) || outside[to] || nearest[to] == from) continue;
+        const double d = length(pointAt(to) - p);
+        const float stored = static_cast<float>(d);
+        if (stored > fromOutside[to] || (stored == fromOutside[to] && from >= nearest[to]) || d > back) continue;
+        fromOutside[to] = stored;
+        nearest[to] = from;
+        next.push_back(static_cast<uint32_t>(to));
+      }
+    }
+    front.swap(next);
+  }
+  std::vector<uint32_t>().swap(nearest);
+
+  // The field the surface follows: the distance to the mesh, positive outside and negative within, so that where
+  // the mesh is whole the surface lies on it. Never exactly zero, so that every crossing lies strictly inside its edge.
+  parallelFor(total, size_t{1} << 16, [&](size_t begin, size_t end) {
+    const float eps = static_cast<float>(1e-4 * h);
+    for (size_t id = begin; id < end; ++id) {
+      float f = dist[id] == kFar ? static_cast<float>(limit) : dist[id];
+      if (f < eps) f = eps;
+      dist[id] = outside[id] || fromOutside[id] <= back ? f : -f;
+    }
+  });
+  std::vector<uint8_t>().swap(outside);
+  std::vector<float>().swap(fromOutside);
+  if (cancelled()) return {};
+
+  const int workers = total < 200000 ? 1 : std::max(1, maxThreads());
+  Mesh shell = isoSurface(dist, nx, ny, nz, org, h, workers, cancelled, [&](int pct) { progress(70 + pct / 4); });
+  if (cancelled()) return {};
+  std::vector<float>().swap(dist);
+  progress(96);
+
+  // crumbs of a cell or two are not worth keeping: they are where the mesh only touched the band
+  Mesh packed;
+  if (!shell.t.empty()) {
+    Dsu parts(shell.v.size());
+    for (const Tri& t : shell.t) {
+      parts.unite(t.a, t.b);
+      parts.unite(t.b, t.c);
+    }
+    std::unordered_map<uint32_t, double> volume;
+    for (const Tri& t : shell.t) volume[parts.find(t.a)] += dot(shell.v[t.a], cross(shell.v[t.b], shell.v[t.c])) / 6.0;
+    const double smallest = 8 * h * h * h;
+    std::vector<uint32_t> remap(shell.v.size(), kNoIndex);
+    packed.t.reserve(shell.t.size());
+    for (const Tri& t : shell.t) {
+      if (std::fabs(volume[parts.find(t.a)]) < smallest) continue;
+      Tri r = t;
+      for (uint32_t* idx : {&r.a, &r.b, &r.c}) {
+        if (remap[*idx] == kNoIndex) {
+          remap[*idx] = static_cast<uint32_t>(packed.v.size());
+          packed.v.push_back(shell.v[*idx]);
+        }
+        *idx = remap[*idx];
+      }
+      packed.t.push_back(r);
+    }
+  }
+  if (report) {
+    report->voxel = h;
+    report->gap = 2 * reach;
+    report->holesFilled = repaired.holesFilled;
+  }
   progress(100);
   return packed;
 }
