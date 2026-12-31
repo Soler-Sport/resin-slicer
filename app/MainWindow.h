@@ -450,6 +450,9 @@ class MainWindow : public QMainWindow {
   QStackedWidget* toolbars_ = nullptr;
   QDoubleSpinBox *hollowWall_ = nullptr, *holeDiameter_ = nullptr, *holeDepth_ = nullptr;
   QDoubleSpinBox* wrapGap_ = nullptr;  // the widest gap the wrap closes, mm (the repair page)
+  // the extended repair: open edges this near are sewn up, parts this small removed, mm (the repair page)
+  QDoubleSpinBox *repairStitch_ = nullptr, *repairDust_ = nullptr;
+  rs::RepairOptions extendedRepairOptions() const;
   QComboBox* hollowDetail_ = nullptr;
   QComboBox* hollowInfill_ = nullptr;
   QListWidget* infillPresetList_ = nullptr;  // the infill presets, as the support presets are listed

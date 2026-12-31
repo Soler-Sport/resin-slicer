@@ -2621,6 +2621,52 @@ TEST(repair_does_only_what_is_asked) {
   CHECK(rep2.holesFilled == 0 && rep2.after.holes == 1);
 }
 
+TEST(repair_stitches_cracks_and_removes_dust) {
+  // the top of a box comes apart by 0.02 mm: its four vertices are copies, moved a little
+  Mesh m = Mesh::makeBox(10, 10, 10);
+  constexpr uint32_t kUnset = 0xFFFFFFFFu;
+  std::vector<uint32_t> copyOf(m.v.size(), kUnset);
+  for (Tri& t : m.t) {
+    const bool top = m.v[t.a].z > 5 && m.v[t.b].z > 5 && m.v[t.c].z > 5;
+    if (!top) continue;
+    for (uint32_t* idx : {&t.a, &t.b, &t.c}) {
+      if (copyOf[*idx] == kUnset) {
+        copyOf[*idx] = static_cast<uint32_t>(m.v.size());
+        m.v.push_back(m.v[*idx] + Vec3{0.02, 0.01, 0});
+      }
+      *idx = copyOf[*idx];
+    }
+  }
+  CHECK(checkMesh(m).holes > 0);
+  RepairOptions o;
+  o.stitch = 0.05;
+  RepairReport rep;
+  const Mesh sewn = repairMesh(m, &rep, o);
+  std::printf("    stitched %d vertices, %d holes filled, volume %.3f\n", rep.verticesStitched, rep.holesFilled, sewn.volume());
+  CHECK(rep.verticesStitched == 4 && rep.holesFilled == 0 && rep.after.ok() && rep.after.shells == 1);
+  CHECK(std::fabs(sewn.volume() - 1000) < 1);
+  // a crack wider than asked stays a crack, for the holes to be closed
+  RepairOptions narrow = o;
+  narrow.stitch = 0.01;
+  RepairReport rep2;
+  repairMesh(m, &rep2, narrow);
+  CHECK(rep2.verticesStitched == 0 && rep2.holesFilled > 0);
+
+  // dust: a speck far from the box is removed, the box stays; a lone speck is kept
+  Mesh dusty = Mesh::makeBox(10, 10, 10);
+  Mesh speck = Mesh::makeBox(0.3, 0.3, 0.3);
+  speck.translate({20, 0, 0});
+  dusty.append(speck);
+  RepairOptions clean;
+  clean.minPartSize = 1;
+  RepairReport rep3;
+  const Mesh cleaned = repairMesh(dusty, &rep3, clean);
+  CHECK(rep3.partsRemoved == 1 && rep3.after.shells == 1 && std::fabs(cleaned.volume() - 1000) < 1e-6);
+  CHECK(cleaned.v.size() == 8);  // the vertices of the speck went with it
+  RepairReport rep4;
+  CHECK(repairMesh(speck, &rep4, clean).t.size() == 12 && rep4.partsRemoved == 0);
+}
+
 TEST(hollow_box_has_the_asked_wall) {
   const Mesh box = Mesh::makeBox(20, 20, 20);
   HollowOptions o;

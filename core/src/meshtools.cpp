@@ -400,7 +400,7 @@ Mesh repairMesh(const Mesh& input, RepairReport* report, const RepairOptions& o)
   rep.before = checkWelded(m, edges);
 
   // repeated triangles: one is enough, and a pair facing each other is a skin without any thickness
-  {
+  auto removeDuplicates = [&] {
     const std::vector<SortedTri> sorted = sortedTriangles(m);
     std::vector<char> keep(m.t.size(), 0);
     for (size_t g = 0; g < sorted.size();) {
@@ -426,9 +426,64 @@ Mesh repairMesh(const Mesh& input, RepairReport* report, const RepairOptions& o)
     kept.reserve(m.t.size());
     for (uint32_t i = 0; i < m.t.size(); ++i)
       if (keep[i]) kept.push_back(m.t[i]);
-    rep.duplicatesRemoved = static_cast<int>(m.t.size() - kept.size());
-    if (rep.duplicatesRemoved > 0) edgesValid = false;
+    const int removed = static_cast<int>(m.t.size() - kept.size());
+    rep.duplicatesRemoved += removed;
+    if (removed > 0) edgesValid = false;
     m.t = std::move(kept);
+  };
+  removeDuplicates();
+
+  // the cracks: every vertex of an open edge is welded onto the lowest of the open-edge vertices within `stitch`
+  // of it (chains of them merge); triangles that lose an edge so go, and so do the repeats stitching made
+  if (o.stitch > 0) {
+    std::vector<uint32_t> loose;
+    for (const auto& [key, e] : currentEdges())
+      if (e.count() == 1) {
+        loose.push_back(static_cast<uint32_t>(key >> 32));
+        loose.push_back(static_cast<uint32_t>(key & 0xFFFFFFFFu));
+      }
+    std::sort(loose.begin(), loose.end());
+    loose.erase(std::unique(loose.begin(), loose.end()), loose.end());
+    // the open-edge vertices by the cube of side `stitch` they lie in
+    const double cell = o.stitch;
+    auto keyOf = [cell](const Vec3& p, int dx, int dy, int dz) {
+      const auto c = [cell](double x, int d) { return static_cast<uint64_t>(static_cast<int64_t>(std::floor(x / cell)) + d + (1 << 20)) & 0x1FFFFF; };
+      return (c(p.x, dx) << 42) | (c(p.y, dy) << 21) | c(p.z, dz);
+    };
+    std::unordered_map<uint64_t, std::vector<uint32_t>> cells;
+    for (uint32_t v : loose) cells[keyOf(m.v[v], 0, 0, 0)].push_back(v);
+    Dsu groups(m.v.size());
+    const double reach2 = o.stitch * o.stitch;
+    for (uint32_t v : loose)
+      for (int dx = -1; dx <= 1; ++dx)
+        for (int dy = -1; dy <= 1; ++dy)
+          for (int dz = -1; dz <= 1; ++dz) {
+            const auto it = cells.find(keyOf(m.v[v], dx, dy, dz));
+            if (it == cells.end()) continue;
+            for (uint32_t w : it->second) {
+              if (w <= v) continue;
+              const Vec3 d = m.v[w] - m.v[v];
+              if (dot(d, d) <= reach2 && groups.find(v) != groups.find(w)) {
+                // the lower id stays: the result does not depend on the order of the cells
+                const uint32_t a = groups.find(v), b = groups.find(w);
+                groups.p[std::max(a, b)] = std::min(a, b);
+              }
+            }
+          }
+    int moved = 0;
+    for (uint32_t v : loose) moved += groups.find(v) != v ? 1 : 0;
+    if (moved > 0) {
+      std::vector<Tri> kept;
+      kept.reserve(m.t.size());
+      for (Tri t : m.t) {
+        t = {groups.find(t.a), groups.find(t.b), groups.find(t.c)};
+        if (t.a != t.b && t.b != t.c && t.c != t.a) kept.push_back(t);
+      }
+      m.t = std::move(kept);
+      rep.verticesStitched = moved;
+      edgesValid = false;
+      removeDuplicates();
+    }
   }
 
   const bool orient = o.orient || o.closeHoles;
@@ -516,6 +571,50 @@ Mesh repairMesh(const Mesh& input, RepairReport* report, const RepairOptions& o)
       ++rep.shellsTurned;
     }
     if (rep.shellsTurned > 0) edgesValid = redirect(edges, m);
+  }
+
+  // the dust: parts so small that they cannot be anything the model is meant to have
+  if (o.minPartSize > 0) {
+    Parts parts(m, currentEdges());
+    if (parts.roots.size() > 1) {
+      std::unordered_map<uint32_t, Box> boxes;
+      for (uint32_t i = 0; i < m.t.size(); ++i) {
+        Box& b = boxes[parts.dsu.find(i)];
+        b.add(m.v[m.t[i].a]);
+        b.add(m.v[m.t[i].b]);
+        b.add(m.v[m.t[i].c]);
+      }
+      // the largest part stays, however small: a whole model is never dust
+      uint32_t largest = parts.roots.front();
+      for (uint32_t root : parts.roots)
+        if (length(boxes[root].size()) > length(boxes[largest].size())) largest = root;
+      std::vector<char> drop(m.t.size(), 0);
+      for (uint32_t root : parts.roots)
+        if (root != largest && length(boxes[root].size()) < o.minPartSize) {
+          drop[root] = 1;
+          ++rep.partsRemoved;
+        }
+      if (rep.partsRemoved > 0) {
+        std::vector<Tri> kept;
+        kept.reserve(m.t.size());
+        for (uint32_t i = 0; i < m.t.size(); ++i)
+          if (!drop[parts.dsu.find(i)]) kept.push_back(m.t[i]);
+        // only the vertices still used, in their order
+        std::vector<uint32_t> remap(m.v.size(), kNoIndex);
+        std::vector<Vec3> used;
+        for (Tri& t : kept)
+          for (uint32_t* idx : {&t.a, &t.b, &t.c}) {
+            if (remap[*idx] == kNoIndex) {
+              remap[*idx] = static_cast<uint32_t>(used.size());
+              used.push_back(m.v[*idx]);
+            }
+            *idx = remap[*idx];
+          }
+        m.v = std::move(used);
+        m.t = std::move(kept);
+        edgesValid = false;
+      }
+    }
   }
 
   // what lies wholly inside another part goes, and with it the vertices only it used
