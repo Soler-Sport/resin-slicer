@@ -15,7 +15,7 @@
 enum class Ico {
   Select, Move, Rotate, Scale, Mirror, Bolt, Menu, Undo, Redo, Open, Folder, Export, Copy, Cube, Layout, Drop,
   Printer, ResinPrinter, Gear, Trash, Layers, List, Plus, Home, Fit, Xray, Persp, Ortho, Import, Reset, Edit,
-  Minimize, Maximize, Restore, Close, Plate, Save, Hollow, Hole, CloseHoles, Orient, Shells, Iso, Shading, Overlap, ShadowView, DetailView,
+  Minimize, Maximize, Restore, Close, Plate, Save, Hollow, Hole, CloseHoles, Orient, Shells, Wrap, Iso, Shading, Overlap, ShadowView, DetailView,
   Overhang, Feedback, Language, ExportAll, ExportSelected, ExportEach, Cut, Split, Replace, Union, Subtract, Intersect,
   SupAll, SupNoRaft, SupTipsBases, SupTips, SupTipsMid, SupContact, SupLine  // what of the supports is shown
 };
@@ -126,6 +126,8 @@ inline const char* body(Ico k) {
       return R"(<path d="M21 16V8l-9-5-9 5v8l9 5 9-5z"/><line x1="12" y1="9" x2="12" y2="15"/><line x1="9" y1="12" x2="15" y2="12"/>)";
     case Ico::Orient:  // a surface with its outward arrow
       return R"(<path d="M3 20h18"/><line x1="12" y1="20" x2="12" y2="6"/><polyline points="7 11 12 6 17 11"/>)";
+    case Ico::Wrap:  // a cover drawn over a broken body
+      return R"(<path d="M3 20V13a9 9 0 0 1 18 0v7z"/><path d="M9 20v-5l2-2 2 2v5" stroke-dasharray="2 2"/>)";
     case Ico::Shells:  // one body inside another
       return R"(<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="4" stroke-dasharray="2 2"/>)";
     // Two overlapping bodies, A (left, the main one) and B; the result is filled with the accent colour.

@@ -582,6 +582,7 @@ QWidget* MainWindow::buildRepairToolbar() {
   h->addWidget(toolbarButton(u8("tool.closeHoles"), Ico::CloseHoles, "repair.holes"));
   h->addWidget(toolbarButton(u8("tool.orient"), Ico::Orient, "repair.orient"));
   h->addWidget(toolbarButton(u8("tool.shells"), Ico::Shells, "repair.shells"));
+  h->addWidget(toolbarButton(u8("tool.wrap"), Ico::Wrap, "repair.wrap"));
   h->addStretch(1);
   return tb;
 }
@@ -1975,6 +1976,7 @@ void MainWindow::buildCommands() {
          [this, orientOnly] { runMeshJob(MeshAction::Repair, orientOnly); });
   addCmd(mTools, gTools, "repair.shells", u8("repair.removeShells"), "",
          [this, shellsOnly] { runMeshJob(MeshAction::Repair, shellsOnly); });
+  addCmd(mTools, gTools, "repair.wrap", u8("repair.wrap"), "", [this] { runMeshJob(MeshAction::Wrap); });
   mTools->addSeparator();
   addCmd(mTools, gTools, "hollow.panel", u8("hollow.dots"), "", [this] { togglePanel(ToolPanel::Hollow); });
   addCmd(mTools, gTools, "hollow.run", u8("hollow.make"), "",
@@ -4205,11 +4207,13 @@ struct MainWindow::MeshJob {
     std::vector<uint32_t> crossing;  // the triangles of `base` that cross others (Check)
     rs::RepairReport repair;
     rs::HollowReport hollow;
+    rs::WrapReport wrap;
   };
   MeshAction action = MeshAction::Check;
   std::vector<Task> tasks;
   rs::RepairOptions repairOptions;
   rs::HollowOptions hollowOptions;
+  rs::WrapOptions wrapOptions;
   rs::HollowControl ctl;
   std::atomic<int> current{0};
   std::future<void> fut;
@@ -4260,6 +4264,28 @@ QWidget* MainWindow::buildRepairPage(QWidget* header) {
   basic->setToolTip(u8("repair.basicButton.tip"));
   tips_.push_back({basic, "repair.basic"});
   f->addWidget(basic);
+  // the wrap: one closed outer surface, the narrow gaps closed over and what lies inside filled
+  auto* wrapTitle = new QLabel(u8("repair.wrap.title"));
+  wrapTitle->setObjectName("section");
+  f->addSpacing(6);
+  f->addWidget(wrapTitle);
+  auto* wrapNote = new QLabel(u8("repair.wrap.note"));
+  wrapNote->setObjectName("muted");
+  wrapNote->setWordWrap(true);
+  f->addWidget(wrapNote);
+  auto* gr = new QHBoxLayout;
+  gr->addWidget(new QLabel(u8("repair.wrap.gap")));
+  wrapGap_ = dspin(0.1, 10, 0.1, 1, u8("unit.mm"));
+  wrapGap_->setValue(appSettings().value("repair/wrapGap", rs::WrapOptions{}.gap).toDouble());
+  wrapGap_->setToolTip(u8("repair.wrap.gap.tip"));
+  connect(wrapGap_, qOverload<double>(&QDoubleSpinBox::valueChanged), this,
+          [](double g) { appSettings().setValue("repair/wrapGap", g); });
+  gr->addWidget(wrapGap_, 1);
+  f->addLayout(gr);
+  auto* wrap = new QPushButton(u8("repair.wrap.button"));
+  wrap->setMinimumHeight(30);
+  tips_.push_back({wrap, "repair.wrap"});
+  f->addWidget(wrap);
   f->addStretch(1);
   v->addWidget(body, 1);
   return page;
@@ -4797,11 +4823,14 @@ void MainWindow::runMeshJob(MeshAction action, const rs::RepairOptions& options,
       job->hollowOptions.infillBraceThickness = infill.infillBraceThickness;
     }
   }
+  if (action == MeshAction::Wrap && wrapGap_) job->wrapOptions.gap = wrapGap_->value();
+  // the wall of a cavity and the gap of a wrap are meant in mm on the plate: copies of another size are apart
+  const bool bySize = action == MeshAction::Hollow || action == MeshAction::Wrap;
   for (int i : rows) {
     const ModelItem& m = scene_.at(i);
     const rs::Vec3 size{std::fabs(m.pl.scale.x), std::fabs(m.pl.scale.y), std::fabs(m.pl.scale.z)};
     auto same = std::find_if(job->tasks.begin(), job->tasks.end(), [&](const MeshJob::Task& t) {
-      return t.base == m.base && (action != MeshAction::Hollow || rs::length(t.scale - size) < 1e-9);
+      return t.base == m.base && (!bySize || rs::length(t.scale - size) < 1e-9);
     });
     if (same == job->tasks.end()) {
       job->tasks.emplace_back();
@@ -4827,6 +4856,16 @@ void MainWindow::runMeshJob(MeshAction action, const rs::RepairOptions& options,
       } else if (j->action == MeshAction::Repair) {
         t.result = std::make_shared<rs::Mesh>(rs::repairMesh(*t.base, &t.repair, j->repairOptions));
         if (t.solid) t.resultSolid = std::make_shared<rs::Mesh>(rs::repairMesh(*t.solid, nullptr, j->repairOptions));
+      } else if (j->action == MeshAction::Wrap) {
+        // a hollow model is wrapped as the solid it was: the wrap would fill its cavity anyway
+        rs::Mesh sized = t.solid ? *t.solid : *t.base;
+        sized.transform(diagonal(t.scale.x, t.scale.y, t.scale.z));
+        rs::Mesh wrapped = rs::wrapMesh(sized, j->wrapOptions, &t.wrap, &j->ctl);
+        if (wrapped.empty()) continue;
+        // the wrap lies within a cell of the mesh, below it too: the bottom goes back where it was
+        wrapped.translate({0, 0, sized.bounds().mn.z - wrapped.bounds().mn.z});
+        wrapped.transform(diagonal(1.0 / t.scale.x, 1.0 / t.scale.y, 1.0 / t.scale.z));
+        t.result = std::make_shared<rs::Mesh>(std::move(wrapped));
       } else {
         // the wall is meant in mm on the plate, so the cavity is worked out at the size the model has now
         const std::shared_ptr<rs::Mesh> source = t.solid ? t.solid : t.base;
@@ -4856,8 +4895,9 @@ void MainWindow::meshTick() {
     const int n = static_cast<int>(job->tasks.size()), k = job->current + 1;
     const QString what = job->action == MeshAction::Check    ? u8("repair.check")
                          : job->action == MeshAction::Repair ? u8("mode.repair")
+                         : job->action == MeshAction::Wrap   ? u8("tool.wrap")
                                                              : u8("tool.hollow");
-    if (job->action == MeshAction::Hollow)
+    if (job->action == MeshAction::Hollow || job->action == MeshAction::Wrap)
       showProgress(u8("repair.progress").arg(what).arg(k).arg(n), (k - 1) * 100 + job->ctl.percent, n * 100,
                    [job] { job->ctl.cancel = true; });
     else
@@ -4903,6 +4943,7 @@ void MainWindow::meshTick() {
       for (int r : t.rows) {
         if (r >= scene_.count() || scene_.at(r).base != t.base) continue;
         if (job->action == MeshAction::Hollow) scene_.setBase(r, t.result, t.resultSolid, job->hollowOptions.wall);
+        else if (job->action == MeshAction::Wrap) scene_.setBase(r, t.result);  // no cavity any more
         else scene_.setBase(r, t.result, t.resultSolid, scene_.at(r).wall);
       }
     }
@@ -4935,6 +4976,31 @@ void MainWindow::meshTick() {
       lines << u8("repair.errorsLeft").arg(bad);
       ok = false;
     }
+    refreshRepairPanel();
+  } else if (job->action == MeshAction::Wrap) {
+    int made = 0, failed = 0, filled = 0, holes = 0;
+    double cell = 0, gap = 0;
+    for (const MeshJob::Task& t : job->tasks) {
+      if (!t.result) {
+        ++failed;
+        continue;
+      }
+      ++made;
+      filled += t.solid ? 1 : 0;
+      holes += t.wrap.holesFilled;
+      cell = std::max(cell, t.wrap.voxel);
+      gap = std::max(gap, t.wrap.gap);
+    }
+    if (made) lines << u8("repair.wrap.done").arg(made).arg(cell, 0, 'f', 2);
+    if (holes) lines << u8("repair.wrap.holes").arg(holes);
+    if (gap > job->wrapOptions.gap + 1e-6) lines << u8("repair.wrap.gapWider").arg(gap, 0, 'f', 1);
+    if (filled) lines << u8("repair.wrap.cavityFilled").arg(filled);
+    if (failed) {
+      lines << u8("repair.wrap.failed").arg(failed);
+      ok = false;
+    }
+    checks_.clear();
+    crossings_.clear();
     refreshRepairPanel();
   } else {
     int made = 0, failed = 0, repaired = 0, pockets = 0;

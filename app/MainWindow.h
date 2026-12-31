@@ -290,7 +290,7 @@ class MainWindow : public QMainWindow {
 
   // the solid itself: the "Ремонт" mode and the hollow and hole panels of the toolbar
   enum class ToolPanel { None, Hollow, Hole, Copy, Cut, Arrange };
-  enum class MeshAction { Check, Repair, Hollow };
+  enum class MeshAction { Check, Repair, Hollow, Wrap };
   QWidget* buildRepairToolbar();
   QWidget* buildRepairPage(QWidget* header);
   QWidget* buildHollowPage();
@@ -449,6 +449,7 @@ class MainWindow : public QMainWindow {
   ToolPanel panel_ = ToolPanel::None;
   QStackedWidget* toolbars_ = nullptr;
   QDoubleSpinBox *hollowWall_ = nullptr, *holeDiameter_ = nullptr, *holeDepth_ = nullptr;
+  QDoubleSpinBox* wrapGap_ = nullptr;  // the widest gap the wrap closes, mm (the repair page)
   QComboBox* hollowDetail_ = nullptr;
   QComboBox* hollowInfill_ = nullptr;
   QListWidget* infillPresetList_ = nullptr;  // the infill presets, as the support presets are listed
