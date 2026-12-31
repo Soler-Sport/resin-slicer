@@ -1,5 +1,6 @@
 #include "UpdateCore.h"
 
+#include <QDateTime>
 #include <QJsonDocument>
 #include <QMap>
 #include <QRegularExpression>
@@ -8,6 +9,16 @@
 #include "Settings.h"
 
 namespace upd {
+namespace {
+
+// "0.1.13" of "v0.1.13-nightly.…": the release a build belongs to
+QString baseVersion(QString v) {
+  if (v.startsWith('v')) v.remove(0, 1);
+  const int dash = v.indexOf('-');
+  return dash < 0 ? v : v.left(dash);
+}
+
+}  // namespace
 
 Channel savedChannel() {
   return appSettings().value("update/channel").toString() == "nightly" ? Channel::Nightly : Channel::Release;
@@ -59,10 +70,21 @@ std::optional<Update> newerRelease(const QJsonArray& releases, const QString& cu
   return u;
 }
 
-std::optional<Update> newerNightly(const QJsonObject& manifest, const QString& currentRev, Package p,
+std::optional<Update> newerNightly(const QJsonObject& manifest, const QString& currentVersion,
+                                   const QString& currentRev, const QString& currentDate, Package p,
                                    const QString& packageBase) {
   const QString commit = manifest["commit"].toString();
   if (commit.isEmpty() || (!currentRev.isEmpty() && commit.startsWith(currentRev))) return std::nullopt;
+  // by the release first: a nightly of main is a prerelease of the version in CMakeLists.txt, so 0.1.13-nightly.…
+  // comes after 0.1.12 and before 0.1.14 (a release built from main, an rc too, reports the version alone)
+  const QString version = manifest["version"].toString();
+  if (!version.isEmpty() && !currentVersion.isEmpty() &&
+      compareVersions(baseVersion(version), baseVersion(currentVersion)) < 0)
+    return std::nullopt;
+  // the same version: by the commit date (the release itself, or a later nightly, is not offered an earlier nightly)
+  const QDateTime built = QDateTime::fromString(manifest["date"].toString(), Qt::ISODate);
+  const QDateTime mine = QDateTime::fromString(currentDate, Qt::ISODate);
+  if (built.isValid() && mine.isValid() && built <= mine) return std::nullopt;
   Update u{manifest["version"].toString(),
            QString("%1 (%2)\n\n%3").arg(manifest["date"].toString(), commit.left(8), manifest["title"].toString()),
            {}, kNightlyPage, Channel::Nightly};

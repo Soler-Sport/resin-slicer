@@ -87,21 +87,40 @@ TEST(release_not_newer) {
 
 TEST(nightly_manifest) {
   const QString base = QString(upd::kDownloads) + '/' + upd::kNightlyTag;
-  const auto u = upd::newerNightly(manifest(), "3c11702", Package::WindowsZip, base);
+  const auto u = upd::newerNightly(manifest(), "0.1.5", "3c11702", "", Package::WindowsZip, base);
   CHECK(u && u->version == "0.1.6-nightly.202612031530.gc4e9455a");
   CHECK(u && u->url == "https://github.com/Soler-Sport/resin-slicer/releases/download/nightly/"
                        "resin-slicer-nightly-windows-x64.zip");
   CHECK(u && u->page == upd::kNightlyPage);
   CHECK(u && u->notes.contains("c4e9455a") && u->notes.contains("stl-export-modes"));
   CHECK(u && u->channel == upd::Channel::Nightly);  // taking it keeps the nightly channel
-  const auto image = upd::newerNightly(manifest(), "3c11702", Package::AppImage, base);
+  const auto image = upd::newerNightly(manifest(), "0.1.5", "3c11702", "", Package::AppImage, base);
   CHECK(image && image->url.endsWith("-x86_64.AppImage"));
-  const auto deb = upd::newerNightly(manifest(), "3c11702", Package::System, base);
+  const auto deb = upd::newerNightly(manifest(), "0.1.5", "3c11702", "", Package::System, base);
   CHECK(deb && deb->url.isEmpty());
-  CHECK(!upd::newerNightly(manifest(), "c4e9455", Package::WindowsZip, base));     // this very build
-  CHECK(!upd::newerNightly(QJsonObject{}, "c4e9455", Package::WindowsZip, base));  // no commit: nothing to offer
+  CHECK(!upd::newerNightly(manifest(), "0.1.5", "c4e9455", "", Package::WindowsZip, base));  // this very build
+  // no commit: nothing to offer
+  CHECK(!upd::newerNightly(QJsonObject{}, "0.1.5", "c4e9455", "", Package::WindowsZip, base));
   CHECK(upd::nightlyManifest(Package::WindowsZip) == "nightly-windows.json");
   CHECK(upd::nightlyManifest(Package::AppImage) == "nightly-linux.json");
+}
+
+// Never back (0.1.12 was offered "0.1.9-nightly.…" from a manifest left from 18.12): the manifest is 0.1.6-nightly of
+// 2026-12-03 15:30 UTC.
+TEST(nightly_never_older) {
+  const QString base = QString(upd::kDownloads) + '/' + upd::kNightlyTag;
+  const auto at = [&](const QString& version, const QString& date) {
+    return upd::newerNightly(manifest(), version, "3c11702", date, Package::WindowsZip, base).has_value();
+  };
+  CHECK(!at("0.1.12", ""));                    // the nightly of an older version
+  CHECK(!at("0.1.7", "2026-12-01T00:00:00Z"));  // older version, whatever the dates
+  CHECK(!at("v0.1.10", ""));                   // 10 > 6 as numbers
+  CHECK(at("0.1.5", ""));                      // the nightly of the next version
+  CHECK(at("0.1.6", ""));                      // the same version, date unknown: by the commit only
+  CHECK(at("0.1.6", "2026-12-02T10:00:00+02:00"));   // an earlier build of 0.1.6
+  CHECK(!at("0.1.6", "2026-12-03T17:30:00+02:00"));  // the release itself, same moment in another zone
+  CHECK(!at("0.1.6", "2026-12-04T09:00:00Z"));       // a later build of 0.1.6 (the manifest lags behind)
+  CHECK(at("0.1.6", "not a date"));                  // a broken date counts as unknown
 }
 
 TEST(github_error_message) {

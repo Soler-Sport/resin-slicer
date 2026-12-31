@@ -207,7 +207,7 @@ Package thisPackage() {
 #endif
 }
 
-void fetch(QObject* ctx, Channel ch, const QString& version, const QString& rev,
+void fetch(QObject* ctx, Channel ch, const QString& version, const QString& rev, const QString& date,
            std::function<void(std::optional<Update>, QString)> done) {
   const QString api = qEnvironmentVariableIsSet("RS_UPDATE_API") ? qEnvironmentVariable("RS_UPDATE_API") : kApi;
   const QString downloads =
@@ -235,12 +235,14 @@ void fetch(QObject* ctx, Channel ch, const QString& version, const QString& rev,
     QJsonParseError err;
     const QJsonDocument doc = QJsonDocument::fromJson(answer, &err);
     if (err.error != QJsonParseError::NoError) return done(std::nullopt, err.errorString());
-    done(ch == Channel::Release ? newerRelease(doc.array(), version, p) : newerNightly(doc.object(), rev, p, nightly), {});
+    done(ch == Channel::Release ? newerRelease(doc.array(), version, p)
+                                : newerNightly(doc.object(), version, rev, date, p, nightly),
+         {});
   });
 }
 
 void check(QWidget* parent, Channel ch, bool quiet) {
-  fetch(parent, ch, QCoreApplication::applicationVersion(), RS_GIT_REV,
+  fetch(parent, ch, QCoreApplication::applicationVersion(), RS_GIT_REV, RS_GIT_DATE,
         [parent, quiet](std::optional<Update> u, const QString& error) {
           if (!error.isEmpty()) {
             if (!quiet)

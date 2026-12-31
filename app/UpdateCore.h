@@ -45,9 +45,13 @@ QString nightlyManifest(Package p);
 // The newest release (GET /repos/:owner/:repo/releases) newer than `current`, or nothing. Drafts, prereleases and
 // the moving "nightly" release are not releases of this channel.
 std::optional<Update> newerRelease(const QJsonArray& releases, const QString& current, Package p);
-// The nightly build of the manifest when it is another commit than `currentRev` (the short hash of this build), or
-// nothing. `packageBase` is the URL of the files of the nightly release: the manifest names them.
-std::optional<Update> newerNightly(const QJsonObject& manifest, const QString& currentRev, Package p,
+// The nightly build of the manifest when it is another commit than `currentRev` (the short hash of this build) and
+// not older than this build, or nothing. Never back: not the nightly of an older version than `currentVersion` (a
+// manifest left from before a release: "0.1.9-nightly.…" for 0.1.12), and, when `currentDate` (the commit date of
+// this build, ISO 8601; empty: unknown) and the manifest's "date" are known, not a build of a commit as old or older.
+// `packageBase` is the URL of the files of the nightly release: the manifest names them.
+std::optional<Update> newerNightly(const QJsonObject& manifest, const QString& currentVersion,
+                                   const QString& currentRev, const QString& currentDate, Package p,
                                    const QString& packageBase);
 // The reason in an error answer of GitHub ({"message": "API rate limit exceeded for …"}), or empty.
 QString errorMessage(const QByteArray& answer);

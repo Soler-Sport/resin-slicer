@@ -159,7 +159,8 @@ int main(int argc, char** argv) {
   parser.process(app);
 
   if (parser.isSet(checkUpdateOpt)) {  // no window: the answer goes to stdout (redirect it, a GUI program has no console)
-    upd::fetch(&app, upd::savedChannel(), parser.value(checkUpdateOpt), RS_GIT_REV,
+    // the given version alone: the commit date of this build would not fit it
+    upd::fetch(&app, upd::savedChannel(), parser.value(checkUpdateOpt), RS_GIT_REV, QString(),
                [](std::optional<upd::Update> u, const QString& error) {
                  const QString line = !error.isEmpty() ? "error " + error : u ? "update " + u->version + ' ' + u->url : "none";
                  std::fputs(qPrintable(line + QChar('\n')), stdout);

@@ -68,7 +68,12 @@ execute_process(COMMAND git -C "${CMAKE_SOURCE_DIR}" rev-parse --short HEAD
 if(NOT RS_GIT_REV)
   set(RS_GIT_REV "unknown")
 endif()
-target_compile_definitions(resin_slicer PRIVATE RS_VERSION="${PROJECT_VERSION}" RS_GIT_REV="${RS_GIT_REV}")
+# The commit date of the build (ISO 8601, as "date" in the nightly manifests): the nightly channel offers only
+# later builds (app/UpdateCore.h).
+execute_process(COMMAND git -C "${CMAKE_SOURCE_DIR}" show -s --format=%cI HEAD
+                OUTPUT_VARIABLE RS_GIT_DATE OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET)
+target_compile_definitions(resin_slicer PRIVATE RS_VERSION="${PROJECT_VERSION}" RS_GIT_REV="${RS_GIT_REV}"
+                                                RS_GIT_DATE="${RS_GIT_DATE}")
 
 # Console front end for the network driver (scripting, tests against the simulator).
 qt_add_executable(rs_send send_cli.cpp El3d5Client.cpp)
