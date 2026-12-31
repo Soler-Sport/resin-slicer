@@ -1976,6 +1976,8 @@ void MainWindow::buildCommands() {
          [this, orientOnly] { runMeshJob(MeshAction::Repair, orientOnly); });
   addCmd(mTools, gTools, "repair.shells", u8("repair.removeShells"), "",
          [this, shellsOnly] { runMeshJob(MeshAction::Repair, shellsOnly); });
+  addCmd(mTools, gTools, "repair.extended", u8("repair.extended"), "",
+         [this] { runMeshJob(MeshAction::Repair, extendedRepairOptions()); });
   addCmd(mTools, gTools, "repair.wrap", u8("repair.wrap"), "", [this] { runMeshJob(MeshAction::Wrap); });
   mTools->addSeparator();
   addCmd(mTools, gTools, "hollow.panel", u8("hollow.dots"), "", [this] { togglePanel(ToolPanel::Hollow); });
@@ -4264,6 +4266,34 @@ QWidget* MainWindow::buildRepairPage(QWidget* header) {
   basic->setToolTip(u8("repair.basicButton.tip"));
   tips_.push_back({basic, "repair.basic"});
   f->addWidget(basic);
+  // the extended repair: the basic one, the cracks sewn up, the dust and the parts inside removed
+  auto* extTitle = new QLabel(u8("repair.extended.title"));
+  extTitle->setObjectName("section");
+  f->addSpacing(6);
+  f->addWidget(extTitle);
+  auto* extNote = new QLabel(u8("repair.extended.note"));
+  extNote->setObjectName("muted");
+  extNote->setWordWrap(true);
+  f->addWidget(extNote);
+  auto number = [&](const char* label, const char* tip, const char* key, double lo, double hi, double step, int dec,
+                    double first) {
+    auto* r = new QHBoxLayout;
+    r->addWidget(new QLabel(u8(label)));
+    QDoubleSpinBox* s = dspin(lo, hi, step, dec, u8("unit.mm"));
+    s->setValue(appSettings().value(key, first).toDouble());
+    s->setToolTip(u8(tip));
+    const QString k = key;
+    connect(s, qOverload<double>(&QDoubleSpinBox::valueChanged), this, [k](double x) { appSettings().setValue(k, x); });
+    r->addWidget(s, 1);
+    f->addLayout(r);
+    return s;
+  };
+  repairStitch_ = number("repair.extended.stitch", "repair.extended.stitch.tip", "repair/stitch", 0.01, 2, 0.01, 2, 0.05);
+  repairDust_ = number("repair.extended.dust", "repair.extended.dust.tip", "repair/minPart", 0, 20, 0.5, 1, 1.0);
+  auto* extended = new QPushButton(u8("repair.extended.button"));
+  extended->setMinimumHeight(30);
+  tips_.push_back({extended, "repair.extended"});
+  f->addWidget(extended);
   // the wrap: one closed outer surface, the narrow gaps closed over and what lies inside filled
   auto* wrapTitle = new QLabel(u8("repair.wrap.title"));
   wrapTitle->setObjectName("section");
@@ -4311,6 +4341,14 @@ const InfillNumber kInfillNumbers[4] = {{"cell", "hollow.infillCell", &rs::Hollo
                                          &rs::HollowOptions::infillBraceThickness, 0.5, 10}};
 
 }  // namespace
+
+rs::RepairOptions MainWindow::extendedRepairOptions() const {
+  rs::RepairOptions o;
+  o.removeExcess = true;
+  o.stitch = repairStitch_ ? repairStitch_->value() : 0.05;
+  o.minPartSize = repairDust_ ? repairDust_->value() : 1.0;
+  return o;
+}
 
 rs::HollowOptions MainWindow::hollowInfillOptions() const {
   rs::HollowOptions o = infillPresets_[infillPreset_];
@@ -4825,7 +4863,8 @@ void MainWindow::runMeshJob(MeshAction action, const rs::RepairOptions& options,
   }
   if (action == MeshAction::Wrap && wrapGap_) job->wrapOptions.gap = wrapGap_->value();
   // the wall of a cavity and the gap of a wrap are meant in mm on the plate: copies of another size are apart
-  const bool bySize = action == MeshAction::Hollow || action == MeshAction::Wrap;
+  const bool bySize = action == MeshAction::Hollow || action == MeshAction::Wrap ||
+                      (action == MeshAction::Repair && (options.stitch > 0 || options.minPartSize > 0));
   for (int i : rows) {
     const ModelItem& m = scene_.at(i);
     const rs::Vec3 size{std::fabs(m.pl.scale.x), std::fabs(m.pl.scale.y), std::fabs(m.pl.scale.z)};
@@ -4854,8 +4893,15 @@ void MainWindow::runMeshJob(MeshAction action, const rs::RepairOptions& options,
         t.check.selfIntersections = static_cast<int>(si.pairs);
         t.crossing = std::move(si.triangles);
       } else if (j->action == MeshAction::Repair) {
-        t.result = std::make_shared<rs::Mesh>(rs::repairMesh(*t.base, &t.repair, j->repairOptions));
-        if (t.solid) t.resultSolid = std::make_shared<rs::Mesh>(rs::repairMesh(*t.solid, nullptr, j->repairOptions));
+        // the distances of the extended repair are mm on the plate: in the mesh they are smaller when it is enlarged
+        rs::RepairOptions ro = j->repairOptions;
+        const double grow = std::max({std::fabs(t.scale.x), std::fabs(t.scale.y), std::fabs(t.scale.z)});
+        if (grow > 0) {
+          ro.stitch /= grow;
+          ro.minPartSize /= grow;
+        }
+        t.result = std::make_shared<rs::Mesh>(rs::repairMesh(*t.base, &t.repair, ro));
+        if (t.solid) t.resultSolid = std::make_shared<rs::Mesh>(rs::repairMesh(*t.solid, nullptr, ro));
       } else if (j->action == MeshAction::Wrap) {
         // a hollow model is wrapped as the solid it was: the wrap would fill its cavity anyway
         rs::Mesh sized = t.solid ? *t.solid : *t.base;
@@ -4964,6 +5010,8 @@ void MainWindow::meshTick() {
       sum.shellsTurned += t.repair.shellsTurned;
       sum.duplicatesRemoved += t.repair.duplicatesRemoved;
       sum.shellsRemoved += t.repair.shellsRemoved;
+      sum.verticesStitched += t.repair.verticesStitched;
+      sum.partsRemoved += t.repair.partsRemoved;
       bad += t.repair.after.ok() ? 0 : 1;
     }
     QStringList done;
@@ -4971,6 +5019,8 @@ void MainWindow::meshTick() {
     if (sum.facesFlipped + sum.shellsTurned) done << u8("repair.facesFlipped").arg(sum.facesFlipped + sum.shellsTurned);
     if (sum.duplicatesRemoved) done << u8("repair.duplicatesRemoved").arg(sum.duplicatesRemoved);
     if (sum.shellsRemoved) done << u8("repair.shellsRemoved").arg(sum.shellsRemoved);
+    if (sum.verticesStitched) done << u8("repair.stitched").arg(sum.verticesStitched);
+    if (sum.partsRemoved) done << u8("repair.partsRemoved").arg(sum.partsRemoved);
     lines << (done.isEmpty() ? u8("repair.nothing") : u8("repair.result") + done.join(", "));
     if (bad) {
       lines << u8("repair.errorsLeft").arg(bad);

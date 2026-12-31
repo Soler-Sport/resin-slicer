@@ -39,6 +39,11 @@ struct RepairOptions {
   bool orient = true;        // make each part face one way and outwards
   bool closeHoles = true;    // close the holes (needs the faces turned first, so it implies `orient`)
   bool removeExcess = false; // remove the parts counted as excessShells
+  // The extended repair. mm: the vertices of open edges closer than this are welded together, which sews up the
+  // cracks between pieces of a surface before any hole is closed (0: only the vertices that coincide).
+  double stitch = 0;
+  // mm: the parts that fit in a box with a diagonal shorter than this are removed, as the dust of a scan (0: none).
+  double minPartSize = 0;
 };
 
 struct RepairReport {
@@ -48,6 +53,8 @@ struct RepairReport {
   int shellsTurned = 0;  // parts that were inside out as a whole
   int holesFilled = 0;
   int shellsRemoved = 0;
+  int verticesStitched = 0;  // vertices of open edges welded onto others (stitch)
+  int partsRemoved = 0;      // parts smaller than minPartSize
 };
 
 // Welds coinciding vertices, removes repeated triangles, then does what the options ask. A closed part lying
